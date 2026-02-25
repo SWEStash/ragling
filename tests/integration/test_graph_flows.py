@@ -19,57 +19,15 @@ from uuid import uuid4
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from tests.helpers import (
+    _make_direct_response,
+    _make_tool_call_response,
+    _setup_direct_answer,
+    _setup_retrieval_path,
+)
+
 
 pytestmark = pytest.mark.integration
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _make_tool_call_response(query: str = "neural networks", call_id: str = None):
-    """Create an AIMessage with a tool_calls entry for the retrieve tool."""
-    if call_id is None:
-        call_id = f"call_{uuid4().hex[:8]}"
-    return AIMessage(
-        content="",
-        id=f"msg-{uuid4()}",
-        tool_calls=[
-            {
-                "name": "retrieve",
-                "args": {"query": query},
-                "id": call_id,
-                "type": "tool_call",
-            }
-        ],
-    )
-
-
-def _make_direct_response(content: str = "Hello! I am Assistant, how can I help you?"):
-    """Create an AIMessage with no tool calls (direct answer)."""
-    return AIMessage(content=content, id=f"msg-{uuid4()}")
-
-
-def _setup_direct_answer(mock_chat_model, response_content="Direct answer."):
-    """Configure mocks so the LLM answers directly (no tool call)."""
-    direct_msg = _make_direct_response(response_content)
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=direct_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    return direct_msg
-
-
-def _setup_retrieval_path(mock_chat_model, query="neural networks", final_answer="According to the documents..."):
-    """Configure mocks so the LLM calls retrieve, then generate answers."""
-    tool_call_msg = _make_tool_call_response(query=query)
-    final_msg = _make_direct_response(final_answer)
-
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=tool_call_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    mock_chat_model.ainvoke = AsyncMock(return_value=final_msg)
-    return tool_call_msg, final_msg
 
 
 def _setup_sequenced_responses(mock_chat_model, turns: list[dict]):
@@ -151,6 +109,24 @@ def pg_integration_assistant(seeded_vector_store, mock_chat_model):
     )
 
 
+@pytest.fixture
+def hybrid_integration_assistant(mock_vector_store, mock_chat_model, mock_db_session_factory):
+    """
+    RAGAssistant with hybrid search enabled via mock BM25 db_session_factory.
+    Vector store and BM25 DB are both mocked, LLM is mocked.
+    """
+    from rag_api.services.chat import RAGAssistant
+
+    return RAGAssistant(
+        vector_store=mock_vector_store,
+        chat_model=mock_chat_model,
+        callback_handler=None,
+        score_threshold=0.3,
+        db_session_factory=mock_db_session_factory,
+        retrieval_k=10,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 1. TestFullGraphExecution
 # ---------------------------------------------------------------------------
@@ -177,10 +153,10 @@ class TestFullGraphExecution:
         assert last_msg.content == "Networks include softmax."
 
     async def test_direct_path_produces_complete_state(
-        self, integration_assistant, mock_chat_model
+        self, integration_assistant, mock_chat_model, settings
     ):
         """Direct answer flow: query_or_respond -> END."""
-        direct_msg = _setup_direct_answer(mock_chat_model, "Hello! I am Asistente.")
+        direct_msg = _setup_direct_answer(mock_chat_model, f"Hello! I am {settings.RAG_ASSISTANT_NAME}.")
         config = {"configurable": {"thread_id": "full-dir-1"}}
 
         result = await integration_assistant.invoke("Hello", config=config)
@@ -188,7 +164,7 @@ class TestFullGraphExecution:
         assert "messages" in result
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
-        assert last_msg.content == "Hello! I am Asistente."
+        assert last_msg.content == f"Hello! I am {settings.RAG_ASSISTANT_NAME}."
         context = result.get("context", [])
         assert context == []
 
@@ -455,8 +431,8 @@ class TestMultiTurnConversation:
             {"type": "direct", "content": "Answer 2"},
         ])
 
-        msg1, sources1 = await integration_session.ask("Question 1")
-        msg2, sources2 = await integration_session.ask("Question 2")
+        msg1, sources1, _ = await integration_session.ask("Question 1")
+        msg2, sources2, _ = await integration_session.ask("Question 2")
 
         assert msg1.content == "Answer 1"
         assert msg2.content == "Answer 2"
@@ -479,10 +455,10 @@ class TestMultiTurnConversation:
             {"type": "retrieval", "content": "A kernel is...", "query": "kernel"},
         ])
 
-        msg1, sources1 = await integration_session.ask("Hello")
+        msg1, sources1, _ = await integration_session.ask("Hello")
         assert sources1 == []
 
-        msg2, sources2 = await integration_session.ask("What is a kernel?")
+        msg2, sources2, _ = await integration_session.ask("What is a kernel?")
         assert msg2.content == "A kernel is..."
         assert len(sources2) > 0
 
@@ -541,8 +517,8 @@ class TestMultiTurnConversation:
             {"type": "direct", "content": "Answer B"},
         ])
 
-        msg_a, _ = await session_a.ask("Question A")
-        msg_b, _ = await session_b.ask("Question B")
+        msg_a, _, _ = await session_a.ask("Question A")
+        msg_b, _, _ = await session_b.ask("Question B")
 
         state_a = integration_assistant.graph.get_state(session_a.graph_config).values
         state_b = integration_assistant.graph.get_state(session_b.graph_config).values
@@ -566,7 +542,7 @@ class TestMultiTurnConversation:
 
         await integration_session.ask("Hello")
         await integration_session.ask("What is a kernel?")
-        msg3, _ = await integration_session.ask("Gracias")
+        msg3, _, _ = await integration_session.ask("Gracias")
 
         assert msg3.content == "You are welcome!"
 
@@ -643,7 +619,7 @@ class TestChatSessionIntegration:
     ):
         """ask() with retrieval returns (AIMessage, non-empty sources)."""
         _setup_retrieval_path(mock_chat_model, final_answer="Answer with sources.")
-        msg, sources = await integration_session.ask("What networks are there?")
+        msg, sources, _ = await integration_session.ask("What networks are there?")
 
         assert isinstance(msg, AIMessage)
         assert msg.content == "Answer with sources."
@@ -655,7 +631,7 @@ class TestChatSessionIntegration:
     ):
         """ask() with direct answer returns (AIMessage, [])."""
         _setup_direct_answer(mock_chat_model, "Hello")
-        msg, sources = await integration_session.ask("Hello")
+        msg, sources, _ = await integration_session.ask("Hello")
 
         assert isinstance(msg, AIMessage)
         assert sources == []
@@ -680,7 +656,7 @@ class TestChatSessionIntegration:
     ):
         """After ask(), get_message() returns the last AI message."""
         _setup_direct_answer(mock_chat_model, "Stored answer.")
-        msg, _ = await integration_session.ask("query")
+        msg, _, _ = await integration_session.ask("query")
 
         retrieved_msg = integration_session.get_message()
         assert isinstance(retrieved_msg, AIMessage)
@@ -767,3 +743,158 @@ class TestWithRealPgVector:
         # With threshold 0.99 and mock embeddings, expect fewer docs than default
         # (may be zero depending on similarity between [0.1]*1536 and precomputed embeddings)
         assert len(context) <= 25  # at most all docs, but likely far fewer
+
+
+# ---------------------------------------------------------------------------
+# 9. TestHybridSearchIntegration
+# ---------------------------------------------------------------------------
+
+
+class TestHybridSearchIntegration:
+    """
+    Integration tests for the hybrid BM25 + vector retrieval path.
+
+    Uses a real compiled LangGraph with mock LLM, mock pgvector store, and a
+    mock db_session_factory that simulates BM25 results from document_chunks.
+    Verifies the full graph execution, RRF fusion, and context aggregation.
+    """
+
+    async def test_hybrid_retrieval_path_produces_complete_state(
+        self, hybrid_integration_assistant, mock_chat_model, mock_vector_store
+    ):
+        """Full hybrid retrieval flow produces messages, context, and tool messages."""
+        _setup_retrieval_path(mock_chat_model, final_answer="Hybrid result.")
+        config = {"configurable": {"thread_id": "hyb-full-1"}}
+
+        result = await hybrid_integration_assistant.invoke("What networks are there?", config=config)
+
+        assert "messages" in result
+        assert "context" in result
+        assert len(result["context"]) > 0
+        assert result["messages"][-1].content == "Hybrid result."
+
+    async def test_both_retrievers_called_on_retrieval_path(
+        self, hybrid_integration_assistant, mock_chat_model,
+        mock_vector_store, mock_db_session_factory
+    ):
+        """When the LLM calls retrieve, both vector store and BM25 DB are queried."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "hyb-both-1"}}
+
+        await hybrid_integration_assistant.invoke("What networks are there?", config=config)
+
+        mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        mock_session.execute.assert_called_once()
+
+    async def test_bm25_not_queried_on_direct_path(
+        self, hybrid_integration_assistant, mock_chat_model,
+        mock_vector_store, mock_db_session_factory
+    ):
+        """On a direct-answer path, neither pgvector nor BM25 should be called."""
+        _setup_direct_answer(mock_chat_model, "Direct answer without retrieval.")
+        config = {"configurable": {"thread_id": "hyb-direct-1"}}
+
+        await hybrid_integration_assistant.invoke("Hello", config=config)
+
+        mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        mock_session.execute.assert_not_called()
+
+    async def test_context_larger_than_vector_only(
+        self, hybrid_integration_assistant, integration_assistant,
+        mock_chat_model, mock_vector_store, sample_documents
+    ):
+        """
+        Hybrid context should contain more docs than vector-only when BM25 adds
+        unique results (different IDs between the two sources).
+        """
+        _setup_retrieval_path(mock_chat_model, final_answer="Answer.")
+        config_hyb = {"configurable": {"thread_id": "hyb-size-1"}}
+        config_vec = {"configurable": {"thread_id": "hyb-size-2"}}
+
+        await hybrid_integration_assistant.invoke("query", config=config_hyb)
+        # Reset vector store mock for second invocation
+        mock_vector_store.asimilarity_search_with_relevance_scores.reset_mock()
+        _setup_retrieval_path(mock_chat_model, final_answer="Answer.")
+        await integration_assistant.invoke("query", config=config_vec)
+
+        ctx_hybrid = hybrid_integration_assistant.get_context(config_hyb)
+        ctx_vector = integration_assistant.get_context(config_vec)
+        # BM25 mock returns docs with chunk-id-N (distinct from v_N fallbacks)
+        assert len(ctx_hybrid) > len(ctx_vector)
+
+    async def test_hybrid_tool_message_contains_fused_content(
+        self, hybrid_integration_assistant, mock_chat_model,
+        mock_vector_store, sample_documents
+    ):
+        """ToolMessage content should include page_content from both retrievers."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "hyb-tool-1"}}
+
+        result = await hybrid_integration_assistant.invoke("query", config=config)
+
+        tool_messages = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+        assert len(tool_messages) > 0
+        combined_content = tool_messages[0].content
+        # Content from the BM25 mock rows mirrors sample_documents page_content
+        for doc in sample_documents:
+            assert doc.page_content in combined_content
+
+    async def test_hybrid_retrieval_k_forwarded_to_vector_store(
+        self, hybrid_integration_assistant, mock_chat_model, mock_vector_store
+    ):
+        """retrieval_k=10 should be forwarded as k= to the vector store."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "hyb-k-1"}}
+
+        await hybrid_integration_assistant.invoke("query", config=config)
+
+        call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        assert call_kwargs.kwargs.get("k") == 10
+
+    async def test_hybrid_multi_turn_bm25_called_per_retrieval_turn(
+        self, hybrid_integration_assistant, mock_chat_model,
+        mock_vector_store, mock_db_session_factory
+    ):
+        """BM25 DB is called once per retrieval turn, not on direct turns."""
+        _setup_sequenced_responses(mock_chat_model, [
+            {"type": "direct", "content": "Hello!"},
+            {"type": "retrieval", "content": "A kernel is...", "query": "kernel"},
+        ])
+        from rag_api.services.chat import ChatSession
+
+        session = ChatSession(assistant=hybrid_integration_assistant)
+        await session.ask("Hello")
+        await session.ask("What is a kernel?")
+
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        # BM25 execute should have been called exactly once (only for the retrieval turn)
+        assert mock_session.execute.call_count == 1
+
+    async def test_hybrid_bm25_error_propagates(
+        self, mock_vector_store, mock_chat_model
+    ):
+        """If BM25 DB raises, the error should not be silently swallowed."""
+        from unittest.mock import AsyncMock, MagicMock
+        from rag_api.services.chat import RAGAssistant
+
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(side_effect=ConnectionError("BM25 DB unreachable"))
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        failing_factory = MagicMock()
+        failing_factory.return_value = mock_cm
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            db_session_factory=failing_factory,
+        )
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "hyb-err-1"}}
+
+        with pytest.raises(Exception):
+            await assistant.invoke("What networks are there?", config=config)

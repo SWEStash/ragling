@@ -1,0 +1,526 @@
+"""
+Integration tests for the indexing pipeline — OCR routing and job processing.
+
+These tests exercise IndexingService end-to-end with:
+- Mocked HTTP (CMS + file downloads)
+- Mocked DoclingLoader / DocumentConverter (no real Tesseract binary needed)
+- Mock SQLAlchemy DB session
+- Mock PGVector store
+
+Focus areas:
+- OCR is activated exactly when a source URL has an image extension
+- Mixed-source jobs (image + document) route each file correctly
+- Full job lifecycle: _handle_index completes, status → "completed"
+- _load_source, _load_cms_file, _load_compressed honour the OCR flag
+  across the whole pipeline, not just at the helper level
+"""
+
+import hashlib
+import zipfile
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, call, patch
+from uuid import uuid4
+
+import pytest
+from langchain_core.documents import Document
+
+pytestmark = pytest.mark.integration
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers (mirror tests/unit/test_indexing.py style)
+# ---------------------------------------------------------------------------
+
+
+def _make_settings():
+    from rag_api.config import Settings
+
+    return Settings()
+
+
+def _make_mock_db():
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.flush = AsyncMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+    db.get = AsyncMock()
+    no_result = MagicMock()
+    no_result.scalar_one_or_none.return_value = None
+    no_result.scalars.return_value.all.return_value = []
+    db.execute = AsyncMock(return_value=no_result)
+    return db
+
+
+def _make_mock_vector_store():
+    store = AsyncMock()
+    store.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+    store.adelete = AsyncMock()
+    return store
+
+
+def _make_indexing_service(db=None, vector_store=None, settings=None):
+    from rag_api.services.indexing import IndexingService
+
+    return IndexingService(
+        db=db or _make_mock_db(),
+        vector_store=vector_store or _make_mock_vector_store(),
+        settings=settings or _make_settings(),
+    )
+
+
+def _make_job(operation="index", source_type="contents", source_id="doc-123"):
+    from rag_api.models.db import IndexingQueue
+
+    job = IndexingQueue(
+        source_type=source_type,
+        source_id=source_id,
+        operation=operation,
+        status="processing",
+        attempts=1,
+        max_attempts=3,
+        priority=0,
+    )
+    job.id = uuid4()
+    job.document_source_id = None
+    job.error_message = None
+    job.scheduled_at = datetime.now(timezone.utc)
+    return job
+
+
+def _make_cms_result(sources=None, doc_id="doc-abc"):
+    return {
+        "sources": sources if sources is not None else ["https://example.com/doc.pdf"],
+        "metadata": {
+            "documentId": doc_id,
+            "titulo": "Documento de prueba",
+            "descripcion": "Prueba",
+            "fecha": "2024-01-01",
+            "autores": "Autor",
+            "etiquetas": "test",
+        },
+    }
+
+
+def _make_doc(text="Test text to index."):
+    return Document(page_content=text, metadata={"source": "http://example.com"})
+
+
+# ---------------------------------------------------------------------------
+# 1. OCR flag propagation through the full _load_source → _load_with_docling
+#    chain when called inside _handle_index
+# ---------------------------------------------------------------------------
+
+
+class TestOcrFlagPropagationInHandleIndex:
+    """
+    Verify that when _handle_index loads image sources the OCR-enabled path
+    is exercised, and when it loads document sources OCR stays off.
+    These tests patch _load_with_docling to capture the enable_ocr kwarg.
+    """
+
+    async def test_image_source_uses_ocr_in_full_pipeline(self):
+        """
+        A CMS entry whose only source is an image URL should result in
+        _load_with_docling being called with enable_ocr=True.
+        """
+        image_url = "http://localhost:1400/uploads/scan.jpg"
+        cms = _make_cms_result(sources=[image_url])
+
+        # Track all calls to _load_with_docling
+        ocr_calls = []
+
+        async def _mock_load_with_docling(path_or_url, enable_ocr=False):
+            ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
+            return [_make_doc("texto extraído de imagen")]
+
+        # _load_cms_file downloads then calls _load_with_docling internally
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"\xff\xd8\xff fake jpeg"
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                side_effect=_mock_load_with_docling,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert len(ocr_calls) == 1
+        assert ocr_calls[0]["enable_ocr"] is True
+
+    async def test_document_source_does_not_use_ocr_in_full_pipeline(self):
+        """
+        A CMS entry with a PDF URL should call _load_with_docling with
+        enable_ocr=False.
+        """
+        pdf_url = "http://localhost:1400/uploads/document.pdf"
+        cms = _make_cms_result(sources=[pdf_url])
+
+        ocr_calls = []
+
+        async def _mock_load_with_docling(path_or_url, enable_ocr=False):
+            ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
+            return [_make_doc("texto del PDF")]
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"%PDF-1.4 content"
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                side_effect=_mock_load_with_docling,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert len(ocr_calls) == 1
+        assert ocr_calls[0]["enable_ocr"] is False
+
+    async def test_mixed_sources_route_ocr_per_file(self):
+        """
+        A CMS entry with both a PDF and an image source should call
+        _load_with_docling twice: once without OCR (PDF) and once with OCR (image).
+        """
+        pdf_url = "http://localhost:1400/uploads/guide.pdf"
+        img_url = "http://localhost:1400/uploads/diagram.png"
+        cms = _make_cms_result(sources=[pdf_url, img_url])
+
+        ocr_calls = []
+
+        async def _mock_load_with_docling(path_or_url, enable_ocr=False):
+            ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
+            return [_make_doc(f"content de {path_or_url}")]
+
+        def _make_http_response(content: bytes):
+            mock_response = MagicMock()
+            mock_response.raise_for_status = MagicMock()
+            mock_response.content = content
+            return mock_response
+
+        # Two HTTP GET calls, one per source URL
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(
+            side_effect=[
+                _make_http_response(b"%PDF-1.4 fake"),  # PDF
+                _make_http_response(b"\x89PNG fake"),  # PNG
+            ]
+        )
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4()), str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                side_effect=_mock_load_with_docling,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert len(ocr_calls) == 2
+
+        # Find each call by which temp-file suffix was requested
+        pdf_call = next((c for c in ocr_calls if "file.pdf" in c["path"]), None)
+        png_call = next((c for c in ocr_calls if "file.png" in c["path"]), None)
+
+        assert pdf_call is not None and pdf_call["enable_ocr"] is False
+        assert png_call is not None and png_call["enable_ocr"] is True
+
+
+# ---------------------------------------------------------------------------
+# 2. OCR-enabled DoclingLoader receives a DocumentConverter
+# ---------------------------------------------------------------------------
+
+
+class TestOcrConverterConfiguration:
+    """
+    Verify the DocumentConverter + PipelineOptions + TesseractOcrOptions
+    are wired correctly when _load_with_docling is called with enable_ocr=True.
+    """
+
+    async def test_converter_is_created_with_tesseract_options(self):
+        from rag_api.services.indexing import _load_with_docling
+
+        mock_pipeline = MagicMock()
+        mock_tesseract_cls = MagicMock(return_value=MagicMock())
+        mock_converter_cls = MagicMock(return_value=MagicMock())
+
+        with (
+            patch("rag_api.services.indexing.DoclingLoader") as mock_loader_cls,
+            patch(
+                "docling.datamodel.pipeline_options.PipelineOptions",
+                return_value=mock_pipeline,
+            ),
+            patch(
+                "docling.datamodel.pipeline_options.TesseractOcrOptions",
+                mock_tesseract_cls,
+            ),
+            patch("docling.document_converter.DocumentConverter", mock_converter_cls),
+        ):
+            mock_loader_cls.return_value.load.return_value = []
+            await _load_with_docling("/tmp/scan.tiff", enable_ocr=True)
+
+        # OCR flag set on pipeline
+        assert mock_pipeline.do_ocr is True
+        # Tesseract configured with spa + eng
+        mock_tesseract_cls.assert_called_once_with(lang=["spa", "eng"])
+        # Converter instantiated (receives the pipeline)
+        mock_converter_cls.assert_called_once()
+        # DoclingLoader received the converter
+        loader_call_kwargs = mock_loader_cls.call_args[1]
+        assert "converter" in loader_call_kwargs
+
+    async def test_no_converter_instantiated_when_ocr_disabled(self):
+        """When enable_ocr=False, DocumentConverter is never imported or called."""
+        from rag_api.services.indexing import _load_with_docling
+
+        mock_converter_cls = MagicMock()
+
+        with (
+            patch("rag_api.services.indexing.DoclingLoader") as mock_loader_cls,
+            patch("docling.document_converter.DocumentConverter", mock_converter_cls),
+        ):
+            mock_loader_cls.return_value.load.return_value = []
+            await _load_with_docling("/tmp/document.docx", enable_ocr=False)
+
+        mock_converter_cls.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 3. Archive (ZIP) with mixed file types
+# ---------------------------------------------------------------------------
+
+
+class TestArchiveOcrRouting:
+    """
+    Verify that _load_compressed correctly routes OCR based on each
+    extracted file's extension, not the archive's extension.
+    """
+
+    def _make_streaming_mock(self, raw_bytes: bytes):
+        async def _aiter_bytes(chunk_size=65536):
+            yield raw_bytes
+
+        mock_response = AsyncMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.aiter_bytes = _aiter_bytes
+        mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+        mock_response.__aexit__ = AsyncMock(return_value=False)
+
+        mock_client = AsyncMock()
+        mock_client.stream = MagicMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        return mock_client
+
+    async def test_zip_with_pdf_and_image_routes_ocr_per_file(self, tmp_path):
+        """PDF in zip → OCR off; PNG in zip → OCR on."""
+        from rag_api.services.indexing import _load_compressed
+
+        (tmp_path / "report.pdf").write_bytes(b"%PDF fake")
+        (tmp_path / "scan.png").write_bytes(b"\x89PNG fake")
+        zip_path = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.write(tmp_path / "report.pdf", arcname="report.pdf")
+            zf.write(tmp_path / "scan.png", arcname="scan.png")
+
+        ocr_calls = []
+
+        async def _capture_docling(path_or_url, enable_ocr=False):
+            ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
+            return [Document(page_content="content", metadata={})]
+
+        mock_client = self._make_streaming_mock(zip_path.read_bytes())
+
+        with (
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                side_effect=_capture_docling,
+            ),
+        ):
+            docs = await _load_compressed(
+                "http://localhost:1400/uploads/bundle.zip", "test-token"
+            )
+
+        assert len(docs) == 2
+        pdf_call = next((c for c in ocr_calls if c["path"].endswith(".pdf")), None)
+        png_call = next((c for c in ocr_calls if c["path"].endswith(".png")), None)
+
+        assert pdf_call is not None and pdf_call["enable_ocr"] is False
+        assert png_call is not None and png_call["enable_ocr"] is True
+
+    async def test_zip_with_only_images_all_get_ocr(self, tmp_path):
+        """All files in a zip that are images should get enable_ocr=True."""
+        from rag_api.services.indexing import _load_compressed
+
+        for name in ("a.jpg", "b.tiff"):
+            (tmp_path / name).write_bytes(b"fake image")
+
+        zip_path = tmp_path / "images.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            for name in ("a.jpg", "b.tiff"):
+                zf.write(tmp_path / name, arcname=name)
+
+        ocr_flags = []
+
+        async def _capture(path_or_url, enable_ocr=False):
+            ocr_flags.append(enable_ocr)
+            return [Document(page_content="img", metadata={})]
+
+        mock_client = self._make_streaming_mock(zip_path.read_bytes())
+
+        with (
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch("rag_api.services.indexing._load_with_docling", side_effect=_capture),
+        ):
+            await _load_compressed("http://localhost:1400/uploads/images.zip", "tok")
+
+        assert all(flag is True for flag in ocr_flags)
+
+
+# ---------------------------------------------------------------------------
+# 4. Full job lifecycle with OCR source
+# ---------------------------------------------------------------------------
+
+
+class TestFullJobLifecycleWithImageSource:
+    """
+    Verify that process_job completes successfully end-to-end when the
+    CMS entry has an image source and OCR is enabled.
+    """
+
+    async def test_process_job_completes_with_image_source(self):
+        """process_job should set status=completed for an image-sourced entry."""
+        image_url = "http://localhost:1400/uploads/flyer.jpg"
+        cms = _make_cms_result(sources=[image_url], doc_id="img-doc-1")
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"\xff\xd8\xff fake jpeg"
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(return_value=[_make_doc()]),
+            ),
+            # Post-index summary generation uses the LLM — skip it
+            patch.object(
+                svc, "_generate_summary", AsyncMock(return_value="Summary generated.")
+            ),
+            patch.object(svc, "_update_cms_post_index", AsyncMock()),
+        ):
+            await svc.process_job(job)
+
+        assert job.status == "completed"
+        assert job.error_message is None
+
+    async def test_image_indexing_calls_vector_store_aadd_documents(self):
+        """Chunks from an image source must be stored in the vector store."""
+        image_url = "http://localhost:1400/uploads/photo.png"
+        cms = _make_cms_result(sources=[image_url])
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"\x89PNG fake"
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(return_value=[_make_doc()]),
+            ),
+            patch.object(svc, "_generate_summary", AsyncMock(return_value="")),
+            patch.object(svc, "_update_cms_post_index", AsyncMock()),
+        ):
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_called_once()

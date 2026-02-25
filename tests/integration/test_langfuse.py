@@ -22,57 +22,15 @@ import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from tests.helpers import (
+    _make_direct_response,
+    _make_tool_call_response,
+    _setup_direct_answer,
+    _setup_retrieval_path,
+)
+
 
 pytestmark = pytest.mark.integration
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Helpers
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-def _make_tool_call_response(query: str = "neural networks", call_id: str = None):
-    """AIMessage that triggers the retrieve tool."""
-    if call_id is None:
-        call_id = f"call_{uuid4().hex[:8]}"
-    return AIMessage(
-        content="",
-        id=f"msg-{uuid4()}",
-        tool_calls=[
-            {
-                "name": "retrieve",
-                "args": {"query": query},
-                "id": call_id,
-                "type": "tool_call",
-            }
-        ],
-    )
-
-
-def _make_direct_response(content: str = "Hello! I am Asistente."):
-    """AIMessage with no tool calls (direct answer)."""
-    return AIMessage(content=content, id=f"msg-{uuid4()}")
-
-
-def _setup_retrieval_path(mock_chat_model, query="neural networks", final_answer="According to the documents..."):
-    """Configure mocks: LLM calls retrieve → generate answers."""
-    tool_msg = _make_tool_call_response(query=query)
-    final_msg = _make_direct_response(final_answer)
-
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=tool_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    mock_chat_model.ainvoke = AsyncMock(return_value=final_msg)
-    return tool_msg, final_msg
-
-
-def _setup_direct_answer(mock_chat_model, content="Direct answer."):
-    """Configure mocks: LLM answers directly (no tool call)."""
-    direct_msg = _make_direct_response(content)
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=direct_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    return direct_msg
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -279,14 +237,18 @@ class TestTraceMetadata:
         await traced_assistant.invoke("Hello", config=config)
 
         assert spy_handler.on_chain_start.called
-        # Verify metadata was passed (LangChain merges it into kwargs)
-        any_call_has_metadata = False
+        # Verify that the specific custom metadata fields were propagated
+        matching_call_found = False
         for c in spy_handler.on_chain_start.call_args_list:
             kw = c.kwargs if c.kwargs else {}
-            if "metadata" in kw and kw["metadata"]:
-                any_call_has_metadata = True
+            meta = kw.get("metadata") or {}
+            if meta.get("langfuse_session_id") == "session-abc":
+                matching_call_found = True
+                assert meta.get("custom_field") == "test_value"
                 break
-        assert any_call_has_metadata, "No on_chain_start call received metadata"
+        assert matching_call_found, (
+            "No on_chain_start call received metadata with langfuse_session_id='session-abc'"
+        )
 
     async def test_session_id_persists_across_turns(
         self, traced_session, mock_chat_model, spy_handler
@@ -776,7 +738,7 @@ class TestRealCallbackHandlerDisabled:
         assert disabled_handler in session.graph_config["callbacks"]
 
         _setup_direct_answer(mock_chat_model, "Session with a real handler.")
-        message, sources = await session.ask("Hello")
+        message, sources, _ = await session.ask("Hello")
         assert message.content == "Session with a real handler."
 
     async def test_disabled_handler_flush_is_noop(self, disabled_handler):

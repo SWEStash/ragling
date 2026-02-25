@@ -441,19 +441,19 @@ class TestRAGAssistantRetrieve:
     async def test_get_last_message(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-4"}}
         await rag_assistant.invoke("hola", config=config)
-        msg = rag_assistant.get_last_message(config)
+        msg = await rag_assistant.get_last_message(config)
         assert isinstance(msg, AIMessage)
 
     async def test_get_message_from_id_not_found(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-5"}}
         await rag_assistant.invoke("hola", config=config)
         with pytest.raises(ValueError, match="not found"):
-            rag_assistant.get_message_from_id("nonexistent-id", config)
+            await rag_assistant.get_message_from_id("nonexistent-id", config)
 
     async def test_get_context_returns_list(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-6"}}
         await rag_assistant.invoke("query", config=config)
-        ctx = rag_assistant.get_context(config)
+        ctx = await rag_assistant.get_context(config)
         assert isinstance(ctx, list)
 
 
@@ -526,27 +526,27 @@ class TestChatSessionRetrieval:
         _, sources, _ = await mock_chat_session.ask("query without context")
         assert sources == []
 
-    def test_get_sources_returns_list(self, mock_chat_session):
-        sources = mock_chat_session.get_sources()
+    async def test_get_sources_returns_list(self, mock_chat_session):
+        sources = await mock_chat_session.get_sources()
         assert isinstance(sources, list)
 
-    def test_get_sources_deduplicates(self, mock_chat_session):
+    async def test_get_sources_deduplicates(self, mock_chat_session):
         dup_docs = [
             Document(page_content="a", metadata={"source": "https://example.com/x"}),
             Document(page_content="b", metadata={"source": "https://example.com/x"}),
             Document(page_content="c", metadata={"source": "https://example.com/y"}),
         ]
-        mock_chat_session.assistant.get_context = MagicMock(return_value=dup_docs)
-        sources = mock_chat_session.get_sources()
+        mock_chat_session.assistant.get_context = AsyncMock(return_value=dup_docs)
+        sources = await mock_chat_session.get_sources()
         assert len(sources) == 2
 
-    def test_get_message_default_returns_last(self, mock_chat_session):
-        msg = mock_chat_session.get_message()
+    async def test_get_message_default_returns_last(self, mock_chat_session):
+        msg = await mock_chat_session.get_message()
         assert isinstance(msg, AIMessage)
         mock_chat_session.assistant.get_last_message.assert_called_once()
 
-    def test_get_message_by_id(self, mock_chat_session):
-        msg = mock_chat_session.get_message("msg-123")
+    async def test_get_message_by_id(self, mock_chat_session):
+        msg = await mock_chat_session.get_message("msg-123")
         assert isinstance(msg, AIMessage)
         mock_chat_session.assistant.get_message_from_id.assert_called_once_with(
             "msg-123", mock_chat_session.graph_config
@@ -816,11 +816,11 @@ class TestBM25Search:
     async def test_bm25_queries_documents_table(
         self, rag_hybrid, mock_db_session_factory
     ):
-        """_bm25_search targets the 'documents' table (hardcoded in SQL, not a param)."""
+        """_bm25_search targets the 'rag_documents' table (hardcoded in SQL, not a param)."""
         await rag_hybrid._bm25_search("redes", k=5)
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         executed_sql = str(mock_session.execute.call_args[0][0])
-        assert "documents" in executed_sql
+        assert "rag_documents" in executed_sql
 
     async def test_bm25_empty_result(self, mock_vector_store, mock_chat_model):
         from rag_api.services.chat import RAGAssistant
@@ -967,7 +967,7 @@ class TestHybridRetrieve:
         config = {"configurable": {"thread_id": "hybrid-ctx-1"}}
         await rag_hybrid.invoke("What networks are there?", config=config)
 
-        context = rag_hybrid.get_context(config)
+        context = await rag_hybrid.get_context(config)
         assert len(context) >= len(sample_documents)
 
     async def test_vector_only_context_equals_vector_results(
@@ -978,7 +978,7 @@ class TestHybridRetrieve:
         config = {"configurable": {"thread_id": "vec-ctx-1"}}
         await rag_vector_only.invoke("What networks are there?", config=config)
 
-        context = rag_vector_only.get_context(config)
+        context = await rag_vector_only.get_context(config)
         expected = [doc for doc, _ in sample_documents_with_scores]
         assert len(context) == len(expected)
         for ctx_doc, exp_doc in zip(context, expected):

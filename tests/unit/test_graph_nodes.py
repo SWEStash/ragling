@@ -13,13 +13,12 @@ Nodes under test:
 All external services (Azure OpenAI, PostgreSQL) are mocked.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
+import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-
 
 pytestmark = pytest.mark.unit
 
@@ -29,7 +28,9 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 
 
-def _make_tool_call_response(query: str = "neural networks", call_id: str = "call_123"):
+def _make_tool_call_response(
+    query: str = "neural networks", call_id: str = "call_123"
+):
     """Create an AIMessage with a tool_calls entry for the retrieve tool."""
     return AIMessage(
         content="",
@@ -72,7 +73,9 @@ def _setup_direct_answer(mock_chat_model, response_content="Direct answer."):
     return direct_msg
 
 
-def _setup_retrieval_path(mock_chat_model, query="neural networks", final_answer="According to the documents..."):
+def _setup_retrieval_path(
+    mock_chat_model, query="neural networks", final_answer="According to the documents..."
+):
     """Configure mocks so the LLM calls retrieve, then generate answers."""
     tool_call_msg = _make_tool_call_response(query=query)
     final_msg = _make_direct_response(final_answer)
@@ -93,7 +96,9 @@ def _setup_retrieval_path(mock_chat_model, query="neural networks", final_answer
 class TestQueryOrRespondNode:
     """Test the query_or_respond node behaviour."""
 
-    async def test_direct_answer_no_tool_call(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_direct_answer_no_tool_call(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """When LLM returns no tool_calls, graph ends without retrieval."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "qr-direct-1"}}
@@ -106,7 +111,9 @@ class TestQueryOrRespondNode:
         assert not last_msg.tool_calls
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
 
-    async def test_tool_call_triggers_retrieval(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_tool_call_triggers_retrieval(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """When LLM returns a tool call, vector store is queried."""
         _setup_retrieval_path(mock_chat_model, query="kernel")
         config = {"configurable": {"thread_id": "qr-tool-1"}}
@@ -118,7 +125,9 @@ class TestQueryOrRespondNode:
         assert call_args[0][0] == "kernel"
         assert "messages" in result
 
-    async def test_system_message_prepended(self, rag_assistant, mock_chat_model, settings):
+    async def test_system_message_prepended(
+        self, rag_assistant, mock_chat_model, settings
+    ):
         """query_or_respond should prepend the assistant's system message."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "qr-sys-1"}}
@@ -130,7 +139,9 @@ class TestQueryOrRespondNode:
         assert isinstance(call_args[0], SystemMessage)
         assert settings.RAG_ASSISTANT_NAME in call_args[0].content
 
-    async def test_passes_all_conversation_messages(self, rag_assistant, mock_chat_model):
+    async def test_passes_all_conversation_messages(
+        self, rag_assistant, mock_chat_model
+    ):
         """All messages in state should be forwarded to the LLM."""
         _setup_direct_answer(mock_chat_model, "First answer")
         config = {"configurable": {"thread_id": "qr-multi-1"}}
@@ -146,7 +157,9 @@ class TestQueryOrRespondNode:
         # The second call should include messages from both turns
         second_call_messages = model_with_tools.ainvoke.call_args[0][0]
         # SystemMessage + HumanMessage(1) + AIMessage(1) + HumanMessage(2)
-        human_messages = [m for m in second_call_messages if isinstance(m, HumanMessage)]
+        human_messages = [
+            m for m in second_call_messages if isinstance(m, HumanMessage)
+        ]
         assert len(human_messages) == 2
 
 
@@ -174,21 +187,33 @@ class TestRetrieveTool:
         assert "Source:" in tool_messages[0].content
         assert "Content:" in tool_messages[0].content
 
-    async def test_retrieve_empty_results(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_retrieve_empty_results(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """When vector store returns empty, generate gets empty context."""
-        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(return_value=[])
-        _setup_retrieval_path(mock_chat_model, final_answer="I have no information about that.")
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=[]
+        )
+        _setup_retrieval_path(
+            mock_chat_model, final_answer="I have no information about that."
+        )
         config = {"configurable": {"thread_id": "ret-empty-1"}}
 
-        result = await rag_assistant.invoke("What is string theory?", config=config)
+        result = await rag_assistant.invoke(
+            "What is string theory?", config=config
+        )
 
-        context = rag_assistant.get_context(config)
+        context = await rag_assistant.get_context(config)
         assert context == []
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
 
     async def test_retrieve_serialization_format(
-        self, rag_assistant, mock_chat_model, mock_vector_store, sample_documents_with_scores
+        self,
+        rag_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents_with_scores,
     ):
         """Documents should be serialized as 'Source: {metadata}\\nContent: {page_content}'."""
         _setup_retrieval_path(mock_chat_model)
@@ -211,7 +236,9 @@ class TestRetrieveTool:
 
         await rag_assistant.invoke("query", config=config)
 
-        call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        call_kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        )
         assert call_kwargs.kwargs.get("score_threshold") == 0.3
 
     async def test_retrieve_passes_k_to_vector_store(
@@ -231,7 +258,9 @@ class TestRetrieveTool:
 
         await assistant.invoke("query", config=config)
 
-        call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        call_kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        )
         assert call_kwargs.kwargs.get("k") == 15
 
 
@@ -247,12 +276,14 @@ class TestGenerateNode:
         self, rag_assistant, mock_chat_model, mock_vector_store, sample_documents
     ):
         """Full retrieval path should produce context and a final AIMessage."""
-        _setup_retrieval_path(mock_chat_model, final_answer="Networks include softmax and attention.")
+        _setup_retrieval_path(
+            mock_chat_model, final_answer="Networks include softmax and attention."
+        )
         config = {"configurable": {"thread_id": "gen-ctx-1"}}
 
         result = await rag_assistant.invoke("What networks are there?", config=config)
 
-        context = rag_assistant.get_context(config)
+        context = await rag_assistant.get_context(config)
         assert isinstance(context, list)
         assert len(context) > 0
         assert all(isinstance(doc, Document) for doc in context)
@@ -260,7 +291,9 @@ class TestGenerateNode:
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == "Networks include softmax and attention."
 
-    async def test_generate_filters_tool_call_messages(self, rag_assistant, mock_chat_model):
+    async def test_generate_filters_tool_call_messages(
+        self, rag_assistant, mock_chat_model
+    ):
         """AI messages with tool_calls should be excluded from the generate prompt."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "gen-filter-1"}}
@@ -269,9 +302,13 @@ class TestGenerateNode:
 
         # generate calls self.chat_model.ainvoke (not bind_tools)
         generate_call_args = mock_chat_model.ainvoke.call_args[0][0]
-        ai_messages_in_prompt = [m for m in generate_call_args if isinstance(m, AIMessage)]
+        ai_messages_in_prompt = [
+            m for m in generate_call_args if isinstance(m, AIMessage)
+        ]
         for msg in ai_messages_in_prompt:
-            assert not msg.tool_calls, "AI messages with tool_calls should be filtered out"
+            assert not msg.tool_calls, (
+                "AI messages with tool_calls should be filtered out"
+            )
 
     async def test_generate_system_prompt_contains_docs(
         self, rag_assistant, mock_chat_model, mock_vector_store, sample_documents
@@ -291,7 +328,11 @@ class TestGenerateNode:
             assert doc.page_content in system_msg.content
 
     async def test_generate_collects_context_from_tool_messages(
-        self, rag_assistant, mock_chat_model, mock_vector_store, sample_documents_with_scores
+        self,
+        rag_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents_with_scores,
     ):
         """The context field should match artifacts from tool messages."""
         _setup_retrieval_path(mock_chat_model)
@@ -299,7 +340,7 @@ class TestGenerateNode:
 
         await rag_assistant.invoke("query", config=config)
 
-        context = rag_assistant.get_context(config)
+        context = await rag_assistant.get_context(config)
         expected_docs = [doc for doc, _ in sample_documents_with_scores]
         assert len(context) == len(expected_docs)
         for ctx_doc, exp_doc in zip(context, expected_docs):
@@ -314,7 +355,9 @@ class TestGenerateNode:
 class TestConditionalRouting:
     """Test the tools_condition routing logic."""
 
-    async def test_no_tool_calls_routes_to_end(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_no_tool_calls_routes_to_end(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """Plain message → graph ends after query_or_respond, no retrieval."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "route-end-1"}}
@@ -326,7 +369,9 @@ class TestConditionalRouting:
         tool_messages = [m for m in result["messages"] if isinstance(m, ToolMessage)]
         assert len(tool_messages) == 0
 
-    async def test_tool_calls_routes_to_retriever(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_tool_calls_routes_to_retriever(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """Tool call → retriever_tools → generate → END."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "route-ret-1"}}
@@ -380,7 +425,9 @@ class TestStateTransitions:
         tool_messages = [m for m in state["messages"] if isinstance(m, ToolMessage)]
         assert len(tool_messages) > 0
 
-    async def test_multiple_invocations_accumulate_messages(self, rag_assistant, mock_chat_model):
+    async def test_multiple_invocations_accumulate_messages(
+        self, rag_assistant, mock_chat_model
+    ):
         """Same thread_id across invocations should accumulate message history."""
         config = {"configurable": {"thread_id": "state-multi-1"}}
 
@@ -421,14 +468,18 @@ class TestEdgeCases:
     async def test_llm_error_propagates(self, rag_assistant, mock_chat_model):
         """If the LLM raises an exception, it should propagate."""
         model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(side_effect=RuntimeError("LLM unavailable"))
+        model_with_tools.ainvoke = AsyncMock(
+            side_effect=RuntimeError("LLM unavailable")
+        )
         mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
         config = {"configurable": {"thread_id": "edge-llm-err-1"}}
 
         with pytest.raises(RuntimeError, match="LLM unavailable"):
             await rag_assistant.invoke("Hello", config=config)
 
-    async def test_vector_store_error_propagates(self, rag_assistant, mock_chat_model, mock_vector_store):
+    async def test_vector_store_error_propagates(
+        self, rag_assistant, mock_chat_model, mock_vector_store
+    ):
         """If vector store raises during retrieval, the error should not be silently swallowed.
 
         LangGraph's ToolNode catches tool exceptions and converts them to

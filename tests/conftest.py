@@ -312,16 +312,16 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
             yield chunk, {"langgraph_node": "generate"}
 
     assistant.stream = _mock_stream
-    assistant.get_context = MagicMock(
+    assistant.get_context = AsyncMock(
         return_value=[
             doc
             for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value
         ]
     )
-    assistant.get_last_message = MagicMock(
+    assistant.get_last_message = AsyncMock(
         return_value=AIMessage(content="response", id="msg-123")
     )
-    assistant.get_message_from_id = MagicMock(
+    assistant.get_message_from_id = AsyncMock(
         return_value=AIMessage(content="response", id="msg-123")
     )
     return assistant
