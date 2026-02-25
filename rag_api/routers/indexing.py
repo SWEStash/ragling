@@ -1,0 +1,170 @@
+import logging
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from rag_api.dependencies import (
+    get_async_db,
+    get_indexing_service,
+    require_api_key,
+    require_cms_signature,
+)
+from rag_api.models.db import IndexingQueue
+from rag_api.models.indexing import (
+    EnqueueRequest,
+    IndexingQueueItem,
+    CmsWebhookPayload,
+)
+from rag_api.services.indexing import IndexingService
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _operation_from_event(event: str) -> Optional[str]:
+    """Map a CMS event name to an indexing operation."""
+    mapping = {
+        "entry.create": "index",
+        "entry.update": "reindex",
+        "entry.publish": "reindex",
+        "entry.unpublish": "delete",
+        "entry.delete": "delete",
+    }
+    return mapping.get(event)
+
+
+# ---------------------------------------------------------------------------
+# M2M authenticated endpoints (X-API-Key)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/webhook",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="CMS webhook — enqueues an indexing job",
+)
+async def cms_webhook(
+    payload: CmsWebhookPayload,
+    svc: IndexingService = Depends(get_indexing_service),
+    _: None = Depends(require_cms_signature),
+):
+    """
+    Receives CMS lifecycle webhook events and enqueues the appropriate
+    indexing operation. Responds immediately with 202 — processing is async.
+
+    Supported events:
+    - entry.create / entry.update / entry.publish → index / reindex
+    - entry.unpublish / entry.delete              → delete
+    """
+    operation = _operation_from_event(payload.event)
+    if operation is None:
+        # Unknown event — acknowledge without enqueuing
+        return {"queued": False, "reason": f"event '{payload.event}' not handled"}
+
+    entry = payload.entry or {}
+    source_id = str(entry.get("documentId") or entry.get("id") or "")
+    if not source_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Webhook payload missing entry.id",
+        )
+
+    # Derive source_type from model name or uid
+    # uid = "api::content.content" → "conceptos"
+    source_type = payload.model or ""
+    if not source_type and payload.uid:
+        source_type = payload.uid.split("::")[-1].split(".")[0]
+    if not source_type:
+        source_type = "document"
+
+    job = await svc.enqueue_document(
+        source_type=source_type,
+        source_id=source_id,
+        operation=operation,
+    )
+    return {"queued": True, "job_id": str(job.id), "operation": operation}
+
+
+@router.post(
+    "/enqueue",
+    response_model=IndexingQueueItem,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Manually enqueue a document for indexing",
+)
+async def enqueue_document(
+    body: EnqueueRequest,
+    svc: IndexingService = Depends(get_indexing_service),
+    _: None = Depends(require_api_key),
+):
+    """Manually trigger indexing for a document without a CMS webhook."""
+    job = await svc.enqueue_document(
+        source_type=body.source_type,
+        source_id=body.source_id,
+        operation=body.operation,
+        priority=body.priority,
+    )
+    return job
+
+
+@router.get(
+    "/queue",
+    response_model=list[IndexingQueueItem],
+    status_code=status.HTTP_200_OK,
+    summary="List indexing queue items",
+)
+async def list_queue(
+    status_filter: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_async_db),
+    _: None = Depends(require_api_key),
+):
+    """
+    Returns queue items ordered by created_at descending.
+    Optionally filter by status (pending|processing|completed|failed|cancelled).
+    """
+    q = select(IndexingQueue).order_by(IndexingQueue.created_at.desc())
+    if status_filter:
+        q = q.where(IndexingQueue.status == status_filter)
+    q = q.limit(limit).offset(offset)
+    result = await db.execute(q)
+    return list(result.scalars().all())
+
+
+@router.post(
+    "/queue/{job_id}/retry",
+    response_model=IndexingQueueItem,
+    status_code=status.HTTP_200_OK,
+    summary="Reset a failed job back to pending",
+)
+async def retry_job(
+    job_id: UUID,
+    db: AsyncSession = Depends(get_async_db),
+    _: None = Depends(require_api_key),
+):
+    """Reset a failed or cancelled job so it will be picked up by the worker."""
+    job = await db.get(IndexingQueue, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    if job.status not in ("failed", "cancelled"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Job is '{job.status}' — only failed or cancelled jobs can be retried",
+        )
+
+    job.status = "pending"
+    job.attempts = 0
+    job.error_message = None
+    job.scheduled_at = datetime.utcnow().replace(tzinfo=None)
+    await db.commit()
+    await db.refresh(job)
+    return job

@@ -1,7 +1,11 @@
-from setuptools import setup, find_packages
 import os
+
 from dotenv import load_dotenv
+from setuptools import find_packages, setup
 
-load_dotenv()
+# read __version__ from rag_api/version.py without importing the whole package
+main_ns = {}
+with open(os.path.join("rag_api", "version.py")) as f:
+    exec(f.read(), main_ns)
 
-setup(name = "rag_api", version=os.getenv("API_VERSION"), packages = find_packages())
+setup(name="rag_api", version=main_ns["__version__"], packages=find_packages())

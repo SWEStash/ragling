@@ -1,27 +1,89 @@
-from abc import ABC
-from datetime import datetime
 import json
-from typing import Optional
+from datetime import datetime
+from typing import Annotated, Optional
 from uuid import uuid4
-from langchain_openai.chat_models.base import BaseChatModel
-from langfuse.callback import CallbackHandler
-from langgraph.checkpoint.memory import MemorySaver
+
 from langchain_core.documents import Document
-from pydantic import AnyUrl
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import tool
+from langchain_core.vectorstores import VectorStore
+from langchain_openai.chat_models.base import BaseChatModel
+from langfuse import Langfuse
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
-from langchain_postgres.vectorstores import VectorStore
-from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
-from langchain_core.runnables.config import RunnableConfig
+from langgraph.prebuilt.tool_node import ToolNode, tools_condition
+from langgraph.store.base import BaseStore
+from pydantic import AnyUrl
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.config import get_settings
-from rag_api.services.ai import chat_model
-from rag_api.database import vector_store
+# ---------------------------------------------------------------------------
+# Fallback system prompt for the generate node.
+#
+# Uses Langfuse {{variable}} syntax so the same template can be pasted into
+# the Langfuse prompt editor without modification.  When langfuse_client is
+# None (or the remote fetch fails) this constant is used as the prompt.
+# ---------------------------------------------------------------------------
+
+_GENERATE_SYSTEM_PROMPT = (
+    "You are a helpful assistant for question-answering tasks. "
+    "Use the following pieces of retrieved context to answer the question. "
+    "If you don't know the answer, just say that you don't know and ask them  "
+    "if they wish to rephrase the question or ask another one. "
+    "If you need more context, ask for it."
+    "\n\n{{context}}"
+)
 
 
-### *********** LANGGRAPH *********** ###
+def _sanitize_messages(messages: list) -> list:
+    """
+    Remove AIMessages with tool_calls that lack corresponding ToolMessages.
+
+    This prevents OpenAI API errors when a previous graph turn was interrupted
+    after the LLM emitted a tool_call but before the tool response was stored.
+    """
+    result = []
+    i = 0
+    while i < len(messages):
+        msg = messages[i]
+        if msg.type == "ai" and getattr(msg, "tool_calls", None):
+            tool_call_ids = {tc["id"] for tc in msg.tool_calls}
+            # Collect immediately following tool messages
+            j = i + 1
+            found_ids: set[str] = set()
+            while j < len(messages) and messages[j].type == "tool":
+                found_ids.add(messages[j].tool_call_id)
+                j += 1
+            if tool_call_ids.issubset(found_ids):
+                result.extend(messages[i:j])
+                i = j
+            else:
+                # Skip the orphaned AI message and any partial tool responses
+                i = j
+        else:
+            result.append(msg)
+            i += 1
+    return result
+
+
+def _merge_documents(existing: list[Document], new: list[Document]) -> list[Document]:
+    """Merge new documents into existing context, deduplicating by document ID."""
+    existing_ids = {doc.id for doc in existing if doc.id}
+    merged = list(existing)
+    for doc in new:
+        if doc.id is None or doc.id not in existing_ids:
+            merged.append(doc)
+            if doc.id:
+                existing_ids.add(doc.id)
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# RAG Assistant and ChatSession classes - LangGraph
+# ---------------------------------------------------------------------------
 
 
 class RAGAssistant:
@@ -33,15 +95,23 @@ class RAGAssistant:
         """
         A class to represent the state of the RAG Assistant.
         """
-        context: list[Document]  # TODO: reducer para evitar duplicados
+
+        context: Annotated[list[Document], _merge_documents]
 
     def __init__(
-            self, 
-            vector_store: VectorStore, 
-            chat_model: BaseChatModel, 
-            callback_handler: Optional[CallbackHandler] = None,
-            score_threshold: float = 0.5
-        ):
+        self,
+        vector_store: VectorStore,
+        chat_model: BaseChatModel,
+        checkpointer: Optional[BaseCheckpointSaver] = None,
+        store: Optional[BaseStore] = None,
+        callback_handler=None,
+        score_threshold: float = 0.5,
+        assistant_name: str = "Asistente",
+        db_session_factory: Optional[async_sessionmaker] = None,
+        retrieval_k: int = 10,
+        langfuse_client: Optional[Langfuse] = None,
+        generate_prompt_name: str = "rag-generate",
+    ):
         """
         Initialize the RAGAssistant.
 
@@ -50,11 +120,23 @@ class RAGAssistant:
             chat_model (BaseChatModel): The chat model for generating responses.
             callback_handler (Optional[CallbackHandler], optional): The callback handler for tracing. Defaults to None.
             score_threshold (float, optional): The score threshold for document retrieval. Defaults to 0.5.
+            assistant_name (str, optional): The assistant's name used in the system prompt. Defaults to "Asistente".
+            db_session_factory (Optional[async_sessionmaker], optional): Async session factory for BM25 queries. When provided, hybrid search is enabled.
+            retrieval_k (int, optional): Number of candidates to fetch from each retriever before fusion. Defaults to 10.
+            langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. When provided, the generate node fetches the prompt by name from Langfuse, enabling versioning and evaluation. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
+            generate_prompt_name (str, optional): Name of the Langfuse text prompt used by the generate node. Defaults to "rag-generate".
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
+        self.checkpointer = checkpointer if checkpointer is not None else MemorySaver()
+        self.store = store
         self.callback_handler = callback_handler
         self.score_threshold = score_threshold
+        self.assistant_name = assistant_name
+        self.db_session_factory = db_session_factory
+        self.retrieval_k = retrieval_k
+        self.langfuse_client = langfuse_client
+        self.generate_prompt_name = generate_prompt_name
         self.graph = self._create_assistant()
 
     def _create_assistant(self):
@@ -64,10 +146,13 @@ class RAGAssistant:
         Returns:
             CompiledStateGraph: The compiled state graph of the assistant.
         """
+
         @tool(response_format="content_and_artifact")
         async def retrieve(query: str):
             """
             Retrieve documents from the database based on the query.
+            Uses hybrid BM25 + vector search with Reciprocal Rank Fusion when a
+            db_session_factory is available, otherwise falls back to vector-only search.
 
             Args:
                 query (str): The query string.
@@ -75,10 +160,20 @@ class RAGAssistant:
             Returns:
                 tuple: Serialized documents and the list of retrieved documents.
             """
-            retrieved_docs_and_scores = await self.vector_store.asimilarity_search_with_relevance_scores(query, score_threshold=self.score_threshold)
-            retrieved_docs = [item[0] for item in retrieved_docs_and_scores]
+            vector_results = (
+                await self.vector_store.asimilarity_search_with_relevance_scores(
+                    query, k=self.retrieval_k, score_threshold=self.score_threshold
+                )
+            )
+
+            if self.db_session_factory is not None:
+                bm25_results = await self._bm25_search(query, k=self.retrieval_k)
+                retrieved_docs = self._rrf_fusion(vector_results, bm25_results)
+            else:
+                retrieved_docs = [doc for doc, _ in vector_results]
+
             serialized = "\n\n".join(
-                (f"Source: {doc.metadata}\n" f"Content: {doc.page_content}")
+                (f"Source: {doc.metadata}\nContent: {doc.page_content}")
                 for doc in retrieved_docs
             )
             return serialized, retrieved_docs
@@ -94,16 +189,31 @@ class RAGAssistant:
                 dict: The response messages.
             """
             llm_with_tools = self.chat_model.bind_tools([retrieve])
-            # TODO: Externalizar nombre
-            response = await llm_with_tools.ainvoke([SystemMessage("Your name is Asistente, a joyful and helpful assistant.")] + state["messages"])
+            response = await llm_with_tools.ainvoke(
+                [
+                    SystemMessage(
+                        f"Your name is {self.assistant_name}, a joyful and helpful assistant."
+                    )
+                ]
+                + _sanitize_messages(state["messages"])
+            )
             return {"messages": [response]}
 
-        async def generate(state: MessagesState):
+        async def generate(state: MessagesState, config: RunnableConfig):
             """
             Generate the answer using the retrieved context.
 
+            The system prompt is fetched from Langfuse when langfuse_client is
+            set, enabling versioning and evaluation in the Langfuse UI.  On
+            network failure or when the client is absent, _GENERATE_SYSTEM_PROMPT
+            is used as a fallback.  The resolved Langfuse prompt object is
+            forwarded as ``langfuse_prompt`` metadata so the Langfuse callback
+            handler can link this generation to the correct prompt version.
+
             Args:
                 state (MessagesState): The current state of the assistant.
+                config (RunnableConfig): Injected by LangGraph; carries callbacks
+                    and session metadata.
 
             Returns:
                 dict: The response messages and context.
@@ -116,17 +226,25 @@ class RAGAssistant:
                     break
             tool_messages = recent_tool_messages[::-1]
 
-            # TODO: Externalizar prompt
             docs_content = "\n\n".join(doc.content for doc in tool_messages)
-            system_message_content = (
-                "You are an assistant for question-answering tasks. "
-                "Use the following pieces of retrieved context to answer the question. "
-                "If you don't know the answer, just say that you don't know and ask them  "
-                "if they wish to rephrase the question or ask another one. "
-                "If you need more context, ask for it."
-                "\n\n"
-                f"{docs_content}"
-            )
+
+            lf_prompt = None
+            if self.langfuse_client is not None:
+                try:
+                    lf_prompt = self.langfuse_client.get_prompt(
+                        self.generate_prompt_name,
+                        cache_ttl_seconds=300,
+                    )
+                    system_message_content = lf_prompt.compile(context=docs_content)
+                except Exception:
+                    system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
+                        "{{context}}", docs_content
+                    )
+            else:
+                system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
+                    "{{context}}", docs_content
+                )
+
             conversation_messages = [
                 message
                 for message in state["messages"]
@@ -135,12 +253,24 @@ class RAGAssistant:
             ]
             prompt = [SystemMessage(system_message_content)] + conversation_messages
 
-            response = await self.chat_model.ainvoke(prompt)
+            # Merge langfuse_prompt into the run config so the callback handler
+            # can link this LLM call to the fetched prompt version.
+            invoke_config = config
+            if lf_prompt is not None:
+                invoke_config = {
+                    **config,
+                    "metadata": {
+                        **(config.get("metadata") or {}),
+                        "langfuse_prompt": lf_prompt,
+                    },
+                }
+
+            response = await self.chat_model.ainvoke(prompt, config=invoke_config)
             context = []
             for tool_message in tool_messages:
                 context.extend(tool_message.artifact)
             return {"messages": [response], "context": context}
-        
+
         # Graph building
         graph_builder = StateGraph(RAGAssistant.State)
         graph_builder.add_node(query_or_respond)
@@ -158,8 +288,82 @@ class RAGAssistant:
         graph_builder.add_edge("retriever_tools", "generate")
         graph_builder.add_edge("generate", END)
 
-        # TODO: persistencia PostgresSaver
-        return graph_builder.compile(checkpointer=MemorySaver())
+        return graph_builder.compile(checkpointer=self.checkpointer, store=self.store)
+
+    async def _bm25_search(self, query: str, k: int) -> list[Document]:
+        """
+        Full-text search against the document_chunks shadow table using PostgreSQL tsvector.
+
+        Joins the v2 documents table to reconstruct Document objects so the result
+        format is identical to vector search output.
+
+        Args:
+            query (str): The user query.
+            k (int): Maximum number of results to return.
+
+        Returns:
+            list[Document]: Documents ordered by BM25 rank (descending).
+        """
+        sql = text(f"""
+            SELECT
+                d.langchain_id::text  AS id,
+                d.content             AS page_content,
+                d.langchain_metadata  AS metadata
+            FROM {self.vector_store.get_table_name()} d
+            JOIN document_chunks dc ON dc.id = d.langchain_id::text
+            WHERE dc.content_tsv @@ plainto_tsquery('spanish', :query)
+            ORDER BY ts_rank_cd(dc.content_tsv, plainto_tsquery('spanish', :query)) DESC
+            LIMIT :k
+        """)
+        async with self.db_session_factory() as session:
+            result = await session.execute(
+                sql,
+                {"query": query, "k": k},
+            )
+            rows = result.fetchall()
+        return [
+            Document(
+                page_content=row.page_content, metadata=row.metadata or {}, id=row.id
+            )
+            for row in rows
+        ]
+
+    @staticmethod
+    def _rrf_fusion(
+        vector_results: list[tuple[Document, float]],
+        bm25_results: list[Document],
+        rrf_k: int = 60,
+    ) -> list[Document]:
+        """
+        Merge two ranked document lists using Reciprocal Rank Fusion (RRF).
+
+        Each document receives a score of 1/(rrf_k + rank + 1) from each list it
+        appears in; scores are summed and the result is sorted descending.
+
+        Args:
+            vector_results: Ranked (Document, similarity_score) pairs from vector search.
+            bm25_results: Ranked Documents from BM25 search.
+            rrf_k (int): RRF smoothing constant (default 60).
+
+        Returns:
+            list[Document]: Deduplicated, fused-score-sorted documents.
+        """
+        docs_by_id: dict[str, Document] = {}
+        rrf_scores: dict[str, float] = {}
+
+        for rank, (doc, _) in enumerate(vector_results):
+            doc_id = doc.id or f"v_{rank}"
+            docs_by_id[doc_id] = doc
+            rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + 1.0 / (rrf_k + rank + 1)
+
+        for rank, doc in enumerate(bm25_results):
+            doc_id = doc.id or f"b_{rank}"
+            if doc_id not in docs_by_id:
+                docs_by_id[doc_id] = doc
+            rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + 1.0 / (rrf_k + rank + 1)
+
+        sorted_ids = sorted(rrf_scores, key=rrf_scores.__getitem__, reverse=True)
+        return [docs_by_id[doc_id] for doc_id in sorted_ids]
 
     async def invoke(self, message: str, config: RunnableConfig | None = None):
         """
@@ -188,11 +392,12 @@ class RAGAssistant:
             response: The response generated by the graph's asynchronous stream.
         """
         state = {"messages": [HumanMessage(content=message)]}
-        async for response in self.graph.astream(state, config=config, stream_mode="messages"):
+        async for response in self.graph.astream(
+            state, config=config, stream_mode="messages"
+        ):
             yield response
 
-
-    def get_context(self, config: RunnableConfig) -> list[Document]:
+    async def get_context(self, config: RunnableConfig) -> list[Document]:
         """
         Get the context from the last state.
 
@@ -202,11 +407,10 @@ class RAGAssistant:
         Returns:
             list[Document]: The list of documents in the context.
         """
-        last_state = self.graph.get_state(config).values
+        last_state = (await self.graph.aget_state(config)).values
         return last_state.get("context", [])
-    
 
-    def get_last_message(self, config: RunnableConfig) -> AIMessage:
+    async def get_last_message(self, config: RunnableConfig) -> AIMessage:
         """
         Get the last message from the last state.
 
@@ -216,11 +420,12 @@ class RAGAssistant:
         Returns:
             AIMessage: The last message in the state.
         """
-        last_state = self.graph.get_state(config).values
+        last_state = (await self.graph.aget_state(config)).values
         return last_state["messages"][-1]
-    
-    
-    def get_message_from_id(self, message_id: str, config: RunnableConfig) -> AIMessage:
+
+    async def get_message_from_id(
+        self, message_id: str, config: RunnableConfig
+    ) -> AIMessage:
         """
         Get the message with the specified message ID.
 
@@ -231,7 +436,7 @@ class RAGAssistant:
         Returns:
             AIMessage: The message with the specified message ID.
         """
-        state = self.graph.get_state(config).values
+        state = (await self.graph.aget_state(config)).values
         for message in state["messages"]:
             if message.id == message_id:
                 return message
@@ -254,7 +459,6 @@ class ChatSession:
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
         self._set_graph_config()
-        
 
     def _set_graph_config(self):
         """
@@ -272,7 +476,7 @@ class ChatSession:
                 "langfuse_session_id": self.thread_id,
             }
 
-    async def ask(self, message: str) -> tuple[AIMessage, list[AnyUrl]]:      
+    async def ask(self, message: str) -> tuple[AIMessage, list[AnyUrl], str]:
         """
         Asynchronously ask a question and get a response.
 
@@ -280,12 +484,18 @@ class ChatSession:
             message (str): The input message to be processed.
 
         Returns:
-            tuple: The response message and the list of document sources.
+            tuple: The response message, list of document sources, and run_id (Langfuse trace_id).
         """
-        response = await self.assistant.invoke(message, config=self.graph_config)
+        run_id = uuid4()
+        config = {**self.graph_config, "run_id": run_id}
+        response = await self.assistant.invoke(message, config=config)
         documents = response.get("context", [])
-        return response["messages"][-1], list(set([doc.metadata["source"] for doc in documents]))
-    
+        return (
+            response["messages"][-1],
+            list(set([doc.metadata["source"] for doc in documents])),
+            str(run_id),
+        )
+
     @staticmethod
     def _format_stream_event(event_name: str, event_data: str) -> str:
         """
@@ -303,7 +513,6 @@ class ChatSession:
         for line in data_lines:
             stream_output += f"data: {line}\n"
         return stream_output + "\n"
-    
 
     async def ask_stream(self, message: str):
         """
@@ -315,22 +524,31 @@ class ChatSession:
         Yields:
             str: The response generated by the graph's asynchronous stream.
         """
+        run_id = uuid4()
+        config = {**self.graph_config, "run_id": run_id}
         message_id = ""
         event_name = "ai_message"
-        async for message_chunk, metadata in self.assistant.stream(message, config=self.graph_config):
+        async for message_chunk, metadata in self.assistant.stream(
+            message, config=config
+        ):
             if message_chunk.content and message_chunk.type == "AIMessageChunk":
                 if message_id == "":
                     message_id = message_chunk.id
                 yield self._format_stream_event(event_name, message_chunk.content)
 
-        metadata = {"thread_id": self.thread_id, "message_id": message_id, "created": datetime.now().isoformat()}
+        metadata = {
+            "thread_id": self.thread_id,
+            "message_id": message_id,
+            "created": datetime.now().isoformat(),
+            "trace_id": str(run_id),
+        }
         yield self._format_stream_event("metadata", json.dumps(metadata))
 
-        event_data = list(set([doc.metadata["source"] for doc in self.assistant.get_context(self.graph_config)]))
+        context = await self.assistant.get_context(config)
+        event_data = list(set([doc.metadata["source"] for doc in context]))
         yield self._format_stream_event("sources", json.dumps(event_data))
-    
 
-    def get_message(self, message_id: Optional[str] = None) -> AIMessage:
+    async def get_message(self, message_id: Optional[str] = None) -> AIMessage:
         """
         Get the message with the specified message ID.
 
@@ -341,19 +559,20 @@ class ChatSession:
             AIMessage: The message with the specified message ID.
         """
         if message_id is not None:
-            return self.assistant.get_message_from_id(message_id, self.graph_config)
-        return self.assistant.get_last_message(self.graph_config)
-    
+            return await self.assistant.get_message_from_id(
+                message_id, self.graph_config
+            )
+        return await self.assistant.get_last_message(self.graph_config)
 
-    def get_sources(self) -> list[AnyUrl]:
+    async def get_sources(self) -> list[AnyUrl]:
         """
         Get the sources of the documents in the context.
 
         Returns:
             list[AnyUrl]: The list of document sources.
         """
-        return list(set([doc.metadata["source"] for doc in self.assistant.get_context(self.graph_config)]))
-    
+        context = await self.assistant.get_context(self.graph_config)
+        return list(set([doc.metadata["source"] for doc in context]))
 
     def reset(self):
         """
@@ -361,17 +580,3 @@ class ChatSession:
         """
         self.thread_id = str(uuid4())
         self._set_graph_config()
-
-
-
-### *********** INSTANCIAS *********** ###
-# Langfuse Configuration
-tracing_callback_handler = CallbackHandler()
-# tracing_callback_handler.auth_check()
-
-assistant = RAGAssistant(
-    vector_store=vector_store, 
-    chat_model=chat_model, 
-    callback_handler=tracing_callback_handler, 
-    score_threshold=get_settings().RAG_THRESHOLD_SCORE
-)

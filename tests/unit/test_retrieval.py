@@ -7,23 +7,26 @@ Tests cover:
 - RAGAssistant retrieve tool (serialization, score filtering, context extraction)
 - Document lookup by ID and CMS ID
 - Edge cases (empty results, special characters, long/short queries)
+- RRF fusion logic (_rrf_fusion)
+- BM25 search (_bm25_search with mock DB session)
+- Hybrid retrieve tool (vector-only vs hybrid mode, retrieval_k forwarding)
 
 All external services (Azure OpenAI, PostgreSQL) are mocked.
 """
 
 import math
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from tests.fixtures.sample_documents import (
     EMBEDDING_DIM,
+    _make_embedding,
     get_sample_documents,
     get_sample_embeddings,
-    _make_embedding,
 )
-
 
 pytestmark = pytest.mark.unit
 
@@ -213,40 +216,48 @@ class TestThresholdFiltering:
         async def _search(query, *, score_threshold=0.0, **kwargs):
             return [(d, s) for d, s in all_results if s >= score_threshold]
 
-        store.asimilarity_search_with_relevance_scores = AsyncMock(
-            side_effect=_search
-        )
+        store.asimilarity_search_with_relevance_scores = AsyncMock(side_effect=_search)
         return store
 
     async def test_high_threshold_filters_low_scores(self, store_with_varied_scores):
-        results = await store_with_varied_scores.asimilarity_search_with_relevance_scores(
-            "query", score_threshold=0.8
+        results = (
+            await store_with_varied_scores.asimilarity_search_with_relevance_scores(
+                "query", score_threshold=0.8
+            )
         )
         assert len(results) == 1
         assert results[0][1] >= 0.8
 
     async def test_low_threshold_returns_all(self, store_with_varied_scores):
-        results = await store_with_varied_scores.asimilarity_search_with_relevance_scores(
-            "query", score_threshold=0.1
+        results = (
+            await store_with_varied_scores.asimilarity_search_with_relevance_scores(
+                "query", score_threshold=0.1
+            )
         )
         assert len(results) == 3
 
     async def test_exact_threshold_boundary(self, store_with_varied_scores):
-        results = await store_with_varied_scores.asimilarity_search_with_relevance_scores(
-            "query", score_threshold=0.60
+        results = (
+            await store_with_varied_scores.asimilarity_search_with_relevance_scores(
+                "query", score_threshold=0.60
+            )
         )
         assert len(results) == 2
         assert all(score >= 0.60 for _, score in results)
 
     async def test_threshold_above_all_scores(self, store_with_varied_scores):
-        results = await store_with_varied_scores.asimilarity_search_with_relevance_scores(
-            "query", score_threshold=0.99
+        results = (
+            await store_with_varied_scores.asimilarity_search_with_relevance_scores(
+                "query", score_threshold=0.99
+            )
         )
         assert results == []
 
     async def test_zero_threshold_returns_all(self, store_with_varied_scores):
-        results = await store_with_varied_scores.asimilarity_search_with_relevance_scores(
-            "query", score_threshold=0.0
+        results = (
+            await store_with_varied_scores.asimilarity_search_with_relevance_scores(
+                "query", score_threshold=0.0
+            )
         )
         assert len(results) == 3
 
@@ -265,9 +276,7 @@ class TestMetadataFiltering:
             key = list(filter.keys())[0]
             op = list(filter[key].keys())[0]
             val = filter[key][op]
-            return [
-                d for d in sample_documents if d.metadata.get(key) == val
-            ]
+            return [d for d in sample_documents if d.metadata.get(key) == val]
 
         store.search = MagicMock(side_effect=_search)
         return store
@@ -299,20 +308,34 @@ class TestMetadataFiltering:
 
 
 class TestDocumentLookupById:
-    """Test get_by_ids for the contents endpoint."""
+    """
+    Test get_by_ids mock behaviour.
 
-    def test_get_existing_document(self, mock_vector_store, sample_documents):
-        results = mock_vector_store.get_by_ids(["cms-doc-1"])
-        assert len(results) == 1
-        assert results[0].metadata["documentId"] == "cms-doc-1"
+    The real PGVector.get_by_ids() filters by langchain_pg_embedding.id (row id),
+    not by documentId metadata. The mock returns all sample documents for any ids
+    list, reflecting that the row-id mapping is external to the mock.
+    # TODO: migrate to langchain_postgres version that uses a single table for all collections
+    """
 
-    def test_get_nonexistent_document(self, mock_vector_store):
-        results = mock_vector_store.get_by_ids(["nonexistent-uuid"])
-        assert results == []
+    def test_get_by_ids_returns_documents(self, mock_vector_store, sample_documents):
+        """get_by_ids returns documents for a given ids list."""
+        results = mock_vector_store.get_by_ids(["some-row-id"])
+        assert len(results) == len(sample_documents)
+        assert all(hasattr(d, "page_content") for d in results)
 
-    def test_get_multiple_documents(self, mock_vector_store):
-        results = mock_vector_store.get_by_ids(["cms-doc-1", "cms-doc-2"])
-        assert len(results) == 2
+    def test_get_by_ids_returns_all_sample_docs_regardless_of_ids(
+        self, mock_vector_store, sample_documents
+    ):
+        """Mock returns all sample docs regardless of which ids are requested."""
+        results_single = mock_vector_store.get_by_ids(["id-a"])
+        results_multiple = mock_vector_store.get_by_ids(["id-a", "id-b"])
+        assert len(results_single) == len(sample_documents)
+        assert len(results_multiple) == len(sample_documents)
+
+    def test_get_by_ids_returns_list(self, mock_vector_store):
+        """get_by_ids always returns a list."""
+        results = mock_vector_store.get_by_ids([])
+        assert isinstance(results, list)
 
 
 class TestKNearestNeighbors:
@@ -321,7 +344,13 @@ class TestKNearestNeighbors:
     @pytest.fixture
     def store_with_k_limit(self):
         all_docs = [
-            (Document(page_content=f"doc {i}", metadata={"source": f"s{i}", "documentId": f"d{i}"}), 0.9 - i * 0.1)
+            (
+                Document(
+                    page_content=f"doc {i}",
+                    metadata={"source": f"s{i}", "documentId": f"d{i}"},
+                ),
+                0.9 - i * 0.1,
+            )
             for i in range(10)
         ]
         store = MagicMock()
@@ -396,16 +425,16 @@ class TestRAGAssistantRetrieve:
         last_msg = result["messages"][-1]
         assert last_msg.type == "ai"
 
-    async def test_invoke_passes_score_threshold(self, rag_assistant, mock_vector_store):
+    async def test_invoke_passes_score_threshold(
+        self, rag_assistant, mock_vector_store
+    ):
         config = {"configurable": {"thread_id": "test-thread-3"}}
         await rag_assistant.invoke("query", config=config)
 
         # If the LLM chose to call retrieve, verify threshold was passed
         if mock_vector_store.asimilarity_search_with_relevance_scores.called:
             call_kwargs = (
-                mock_vector_store
-                .asimilarity_search_with_relevance_scores
-                .call_args
+                mock_vector_store.asimilarity_search_with_relevance_scores.call_args
             )
             assert call_kwargs.kwargs.get("score_threshold") == 0.3
 
@@ -444,8 +473,7 @@ class TestRetrieveToolSerialization:
 
     def test_serialize_empty_documents(self):
         serialized = "\n\n".join(
-            f"Source: {doc.metadata}\nContent: {doc.page_content}"
-            for doc in []
+            f"Source: {doc.metadata}\nContent: {doc.page_content}" for doc in []
         )
         assert serialized == ""
 
@@ -468,7 +496,7 @@ class TestChatSessionRetrieval:
     """Test ChatSession methods that interact with retrieval results."""
 
     async def test_ask_returns_message_and_sources(self, mock_chat_session):
-        message, sources = await mock_chat_session.ask("What is a kernel?")
+        message, sources, _ = await mock_chat_session.ask("What is a kernel?")
         assert isinstance(message, AIMessage)
         assert isinstance(sources, list)
 
@@ -485,7 +513,7 @@ class TestChatSessionRetrieval:
                 "context": dup_docs,
             }
         )
-        _, sources = await mock_chat_session.ask("query")
+        _, sources, _ = await mock_chat_session.ask("query")
         assert len(sources) == 1
 
     async def test_ask_no_context_returns_empty_sources(self, mock_chat_session):
@@ -495,7 +523,7 @@ class TestChatSessionRetrieval:
                 "context": [],
             }
         )
-        _, sources = await mock_chat_session.ask("query without context")
+        _, sources, _ = await mock_chat_session.ask("query without context")
         assert sources == []
 
     def test_get_sources_returns_list(self, mock_chat_session):
@@ -552,12 +580,11 @@ class TestEdgeCases:
 
     async def test_query_with_sql_injection_chars(self, mock_vector_store):
         """Queries with SQL-like content should be passed as-is (parameterized)."""
+        # TODO: migrate to langchain_postgres version that uses a single table for all collections
         malicious = "'; DROP TABLE langchain_pg_embedding; --"
         await mock_vector_store.asimilarity_search_with_relevance_scores(malicious)
         call_args = (
-            mock_vector_store
-            .asimilarity_search_with_relevance_scores
-            .call_args[0][0]
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args[0][0]
         )
         assert call_args == malicious
 
@@ -606,7 +633,7 @@ class TestEdgeCases:
                 # no "context" key at all
             }
         )
-        message, sources = await mock_chat_session.ask("hola")
+        message, sources, _ = await mock_chat_session.ask("hola")
         assert isinstance(message, AIMessage)
         assert sources == []
 
@@ -635,10 +662,10 @@ class TestMultiLanguageQueries:
     @pytest.mark.parametrize(
         "query",
         [
-            "What neural networks does the model use?",       # Spanish
-            "What neural networks are in the report?",          # English
-            "Quais redes existem para imagens?",     # Portuguese
-            "Που χρησιμοποιείται η παλινδρόμηση;",                 # Greek
+            "What neural networks does the model use?",  # Spanish
+            "What neural networks are in the report?",  # English
+            "Quais redes existem para imagens?",  # Portuguese
+            "Που χρησιμοποιείται η παλινδρόμηση;",  # Greek
         ],
         ids=["spanish", "english", "portuguese", "bayesiano"],
     )
@@ -647,3 +674,334 @@ class TestMultiLanguageQueries:
         tracking_store.asimilarity_search_with_relevance_scores.assert_called_once_with(
             query
         )
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 6. RRF FUSION
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestRRFFusion:
+    """
+    Unit tests for RAGAssistant._rrf_fusion().
+
+    Pure function — no mocks needed, no external services.
+    """
+
+    def _vp(self, id_: str, content: str = "doc", score: float = 0.8):
+        """Helper: (Document, score) pair for vector results."""
+        return (Document(page_content=content, metadata={}, id=id_), score)
+
+    def _bd(self, id_: str, content: str = "doc"):
+        """Helper: Document for BM25 results."""
+        return Document(page_content=content, metadata={}, id=id_)
+
+    def test_disjoint_sets_returns_all_docs(self):
+        from rag_api.services.chat import RAGAssistant
+
+        vector = [self._vp(f"v{i}") for i in range(3)]
+        bm25 = [self._bd(f"b{i}") for i in range(2)]
+        result = RAGAssistant._rrf_fusion(vector, bm25)
+        assert len(result) == 5
+
+    def test_shared_doc_ranks_above_exclusive_docs(self):
+        """A doc at rank-0 in both lists gets 2× the score of any rank-0-only doc."""
+        from rag_api.services.chat import RAGAssistant
+
+        vector = [self._vp("shared"), self._vp("v-only")]
+        bm25 = [self._bd("shared"), self._bd("b-only")]
+        result = RAGAssistant._rrf_fusion(vector, bm25)
+        assert result[0].id == "shared"
+
+    def test_empty_bm25_preserves_vector_order(self):
+        from rag_api.services.chat import RAGAssistant
+
+        vector = [self._vp(f"v{i}") for i in range(3)]
+        result = RAGAssistant._rrf_fusion(vector, [])
+        assert [d.id for d in result] == ["v0", "v1", "v2"]
+
+    def test_empty_vector_preserves_bm25_order(self):
+        from rag_api.services.chat import RAGAssistant
+
+        bm25 = [self._bd(f"b{i}") for i in range(3)]
+        result = RAGAssistant._rrf_fusion([], bm25)
+        assert [d.id for d in result] == ["b0", "b1", "b2"]
+
+    def test_both_empty_returns_empty(self):
+        from rag_api.services.chat import RAGAssistant
+
+        assert RAGAssistant._rrf_fusion([], []) == []
+
+    def test_deduplication_by_id(self):
+        """Same IDs in both lists should produce a deduplicated result."""
+        from rag_api.services.chat import RAGAssistant
+
+        ids = ["id-0", "id-1", "id-2"]
+        vector = [self._vp(id_) for id_ in ids]
+        bm25 = [self._bd(id_) for id_ in ids]
+        result = RAGAssistant._rrf_fusion(vector, bm25)
+        assert len(result) == 3
+
+    def test_fallback_ids_when_doc_id_is_none(self):
+        """Documents without .id use positional fallback IDs so they are not collapsed."""
+        from rag_api.services.chat import RAGAssistant
+
+        vector = [(Document(page_content="a", metadata={}), 0.9)]  # id=None
+        bm25 = [Document(page_content="b", metadata={})]  # id=None
+        result = RAGAssistant._rrf_fusion(vector, bm25)
+        assert len(result) == 2
+
+    def test_result_is_sorted_by_descending_rrf_score(self):
+        """Lower rank in vector list → higher score → earlier position in result."""
+        from rag_api.services.chat import RAGAssistant
+
+        # v0 is rank-0 (best), v4 is rank-4 (worst)
+        vector = [self._vp(f"v{i}") for i in range(5)]
+        result = RAGAssistant._rrf_fusion(vector, [])
+        assert result[0].id == "v0"
+        assert result[-1].id == "v4"
+
+    def test_rrf_k_parameter_changes_score_magnitude_not_order(self):
+        """rrf_k doesn't change relative ordering when only one list is non-empty."""
+        from rag_api.services.chat import RAGAssistant
+
+        vector = [self._vp(f"v{i}") for i in range(3)]
+        result_default = RAGAssistant._rrf_fusion(vector, [], rrf_k=60)
+        result_custom = RAGAssistant._rrf_fusion(vector, [], rrf_k=1)
+        assert [d.id for d in result_default] == [d.id for d in result_custom]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 7. BM25 SEARCH
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestBM25Search:
+    """Tests for RAGAssistant._bm25_search() with a mock async DB session."""
+
+    @pytest.fixture
+    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_db_session_factory):
+        from rag_api.services.chat import RAGAssistant
+
+        return RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            db_session_factory=mock_db_session_factory,
+        )
+
+    async def test_bm25_returns_documents(self, rag_hybrid, sample_documents):
+        docs = await rag_hybrid._bm25_search("neural networks", k=5)
+        assert isinstance(docs, list)
+        assert len(docs) == len(sample_documents)
+        assert all(isinstance(d, Document) for d in docs)
+
+    async def test_bm25_preserves_page_content(self, rag_hybrid, sample_documents):
+        docs = await rag_hybrid._bm25_search("redes", k=5)
+        for doc, expected in zip(docs, sample_documents):
+            assert doc.page_content == expected.page_content
+
+    async def test_bm25_passes_query_param(self, rag_hybrid, mock_db_session_factory):
+        await rag_hybrid._bm25_search("kernel", k=5)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["query"] == "kernel"
+
+    async def test_bm25_passes_k_param(self, rag_hybrid, mock_db_session_factory):
+        await rag_hybrid._bm25_search("redes", k=7)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["k"] == 7
+
+    async def test_bm25_queries_documents_table(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """_bm25_search targets the 'documents' table (hardcoded in SQL, not a param)."""
+        await rag_hybrid._bm25_search("redes", k=5)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        executed_sql = str(mock_session.execute.call_args[0][0])
+        assert "documents" in executed_sql
+
+    async def test_bm25_empty_result(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = []
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        empty_factory = MagicMock()
+        empty_factory.return_value = mock_cm
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            db_session_factory=empty_factory,
+        )
+        docs = await assistant._bm25_search("quantum physics", k=5)
+        assert docs == []
+
+    async def test_bm25_doc_id_set_from_row(self, rag_hybrid, mock_db_session_factory):
+        """Each returned Document carries the id from the corresponding row."""
+        docs = await rag_hybrid._bm25_search("redes", k=5)
+        for i, doc in enumerate(docs):
+            assert doc.id == f"chunk-id-{i}"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 8. HYBRID RETRIEVE TOOL BEHAVIOUR
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestHybridRetrieve:
+    """
+    Test the retrieve tool in hybrid mode (db_session_factory provided)
+    versus vector-only mode (db_session_factory=None).
+    """
+
+    @pytest.fixture
+    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_db_session_factory):
+        from rag_api.services.chat import RAGAssistant
+
+        return RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            db_session_factory=mock_db_session_factory,
+            retrieval_k=10,
+        )
+
+    @pytest.fixture
+    def rag_vector_only(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        return RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+        )
+
+    def _setup_retrieval(self, mock_chat_model, final_answer="Answer."):
+        from uuid import uuid4 as _uuid4
+
+        from langchain_core.messages import AIMessage
+
+        tool_msg = AIMessage(
+            content="",
+            id=f"msg-{_uuid4()}",
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "networks"},
+                    "id": "call-1",
+                    "type": "tool_call",
+                }
+            ],
+        )
+        final = AIMessage(content=final_answer, id=f"msg-{_uuid4()}")
+        model_with_tools = AsyncMock()
+        model_with_tools.ainvoke = AsyncMock(return_value=tool_msg)
+        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
+        mock_chat_model.ainvoke = AsyncMock(return_value=final)
+
+    async def test_hybrid_calls_both_vector_and_bm25(
+        self, rag_hybrid, mock_chat_model, mock_vector_store, mock_db_session_factory
+    ):
+        """With db_session_factory, both pgvector and the BM25 DB are queried."""
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "hybrid-both-1"}}
+        await rag_hybrid.invoke("What networks are there?", config=config)
+
+        mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        mock_session.execute.assert_called_once()
+
+    async def test_vector_only_skips_bm25(
+        self, rag_vector_only, mock_chat_model, mock_vector_store
+    ):
+        """Without db_session_factory, only the vector store is queried."""
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "vec-only-1"}}
+        await rag_vector_only.invoke("What networks are there?", config=config)
+
+        mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
+
+    async def test_hybrid_passes_retrieval_k_to_vector_store(
+        self, rag_hybrid, mock_chat_model, mock_vector_store
+    ):
+        """The retrieve tool forwards retrieval_k as k= to the vector search."""
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "hybrid-k-1"}}
+        await rag_hybrid.invoke("query", config=config)
+
+        call_kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        )
+        assert call_kwargs.kwargs.get("k") == 10
+
+    async def test_vector_only_passes_retrieval_k_to_vector_store(
+        self, rag_vector_only, mock_chat_model, mock_vector_store
+    ):
+        """retrieval_k is forwarded even in vector-only mode."""
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "vec-k-1"}}
+        await rag_vector_only.invoke("query", config=config)
+
+        call_kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        )
+        assert call_kwargs.kwargs.get("k") == 10  # default retrieval_k
+
+    async def test_hybrid_context_contains_fused_docs(
+        self, rag_hybrid, mock_chat_model, sample_documents
+    ):
+        """
+        Hybrid context includes docs from both sources.
+        Vector returns 3 docs (id=None → v_0..v_2) and BM25 returns 3 docs
+        (id=chunk-id-0..2) — all unique, so RRF produces 6 results.
+        """
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "hybrid-ctx-1"}}
+        await rag_hybrid.invoke("What networks are there?", config=config)
+
+        context = rag_hybrid.get_context(config)
+        assert len(context) >= len(sample_documents)
+
+    async def test_vector_only_context_equals_vector_results(
+        self, rag_vector_only, mock_chat_model, sample_documents_with_scores
+    ):
+        """Without hybrid search, context matches vector results exactly."""
+        self._setup_retrieval(mock_chat_model)
+        config = {"configurable": {"thread_id": "vec-ctx-1"}}
+        await rag_vector_only.invoke("What networks are there?", config=config)
+
+        context = rag_vector_only.get_context(config)
+        expected = [doc for doc, _ in sample_documents_with_scores]
+        assert len(context) == len(expected)
+        for ctx_doc, exp_doc in zip(context, expected):
+            assert ctx_doc.page_content == exp_doc.page_content
+
+    def test_default_retrieval_k_is_ten(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+        )
+        assert assistant.retrieval_k == 10
+
+    def test_custom_retrieval_k_is_stored(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            retrieval_k=20,
+        )
+        assert assistant.retrieval_k == 20
+        assert assistant.retrieval_k == 20

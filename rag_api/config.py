@@ -1,10 +1,22 @@
-from pydantic import Field, AnyHttpUrl, PostgresDsn, field_validator, computed_field
-from pydantic_settings import BaseSettings
-from typing import List, Union
 from functools import lru_cache
+from typing import List, Optional, Union
+
+from pydantic import AnyHttpUrl, Field, PostgresDsn, computed_field, field_validator
+from pydantic_settings import BaseSettings
+
+from rag_api.version import __version__
 
 
 class Settings(BaseSettings):
+    # API Version
+    API_VERSION: str = __version__
+
+    # Development mode
+    ENV: str = Field("production")
+
+    def is_production(self) -> bool:
+        return self.ENV == "production"
+
     # BACKEND_CORS_ORIGINS is a JSON-formatted list of origins
     # e.g: '["http://localhost", "http://localhost:4200", "http://localhost:3000"]'
     BACKEND_CORS_ORIGINS: List[AnyHttpUrl] = [
@@ -20,8 +32,6 @@ class Settings(BaseSettings):
             return v
         raise ValueError(v)
 
-    API_PATH_V1: str = Field("/api/v1")
-
     # Conexion a la DB del servicio
     POSTGRES_HOST: str = Field("localhost")
     POSTGRES_PORT: str = Field(5432)
@@ -33,6 +43,19 @@ class Settings(BaseSettings):
     @property
     def DATABASE_URI(self) -> PostgresDsn:
         return f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+
+    @computed_field
+    @property
+    def PG_CONNINFO(self) -> str:
+        """psycopg connection string for AsyncConnectionPool (no SQLAlchemy driver prefix)."""
+        return (
+            f"host={self.POSTGRES_HOST} port={self.POSTGRES_PORT} "
+            f"dbname={self.POSTGRES_DB} user={self.POSTGRES_USER} "
+            f"password={self.POSTGRES_PASSWORD}"
+        )
+
+    # Name of the collection used by langchain_postgres to store vectors.
+    VECTORSTORE_COLLECTION_NAME: str = Field("rag_documents")
 
     # AI service config
     AI_SERVICE_API_KEY: str
@@ -54,18 +77,34 @@ class Settings(BaseSettings):
     # API PORT
     API_PORT: int = Field(8000)
 
-    # API Version
-    API_VERSION: str = Field("0.1.0")
-
     # RAG_TUNING
     RAG_THRESHOLD_SCORE: float = Field(0.5)
-    
-    # Development mode
-    DEVELOPMENT_MODE: int = Field(1)
+    RAG_ASSISTANT_NAME: str = Field("Asistente")
+    # Name of the Langfuse text prompt used by the generate node.
+    # Create this prompt in the Langfuse UI with a {{context}} variable.
+    RAG_GENERATE_PROMPT_NAME: str = Field("rag-generate")
+
+    # Indexing pipeline
+    INDEXING_CHUNK_SIZE: int = Field(1000)
+    INDEXING_CHUNK_OVERLAP: int = Field(200)
+    # Dimensions of the active embedding model (text-embedding-3-small = 1536)
+    AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
+
+    # Auth
+    @computed_field
+    @property
+    def AUTH_DISABLED(self) -> bool:
+        return not self.is_production()
+
+    # M2M auth — CMS webhook signature secret (SHA-512 HMAC)
+    CMS_WEBHOOK_SECRET: Optional[str] = Field(None)
+    # Comma-separated static API keys for machine-to-machine access
+    M2M_API_KEYS: Optional[str] = Field(None)
 
     class Config:
         case_sensitive = True
         env_file = ".env"
+
 
 @lru_cache()
 def get_settings():

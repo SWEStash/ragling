@@ -29,7 +29,6 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-
 pytestmark = pytest.mark.unit
 
 
@@ -43,7 +42,12 @@ def _make_tool_call_response(query: str = "redes", call_id: str = "call_1"):
         content="",
         id=f"msg-{uuid4()}",
         tool_calls=[
-            {"name": "retrieve", "args": {"query": query}, "id": call_id, "type": "tool_call"}
+            {
+                "name": "retrieve",
+                "args": {"query": query},
+                "id": call_id,
+                "type": "tool_call",
+            }
         ],
     )
 
@@ -52,7 +56,9 @@ def _make_direct_response(content: str = "Direct answer"):
     return AIMessage(content=content, id=f"msg-{uuid4()}")
 
 
-def _setup_retrieval_path(mock_chat_model, query="networks", final_answer="Final answer"):
+def _setup_retrieval_path(
+    mock_chat_model, query="networks", final_answer="Final answer"
+):
     """Configure mocks for the full retrieval → generate path."""
     tool_msg = _make_tool_call_response(query=query)
     final_msg = _make_direct_response(final_answer)
@@ -84,6 +90,174 @@ def rag_assistant(mock_vector_store, mock_chat_model):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# 0. _sanitize_messages — pure unit, no mocks needed
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestSanitizeMessages:
+    """Unit tests for _sanitize_messages().
+
+    The function removes AIMessages whose tool_calls lack matching ToolMessages,
+    preventing OpenAI 400 errors when a prior graph turn was interrupted
+    mid-flight (tool call emitted, tool response never stored).
+    """
+
+    @pytest.fixture(autouse=True)
+    def _import(self):
+        from rag_api.services.chat import _sanitize_messages
+
+        self.sanitize = _sanitize_messages
+
+    # ------------------------------------------------------------------
+    # Passthrough cases
+    # ------------------------------------------------------------------
+
+    def test_empty_list(self):
+        assert self.sanitize([]) == []
+
+    def test_human_message_passthrough(self):
+        msgs = [HumanMessage(content="hola")]
+        assert self.sanitize(msgs) == msgs
+
+    def test_ai_message_without_tool_calls_passthrough(self):
+        msgs = [AIMessage(content="direct answer", id="ai-1")]
+        assert self.sanitize(msgs) == msgs
+
+    def test_mixed_non_tool_messages_passthrough(self):
+        msgs = [
+            HumanMessage(content="question"),
+            AIMessage(content="answer", id="ai-1"),
+            HumanMessage(content="second question"),
+            AIMessage(content="second answer", id="ai-2"),
+        ]
+        assert self.sanitize(msgs) == msgs
+
+    # ------------------------------------------------------------------
+    # Resolved tool calls — should be kept
+    # ------------------------------------------------------------------
+
+    def test_resolved_tool_call_kept(self):
+        """AI message + matching ToolMessage should pass through intact."""
+        ai_msg = AIMessage(
+            content="",
+            id="ai-tc-1",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_1", "type": "tool_call"}],
+        )
+        tool_msg = ToolMessage(content="docs", tool_call_id="call_1", id="tm-1")
+        result = self.sanitize([ai_msg, tool_msg])
+        assert result == [ai_msg, tool_msg]
+
+    def test_multiple_tool_calls_all_resolved_kept(self):
+        """An AI message with two tool calls, both answered, should be kept."""
+        ai_msg = AIMessage(
+            content="",
+            id="ai-tc-2",
+            tool_calls=[
+                {"name": "retrieve", "args": {"query": "q1"}, "id": "call_A", "type": "tool_call"},
+                {"name": "retrieve", "args": {"query": "q2"}, "id": "call_B", "type": "tool_call"},
+            ],
+        )
+        tm_a = ToolMessage(content="docs_a", tool_call_id="call_A", id="tm-a")
+        tm_b = ToolMessage(content="docs_b", tool_call_id="call_B", id="tm-b")
+        result = self.sanitize([ai_msg, tm_a, tm_b])
+        assert result == [ai_msg, tm_a, tm_b]
+
+    def test_full_conversation_with_resolved_tool_call_kept(self):
+        """A realistic multi-message history with one resolved retrieval is untouched."""
+        human = HumanMessage(content="what networks are there?")
+        ai_tc = AIMessage(
+            content="",
+            id="ai-tc-3",
+            tool_calls=[{"name": "retrieve", "args": {"query": "networks"}, "id": "call_X", "type": "tool_call"}],
+        )
+        tool_resp = ToolMessage(content="Kernel...", tool_call_id="call_X", id="tm-x")
+        ai_final = AIMessage(content="Hay kernel.", id="ai-final-3")
+        msgs = [human, ai_tc, tool_resp, ai_final]
+        assert self.sanitize(msgs) == msgs
+
+    # ------------------------------------------------------------------
+    # Orphaned tool calls — should be removed
+    # ------------------------------------------------------------------
+
+    def test_orphaned_tool_call_removed(self):
+        """An AI message with a tool_call and NO subsequent ToolMessage is dropped."""
+        ai_msg = AIMessage(
+            content="",
+            id="ai-orphan-1",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_orphan", "type": "tool_call"}],
+        )
+        result = self.sanitize([ai_msg])
+        assert result == []
+
+    def test_orphaned_tool_call_with_following_human_message_removed(self):
+        """Orphaned AI+tool_call block is dropped; the following human message is kept."""
+        ai_orphan = AIMessage(
+            content="",
+            id="ai-orphan-2",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_orph2", "type": "tool_call"}],
+        )
+        human_follow = HumanMessage(content="next question")
+        result = self.sanitize([ai_orphan, human_follow])
+        assert result == [human_follow]
+
+    def test_partial_tool_responses_removed(self):
+        """When two tool calls are emitted but only one is answered, both AI message
+        and partial ToolMessage are removed."""
+        ai_msg = AIMessage(
+            content="",
+            id="ai-partial",
+            tool_calls=[
+                {"name": "retrieve", "args": {"query": "q1"}, "id": "call_P1", "type": "tool_call"},
+                {"name": "retrieve", "args": {"query": "q2"}, "id": "call_P2", "type": "tool_call"},
+            ],
+        )
+        partial_tool = ToolMessage(content="only one", tool_call_id="call_P1", id="tm-p1")
+        # call_P2 has no ToolMessage response
+        result = self.sanitize([ai_msg, partial_tool])
+        assert result == []
+
+    def test_orphaned_call_in_middle_of_conversation(self):
+        """An orphaned block mid-conversation is removed; surrounding messages survive."""
+        human1 = HumanMessage(content="first question")
+        ai_direct = AIMessage(content="direct answer", id="ai-direct")
+        human2 = HumanMessage(content="second question")
+        ai_orphan = AIMessage(
+            content="",
+            id="ai-orphan-mid",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_mid", "type": "tool_call"}],
+        )
+        human3 = HumanMessage(content="third question")
+        result = self.sanitize([human1, ai_direct, human2, ai_orphan, human3])
+        assert result == [human1, ai_direct, human2, human3]
+
+    # ------------------------------------------------------------------
+    # Multiple tool call blocks — selective removal
+    # ------------------------------------------------------------------
+
+    def test_first_resolved_second_orphaned(self):
+        """First block (resolved) is kept; second block (orphaned) is dropped."""
+        human1 = HumanMessage(content="q1")
+        ai_tc1 = AIMessage(
+            content="",
+            id="ai-tc-ok",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q1"}, "id": "call_ok", "type": "tool_call"}],
+        )
+        tm1 = ToolMessage(content="docs_ok", tool_call_id="call_ok", id="tm-ok")
+        ai_final1 = AIMessage(content="Answer 1.", id="ai-ok-final")
+
+        human2 = HumanMessage(content="q2")
+        ai_tc2 = AIMessage(
+            content="",
+            id="ai-tc-bad",
+            tool_calls=[{"name": "retrieve", "args": {"query": "q2"}, "id": "call_bad", "type": "tool_call"}],
+        )
+        # No ToolMessage for call_bad
+
+        result = self.sanitize([human1, ai_tc1, tm1, ai_final1, human2, ai_tc2])
+        assert result == [human1, ai_tc1, tm1, ai_final1, human2]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # 1. PROMPT CONSTRUCTION
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -101,15 +275,19 @@ class TestQueryOrRespondPrompt:
         prompt = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0]
         assert isinstance(prompt[0], SystemMessage)
 
-    async def test_system_message_contains_identity(self, rag_assistant, mock_chat_model):
+    async def test_system_message_contains_identity(
+        self, rag_assistant, mock_chat_model, settings
+    ):
         """System message must contain the assistant's name and personality."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "prompt-identity"}}
 
         await rag_assistant.invoke("Hello", config=config)
 
-        sys_content = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0][0].content
-        assert "Asistente" in sys_content
+        sys_content = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0][
+            0
+        ].content
+        assert settings.RAG_ASSISTANT_NAME in sys_content
         assert "joyful" in sys_content
         assert "helpful" in sys_content
 
@@ -124,7 +302,9 @@ class TestQueryOrRespondPrompt:
         assert isinstance(prompt[1], HumanMessage)
         assert prompt[1].content == "What networks are there?"
 
-    async def test_bind_tools_called_with_retrieve(self, rag_assistant, mock_chat_model):
+    async def test_bind_tools_called_with_retrieve(
+        self, rag_assistant, mock_chat_model
+    ):
         """query_or_respond must bind the retrieve tool to the model."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "prompt-bind-tools"}}
@@ -154,7 +334,9 @@ class TestGeneratePrompt:
         for doc in sample_documents:
             assert doc.page_content in sys_content
 
-    async def test_system_message_has_qa_instructions(self, rag_assistant, mock_chat_model):
+    async def test_system_message_has_qa_instructions(
+        self, rag_assistant, mock_chat_model
+    ):
         """Generate's system prompt must include QA task instructions."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "gen-qa-instr"}}
@@ -180,7 +362,9 @@ class TestGeneratePrompt:
         for msg in ai_msgs:
             assert not msg.tool_calls
 
-    async def test_conversation_includes_human_messages(self, rag_assistant, mock_chat_model):
+    async def test_conversation_includes_human_messages(
+        self, rag_assistant, mock_chat_model
+    ):
         """Human messages must be forwarded to generate."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "gen-human-fwd"}}
@@ -192,7 +376,9 @@ class TestGeneratePrompt:
         assert len(human_msgs) >= 1
         assert any("kernel" in m.content for m in human_msgs)
 
-    async def test_tool_messages_excluded_from_conversation(self, rag_assistant, mock_chat_model):
+    async def test_tool_messages_excluded_from_conversation(
+        self, rag_assistant, mock_chat_model
+    ):
         """ToolMessages must NOT appear in generate's conversation prompt."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "gen-no-tool-msg"}}
@@ -204,14 +390,16 @@ class TestGeneratePrompt:
         assert tool_msgs == []
 
     async def test_multi_turn_conversation_preserved_in_generate(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_chat_model, settings
     ):
         """Across multiple turns, generate should see the full conversation
         (minus tool-calling AI messages)."""
         config = {"configurable": {"thread_id": "gen-multi-turn"}}
 
         # Turn 1: direct answer
-        _setup_direct_answer(mock_chat_model, "Hello, I am Asistente")
+        _setup_direct_answer(
+            mock_chat_model, f"Hello, I am {settings.RAG_ASSISTANT_NAME}"
+        )
         await rag_assistant.invoke("Hello", config=config)
 
         # Turn 2: retrieval path
@@ -228,7 +416,9 @@ class TestGeneratePrompt:
     ):
         """When retrieval returns no docs, the context portion of the system
         message should be empty (no placeholder text injected)."""
-        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(return_value=[])
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=[]
+        )
         _setup_retrieval_path(mock_chat_model, final_answer="I do not know.")
         config = {"configurable": {"thread_id": "gen-empty-ctx"}}
 
@@ -249,7 +439,7 @@ class TestChatSessionResponseParsing:
     """Test ChatSession.ask() response structure and source extraction."""
 
     async def test_ask_returns_ai_message_and_sources(self, mock_chat_session):
-        message, sources = await mock_chat_session.ask("question")
+        message, sources, _ = await mock_chat_session.ask("question")
         assert isinstance(message, AIMessage)
         assert isinstance(sources, list)
 
@@ -265,7 +455,7 @@ class TestChatSessionResponseParsing:
                 "context": docs,
             }
         )
-        _, sources = await mock_chat_session.ask("query")
+        _, sources, _ = await mock_chat_session.ask("query")
         assert set(sources) == {"https://example.com/a", "https://example.com/b"}
 
     async def test_ask_deduplicates_sources(self, mock_chat_session):
@@ -282,7 +472,7 @@ class TestChatSessionResponseParsing:
                 "context": docs,
             }
         )
-        _, sources = await mock_chat_session.ask("query")
+        _, sources, _ = await mock_chat_session.ask("query")
         assert len(sources) == 1
         assert sources[0] == same_url
 
@@ -293,7 +483,7 @@ class TestChatSessionResponseParsing:
                 "context": [],
             }
         )
-        _, sources = await mock_chat_session.ask("hola")
+        _, sources, _ = await mock_chat_session.ask("hola")
         assert sources == []
 
     async def test_ask_handles_missing_context_key(self, mock_chat_session):
@@ -303,7 +493,7 @@ class TestChatSessionResponseParsing:
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
             }
         )
-        _, sources = await mock_chat_session.ask("hola")
+        _, sources, _ = await mock_chat_session.ask("hola")
         assert sources == []
 
     async def test_ask_returns_last_message(self, mock_chat_session):
@@ -319,7 +509,7 @@ class TestChatSessionResponseParsing:
                 "context": [],
             }
         )
-        msg, _ = await mock_chat_session.ask("q")
+        msg, _, _ = await mock_chat_session.ask("q")
         assert msg.content == "final answer"
         assert msg.id == "final-id"
 
@@ -367,8 +557,9 @@ class TestCompletionResponseValidation:
         assert len(resp.sources) == 3
 
     def test_invalid_source_url_rejected(self):
-        from rag_api.models.chat import CompletionResponse
         from pydantic import ValidationError
+
+        from rag_api.models.chat import CompletionResponse
 
         with pytest.raises(ValidationError):
             CompletionResponse(
@@ -389,7 +580,7 @@ class TestCompletionResponseValidation:
         assert before <= resp.created <= after
 
     def test_original_input_optional(self):
-        from rag_api.models.chat import CompletionResponse, CompletionInput
+        from rag_api.models.chat import CompletionInput, CompletionResponse
 
         # Without original_input
         resp1 = CompletionResponse(
@@ -409,8 +600,9 @@ class TestCompletionInputValidation:
     """Test the CompletionInput Pydantic model."""
 
     def test_message_required(self):
-        from rag_api.models.chat import CompletionInput
         from pydantic import ValidationError
+
+        from rag_api.models.chat import CompletionInput
 
         with pytest.raises(ValidationError):
             CompletionInput()
@@ -521,7 +713,7 @@ class TestAskStream:
         metadata_event = [e for e in events if e.startswith("event: metadata")][0]
         # Extract data line
         data_line = [l for l in metadata_event.split("\n") if l.startswith("data:")][0]
-        data_json = json.loads(data_line[len("data: "):])
+        data_json = json.loads(data_line[len("data: ") :])
         assert data_json["thread_id"] == "stream-thread-1"
 
     async def test_stream_metadata_contains_created_timestamp(self, streaming_session):
@@ -531,7 +723,7 @@ class TestAskStream:
 
         metadata_event = [e for e in events if e.startswith("event: metadata")][0]
         data_line = [l for l in metadata_event.split("\n") if l.startswith("data:")][0]
-        data_json = json.loads(data_line[len("data: "):])
+        data_json = json.loads(data_line[len("data: ") :])
         assert "created" in data_json
         # Should be a valid ISO format timestamp
         datetime.fromisoformat(data_json["created"])
@@ -543,7 +735,7 @@ class TestAskStream:
 
         sources_event = [e for e in events if e.startswith("event: sources")][0]
         data_line = [l for l in sources_event.split("\n") if l.startswith("data:")][0]
-        sources = json.loads(data_line[len("data: "):])
+        sources = json.loads(data_line[len("data: ") :])
         assert isinstance(sources, list)
 
 
@@ -561,7 +753,6 @@ def _reload_ai_module_with_mock():
     3. Patch constructors at the *source* package (langchain_openai) before
        the re-import, since the module uses ``from langchain_openai import ...``
     """
-    import importlib
     import sys
 
     from rag_api.config import get_settings
@@ -569,8 +760,8 @@ def _reload_ai_module_with_mock():
     get_settings.cache_clear()
 
     with (
-        patch("langchain_openai.AzureChatOpenAI") as MockAzureChat,
-        patch("langchain_openai.AzureOpenAIEmbeddings"),
+        patch("langchain_openai.ChatOpenAI") as MockAzureChat,
+        patch("langchain_openai.OpenAIEmbeddings"),
     ):
         sys.modules.pop("rag_api.services.ai", None)
         import rag_api.services.ai  # noqa: F811
@@ -604,7 +795,7 @@ class TestModelConfiguration:
     def test_chat_model_deployment_name(self):
         """Chat model should use the configured deployment name."""
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("azure_deployment") == "gpt-4o-mini"
+        assert mock.call_args.kwargs.get("model") == "gpt-4o-mini"
 
 
 class TestRAGAssistantConfig:
@@ -649,7 +840,9 @@ class TestRAGAssistantConfig:
 
         await assistant.invoke("query", config=config)
 
-        kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args.kwargs
+        kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args.kwargs
+        )
         assert kwargs["score_threshold"] == 0.75
 
     def test_callback_handler_none_by_default(self, mock_vector_store, mock_chat_model):
@@ -716,7 +909,9 @@ class TestChatSessionConfig:
 class TestDeterministicMockedResponses:
     """Verify that fixed mock responses produce deterministic outputs."""
 
-    async def test_fixed_response_propagates_content(self, rag_assistant, mock_chat_model):
+    async def test_fixed_response_propagates_content(
+        self, rag_assistant, mock_chat_model
+    ):
         """The exact content from the mock should appear in the final state."""
         expected = "Exactly this answer."
         _setup_direct_answer(mock_chat_model, expected)
@@ -726,7 +921,9 @@ class TestDeterministicMockedResponses:
 
         assert result["messages"][-1].content == expected
 
-    async def test_fixed_response_in_retrieval_path(self, rag_assistant, mock_chat_model):
+    async def test_fixed_response_in_retrieval_path(
+        self, rag_assistant, mock_chat_model
+    ):
         """Generate's fixed response should be the final message."""
         expected = "Answer with context."
         _setup_retrieval_path(mock_chat_model, final_answer=expected)
@@ -759,7 +956,9 @@ class TestDeterministicMockedResponses:
 
         assert mock_chat_model.bind_tools.return_value.ainvoke.call_count == 1
 
-    async def test_direct_path_does_not_call_generate(self, rag_assistant, mock_chat_model):
+    async def test_direct_path_does_not_call_generate(
+        self, rag_assistant, mock_chat_model
+    ):
         """When LLM answers directly, chat_model.ainvoke should NOT be called
         (only bind_tools().ainvoke is used)."""
         _setup_direct_answer(mock_chat_model)
@@ -808,7 +1007,9 @@ class TestMalformedLLMOutputs:
 
         assert result["messages"][-1].content == unicode_text
 
-    async def test_response_with_newlines_and_markdown(self, rag_assistant, mock_chat_model):
+    async def test_response_with_newlines_and_markdown(
+        self, rag_assistant, mock_chat_model
+    ):
         """Responses with markdown formatting should pass through."""
         md_text = "## Layers\n\n- Attention\n- Softmax\n\n> Source: machine learning"
         _setup_direct_answer(mock_chat_model, md_text)
@@ -818,7 +1019,9 @@ class TestMalformedLLMOutputs:
 
         assert result["messages"][-1].content == md_text
 
-    async def test_llm_returns_none_content_direct_path(self, rag_assistant, mock_chat_model):
+    async def test_llm_returns_none_content_direct_path(
+        self, rag_assistant, mock_chat_model
+    ):
         """LLM returning content=None in a no-tool-call message is unusual
         but should not crash the graph (LangGraph tolerates it)."""
         msg = AIMessage(content="", id=f"msg-{uuid4()}")
@@ -830,3 +1033,267 @@ class TestMalformedLLMOutputs:
         result = await rag_assistant.invoke("hola", config=config)
 
         assert isinstance(result["messages"][-1], AIMessage)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 7. LANGFUSE PROMPT MANAGEMENT
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestLangfusePromptManagement:
+    """
+    Tests for the Langfuse-backed generate prompt.
+
+    Covers fetch, compile, fallback, and config metadata forwarding.
+    The mock_langfuse_client fixture stands in for a real Langfuse connection.
+    """
+
+    @pytest.fixture
+    def rag_with_langfuse(
+        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+    ):
+        """RAGAssistant with a mock Langfuse client wired in."""
+        from rag_api.services.chat import RAGAssistant
+
+        return RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            langfuse_client=mock_langfuse_client,
+            generate_prompt_name="rag-generate",
+        )
+
+    # ------------------------------------------------------------------
+    # Constructor & storage
+    # ------------------------------------------------------------------
+
+    def test_langfuse_client_stored(
+        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+    ):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            langfuse_client=mock_langfuse_client,
+        )
+        assert assistant.langfuse_client is mock_langfuse_client
+
+    def test_generate_prompt_name_stored(
+        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+    ):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            langfuse_client=mock_langfuse_client,
+            generate_prompt_name="my-custom-prompt",
+        )
+        assert assistant.generate_prompt_name == "my-custom-prompt"
+
+    def test_default_generate_prompt_name(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+        )
+        assert assistant.generate_prompt_name == "rag-generate"
+
+    def test_langfuse_client_none_by_default(self, mock_vector_store, mock_chat_model):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+        )
+        assert assistant.langfuse_client is None
+
+    # ------------------------------------------------------------------
+    # Prompt fetch & compile
+    # ------------------------------------------------------------------
+
+    async def test_get_prompt_called_with_correct_name(
+        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    ):
+        """get_prompt() should be called with generate_prompt_name."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-name-1"}}
+
+        await rag_with_langfuse.invoke("query", config=config)
+
+        mock_langfuse_client.get_prompt.assert_called_once()
+        call_args = mock_langfuse_client.get_prompt.call_args
+        assert call_args[0][0] == "rag-generate"
+
+    async def test_get_prompt_called_with_cache_ttl(
+        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    ):
+        """get_prompt() should request a cache TTL for performance."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-ttl-1"}}
+
+        await rag_with_langfuse.invoke("query", config=config)
+
+        call_kwargs = mock_langfuse_client.get_prompt.call_args.kwargs
+        assert "cache_ttl_seconds" in call_kwargs
+        assert call_kwargs["cache_ttl_seconds"] > 0
+
+    async def test_compile_called_with_docs_context(
+        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client, sample_documents
+    ):
+        """compile() should receive the retrieved documents as context."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-compile-1"}}
+
+        await rag_with_langfuse.invoke("query", config=config)
+
+        mock_prompt = mock_langfuse_client.get_prompt.return_value
+        mock_prompt.compile.assert_called_once()
+        compile_kwargs = mock_prompt.compile.call_args.kwargs
+        assert "context" in compile_kwargs
+        # The context should contain the serialised page_content of retrieved docs
+        for doc in sample_documents:
+            assert doc.page_content in compile_kwargs["context"]
+
+    async def test_compiled_content_used_as_system_message(
+        self, rag_with_langfuse, mock_chat_model
+    ):
+        """The string returned by compile() should be the system message content."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-sys-1"}}
+
+        await rag_with_langfuse.invoke("query", config=config)
+
+        sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
+        # mock_langfuse_client.compile returns a string containing these strings
+        assert "question-answering" in sys_content
+        assert "don't know" in sys_content
+
+    async def test_get_prompt_not_called_on_direct_path(
+        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    ):
+        """Langfuse is only consulted when generate runs (retrieval path)."""
+        _setup_direct_answer(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-no-gen-1"}}
+
+        await rag_with_langfuse.invoke("Hello", config=config)
+
+        mock_langfuse_client.get_prompt.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # Langfuse prompt metadata forwarding
+    # ------------------------------------------------------------------
+
+    async def test_langfuse_prompt_in_ainvoke_metadata(
+        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    ):
+        """langfuse_prompt should be present in the config passed to ainvoke."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-meta-1"}}
+
+        await rag_with_langfuse.invoke("query", config=config)
+
+        ainvoke_call = mock_chat_model.ainvoke.call_args
+        # config is now passed as a keyword argument to ainvoke
+        invoke_config = ainvoke_call.kwargs.get("config") or (
+            ainvoke_call[1].get("config") if len(ainvoke_call) > 1 else None
+        )
+        assert invoke_config is not None
+        assert "langfuse_prompt" in invoke_config.get("metadata", {})
+        assert (
+            invoke_config["metadata"]["langfuse_prompt"]
+            is mock_langfuse_client.get_prompt.return_value
+        )
+
+    async def test_no_langfuse_metadata_without_client(
+        self, rag_assistant, mock_chat_model
+    ):
+        """Without a langfuse_client, ainvoke config should not gain langfuse_prompt."""
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-no-meta-1"}}
+
+        await rag_assistant.invoke("query", config=config)
+
+        ainvoke_call = mock_chat_model.ainvoke.call_args
+        invoke_config = ainvoke_call.kwargs.get("config") or (
+            ainvoke_call[1].get("config") if len(ainvoke_call) > 1 else None
+        )
+        # config is still passed (the graph-injected config), but no langfuse_prompt
+        if invoke_config is not None:
+            assert "langfuse_prompt" not in invoke_config.get("metadata", {})
+
+    # ------------------------------------------------------------------
+    # Graceful fallback
+    # ------------------------------------------------------------------
+
+    async def test_fallback_on_get_prompt_exception(
+        self, mock_vector_store, mock_chat_model
+    ):
+        """If get_prompt() raises, the fallback prompt is used silently."""
+        from rag_api.services.chat import RAGAssistant
+
+        failing_client = MagicMock()
+        failing_client.get_prompt = MagicMock(
+            side_effect=ConnectionError("Langfuse down")
+        )
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            langfuse_client=failing_client,
+        )
+        _setup_retrieval_path(mock_chat_model, final_answer="Fallback answer.")
+        config = {"configurable": {"thread_id": "lf-fallback-1"}}
+
+        # Should not raise
+        result = await assistant.invoke("query", config=config)
+
+        assert result["messages"][-1].content == "Fallback answer."
+        sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
+        assert "question-answering" in sys_content
+
+    async def test_fallback_content_matches_default_prompt(
+        self, rag_assistant, mock_chat_model
+    ):
+        """Without a Langfuse client the fallback prompt is identical to the
+        hardcoded _GENERATE_SYSTEM_PROMPT (minus the {{context}} placeholder)."""
+        from rag_api.services.chat import _GENERATE_SYSTEM_PROMPT
+
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "lf-fallback-2"}}
+
+        await rag_assistant.invoke("query", config=config)
+
+        sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
+        # The fallback replaces {{context}} with the actual docs content;
+        # the instructions part should match the template prefix.
+        template_prefix = _GENERATE_SYSTEM_PROMPT.split("{{context}}")[0]
+        assert sys_content.startswith(template_prefix)
+
+    async def test_fallback_on_compile_exception(
+        self, mock_vector_store, mock_chat_model
+    ):
+        """If compile() raises after a successful get_prompt(), fallback is used."""
+        from rag_api.services.chat import RAGAssistant
+
+        broken_prompt = MagicMock()
+        broken_prompt.compile.side_effect = ValueError("Template error")
+        broken_client = MagicMock()
+        broken_client.get_prompt = MagicMock(return_value=broken_prompt)
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            langfuse_client=broken_client,
+        )
+        _setup_retrieval_path(mock_chat_model, final_answer="It still works.")
+        config = {"configurable": {"thread_id": "lf-compile-err-1"}}
+
+        result = await assistant.invoke("query", config=config)
+
+        assert result["messages"][-1].content == "It still works."
+        assert result["messages"][-1].content == "It still works."

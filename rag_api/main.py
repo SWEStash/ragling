@@ -1,30 +1,35 @@
 import time
-from fastapi import FastAPI, APIRouter, Request, Depends, status
-from starlette.middleware.cors import CORSMiddleware
-# from fastapi.middleware.cors import CORSMiddleware
+
+from fastapi import APIRouter, Depends, FastAPI, Request, status
 from sqlalchemy.orm import Session
+from starlette.middleware.cors import CORSMiddleware
+
 from rag_api.config import get_settings
-from rag_api.dependencies import get_db
+from rag_api.dependencies import get_db, lifespan
 from rag_api.routers.base import api_router
 
-# OpenAPI Specs solo publicadas en development
-openapi_url = "/openapi.json" if get_settings().DEVELOPMENT_MODE == 1 else ""
+settings = get_settings()
+
+# OpenAPI Specs only in non-production environments
+openapi_url = "/openapi.json" if not settings.is_production() else None
+redoc_url = "/redoc" if not settings.is_production() else None
+docs_url = "/docs" if not settings.is_production() else None
 
 root_router = APIRouter()
 app = FastAPI(
     title="RAG API",
-    description="API para el servicio de asistente RAG", 
+    description="RAG service API backend",
     openapi_url=openapi_url,
-    version=get_settings().API_VERSION,
+    redoc_url=redoc_url,
+    docs_url=docs_url,
+    version=settings.API_VERSION,
+    lifespan=lifespan,
     contact={
         "name": "Mariano Aprea",
         "url": "https://github.com/maprea",
         "email": "26773917+maprea@users.noreply.github.com",
     },
-    # terms_of_service="http://example.com/terms/",
-    license_info={
-        "name": "MIT"
-    },
+    license_info={"name": "MIT"},
 )
 
 
@@ -35,6 +40,7 @@ def root(
 ) -> dict:
     return {"service": "OK", "time": time.time()}
 
+
 @app.middleware("http")
 async def add_process_time_header(request: Request, call_next):
     start_time = time.time()
@@ -43,21 +49,27 @@ async def add_process_time_header(request: Request, call_next):
     response.headers["X-Process-Time"] = str(process_time)
     return response
 
+
 app.add_middleware(
     CORSMiddleware,
-    # allow_origins=get_settings().BACKEND_CORS_ORIGINS,
-    allow_origins=["*"],    # TODO: Resolver bug de CORS desde el frontend
+    allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "X-API-KEY"]
+    allow_headers=["Authorization", "X-API-KEY"],
 )
-# API routes
-app.include_router(api_router, prefix=f"/v{get_settings().API_VERSION.split(".")[0]}")
 
+# API routes
+app.include_router(api_router, prefix=f"/api/v{settings.API_VERSION.split('.')[0]}")
 app.include_router(root_router)
 
+
 if __name__ == "__main__":
-    # Development mode
     import uvicorn
 
-    uvicorn.run("__main__:app", host="0.0.0.0", port=get_settings().API_PORT, log_level="debug", reload=True)
+    uvicorn.run(
+        "__main__:app",
+        host="0.0.0.0",
+        port=settings.API_PORT,
+        log_level="info" if settings.is_production() else "debug",
+        reload=True,
+    )

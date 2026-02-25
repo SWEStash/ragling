@@ -8,8 +8,6 @@ BEFORE importing those modules, or must mock the relevant objects.
 """
 
 import os
-import json
-from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -17,11 +15,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
-
 
 # ---------------------------------------------------------------------------
 # Environment – set test defaults BEFORE any rag_api import can trigger
@@ -48,9 +44,9 @@ _TEST_ENV = {
     "POSTGRES_PASSWORD": "postgres",
     "POSTGRES_DB": "rag_unit_test",
     "API_PORT": "8000",
-    "API_VERSION": "0.1.0",
     "RAG_THRESHOLD_SCORE": "0.3",
-    "DEVELOPMENT_MODE": "1",
+    "RAG_ASSISTANT_NAME": "Asistente",
+    "ENV": "testing",
 }
 
 
@@ -126,9 +122,17 @@ def sample_ai_message() -> AIMessage:
 
 
 @pytest.fixture
-def sample_system_message() -> SystemMessage:
+def settings():
+    """Settings instance populated with test environment values."""
+    from rag_api.config import Settings
+
+    return Settings(**_TEST_ENV)
+
+
+@pytest.fixture
+def sample_system_message(settings) -> SystemMessage:
     return SystemMessage(
-        content="Your name is Asistente, a joyful and helpful assistant."
+        content=f"Your name is {settings.RAG_ASSISTANT_NAME}, a joyful and helpful assistant."
     )
 
 
@@ -150,23 +154,59 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
 def mock_vector_store(sample_documents_with_scores):
     """Mock PGVector store that returns sample documents."""
     store = MagicMock()
+    store.collection_name = "documents"  # required by RAGAssistant._bm25_search
     store.asimilarity_search_with_relevance_scores = AsyncMock(
         return_value=sample_documents_with_scores
     )
     store.get_by_ids = MagicMock(
-        side_effect=lambda ids: [
-            doc
-            for doc, _ in sample_documents_with_scores
-            if str(doc.metadata.get("documentId")) in ids
-        ]
+        # TODO: migrate to langchain_postgres version that uses a single table for all collections
+        # Real PGVector.get_by_ids() filters by langchain_pg_embedding.id (row id),
+        # not by documentId metadata. This mock returns all sample docs for any ids list.
+        side_effect=lambda ids: [doc for doc, _ in sample_documents_with_scores]
     )
-    store.search = MagicMock(return_value=[doc for doc, _ in sample_documents_with_scores])
+    store.search = MagicMock(
+        return_value=[doc for doc, _ in sample_documents_with_scores]
+    )
     return store
 
 
 @pytest.fixture
+def mock_db_session_factory(sample_documents):
+    """
+    Mock async_sessionmaker for BM25 search tests.
+
+    # TODO: migrate to langchain_postgres version that uses a single table for all collections
+    Simulates the document_chunks + langchain_pg_embedding join that
+    RAGAssistant._bm25_search() executes.  Each row mirrors a sample document
+    with a unique chunk ID so the RRF fusion treats them as distinct from the
+    vector-search results (which have id=None).
+    """
+    mock_rows = []
+    for i, doc in enumerate(sample_documents):
+        row = MagicMock()
+        row.id = f"chunk-id-{i}"
+        row.page_content = doc.page_content
+        row.metadata = doc.metadata
+        mock_rows.append(row)
+
+    mock_result = MagicMock()
+    mock_result.fetchall.return_value = mock_rows
+
+    mock_session = AsyncMock()
+    mock_session.execute = AsyncMock(return_value=mock_result)
+
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+    mock_cm.__aexit__ = AsyncMock(return_value=False)
+
+    mock_factory = MagicMock()
+    mock_factory.return_value = mock_cm
+    return mock_factory
+
+
+@pytest.fixture
 def mock_chat_model(sample_ai_message):
-    """Mock Azure OpenAI chat model."""
+    """Mock OpenAI chat model."""
     model = AsyncMock()
     model.ainvoke = AsyncMock(return_value=sample_ai_message)
     # bind_tools returns a model-like object that also has ainvoke
@@ -178,7 +218,7 @@ def mock_chat_model(sample_ai_message):
 
 @pytest.fixture
 def mock_embedding_model():
-    """Mock Azure OpenAI embedding model."""
+    """Mock OpenAI embedding model."""
     model = AsyncMock()
     model.aembed_documents = AsyncMock(
         return_value=[[0.1] * 1536]  # text-embedding-3-small dimensions
@@ -197,6 +237,35 @@ def mock_langfuse_handler():
     handler.trace_id = f"trace-{uuid4()}"
     handler.session_id = None
     return handler
+
+
+@pytest.fixture
+def mock_langfuse_client():
+    """
+    Mock Langfuse client for prompt management tests.
+
+    get_prompt() returns a mock TextPromptClient whose compile() replaces
+    {{context}} with the supplied context value, mimicking real Langfuse
+    behaviour without network access.
+    """
+    mock_prompt = MagicMock()
+
+    def _compile(**kwargs):
+        context = kwargs.get("context", "")
+        return (
+            "You are an assistant for question-answering tasks. "
+            "Use the following pieces of retrieved context to answer the question. "
+            "If you don't know the answer, just say that you don't know and ask them  "
+            "if they wish to rephrase the question or ask another one. "
+            "If you need more context, ask for it."
+            f"\n\n{context}"
+        )
+
+    mock_prompt.compile.side_effect = _compile
+
+    client = MagicMock()
+    client.get_prompt = MagicMock(return_value=mock_prompt)
+    return client
 
 
 # ---------------------------------------------------------------------------
@@ -223,12 +292,18 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
                 HumanMessage(content="test"),
                 AIMessage(content="response", id="msg-123"),
             ],
-            "context": [doc for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value[:1]],
+            "context": [
+                doc
+                for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value[
+                    :1
+                ]
+            ],
         }
     )
 
     async def _mock_stream(*args, **kwargs):
         from langchain_core.messages import AIMessageChunk
+
         chunks = [
             AIMessageChunk(content="In ", id="msg-123"),
             AIMessageChunk(content="the model...", id="msg-123"),
@@ -238,7 +313,10 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
 
     assistant.stream = _mock_stream
     assistant.get_context = MagicMock(
-        return_value=[doc for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value]
+        return_value=[
+            doc
+            for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value
+        ]
     )
     assistant.get_last_message = MagicMock(
         return_value=AIMessage(content="response", id="msg-123")
@@ -269,43 +347,100 @@ def mock_chat_session(mock_rag_assistant):
 
 
 @pytest.fixture
-async def async_client(mock_vector_store, mock_chat_model, mock_embedding_model, mock_langfuse_handler):
+async def async_client(
+    mock_vector_store,
+    mock_chat_model,
+    mock_embedding_model,
+    mock_langfuse_handler,
+    mock_rag_assistant,
+):
     """
     Async test client for the FastAPI app.
 
     Patches all external service dependencies so the app can start
-    without real Azure OpenAI / PostgreSQL / Langfuse connections.
+    without real OpenAI / PostgreSQL / Langfuse connections.
+
+    Patch strategy: patch at the SOURCE module so patches survive importlib.reload.
     """
+    from uuid import uuid4 as _uuid4
+
+    mock_conversation = MagicMock()
+    mock_conversation.id = _uuid4()
+
+    mock_user = MagicMock()
+    mock_user.id = _uuid4()
+    mock_user.external_id = "dev-user"
+
+    mock_db_session = AsyncMock()
+    mock_db_session.get = AsyncMock(return_value=mock_conversation)
+    mock_db_session.add = MagicMock()
+    mock_db_session.commit = AsyncMock()
+    mock_db_session.refresh = AsyncMock()
+    mock_db_session.execute = AsyncMock(
+        return_value=MagicMock(
+            scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+        )
+    )
+
+    async def _mock_get_async_db():
+        yield mock_db_session
+
+    async def _mock_get_current_user():
+        return mock_user
+
     with (
-        patch("rag_api.services.ai.AzureOpenAIEmbeddings", return_value=mock_embedding_model),
-        patch("rag_api.services.ai.AzureChatOpenAI", return_value=mock_chat_model),
+        patch(
+            "rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model
+        ),
+        patch("rag_api.services.ai.ChatOpenAI", return_value=mock_chat_model),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
+        patch("rag_api.database.async_sessionmaker", return_value=MagicMock()),
         patch("rag_api.database.PGVector", return_value=mock_vector_store),
-        patch("rag_api.services.chat.CallbackHandler", return_value=mock_langfuse_handler),
+        # Patch lifespan dependencies at their source modules so reloads pick them up
+        patch("psycopg_pool.AsyncConnectionPool"),
+        patch("langgraph.checkpoint.postgres.aio.AsyncPostgresSaver") as mock_saver_cls,
+        patch("langgraph.store.postgres.aio.AsyncPostgresStore") as mock_store_cls,
+        patch("langfuse.callback.CallbackHandler", return_value=mock_langfuse_handler),
         patch("rag_api.config.get_settings") as mock_settings,
     ):
+        mock_saver_cls.return_value.setup = AsyncMock()
+        mock_store_cls.return_value.setup = AsyncMock()
+
         from rag_api.config import Settings
 
         mock_settings.return_value = Settings(**_TEST_ENV)
 
-        # Force re-import to pick up patched dependencies
         import importlib
-        import rag_api.services.ai
+
         import rag_api.database
-        import rag_api.services.chat
         import rag_api.main
+        import rag_api.services.ai
+        import rag_api.services.chat
 
         importlib.reload(rag_api.services.ai)
         importlib.reload(rag_api.database)
         importlib.reload(rag_api.services.chat)
-        importlib.reload(rag_api.main)
 
-        from rag_api.main import app
+        # Patch RAGAssistant after chat.py is reloaded, before main.py reload
+        with patch(
+            "rag_api.services.chat.RAGAssistant", return_value=mock_rag_assistant
+        ):
+            importlib.reload(rag_api.main)
 
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            yield client
+            from rag_api.dependencies import get_async_db, get_current_user
+            from rag_api.main import app
+
+            app.dependency_overrides[get_async_db] = _mock_get_async_db
+            app.dependency_overrides[get_current_user] = _mock_get_current_user
+
+            transport = ASGITransport(app=app)
+            async with AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
+                yield client
+
+            app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +458,7 @@ def _test_db_url() -> str:
     port = os.getenv("POSTGRES_TEST_PORT", "5432")
     user = os.getenv("POSTGRES_TEST_USER", "postgres")
     password = os.getenv("POSTGRES_TEST_PASSWORD", "postgres")
-    db = os.getenv("POSTGRES_TEST_DB", "rag_unit_test")
+    db = os.getenv("POSTGRES_TEST_DB", "rag_api_test")
     return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
 
 
@@ -389,20 +524,40 @@ async def pg_async_session(pg_async_engine):
 
 
 @pytest.fixture(scope="session")
+def create_custom_schema(pg_sync_engine):
+    """
+    Create all custom ORM tables (users, conversations, embedding_models,
+    document_sources, document_chunks, indexing_queue, feedback) once per
+    test session and drop them on teardown.
+
+    Must be requested explicitly by integration tests that need these tables.
+    """
+    from rag_api.models.db import Base
+
+    Base.metadata.create_all(pg_sync_engine)
+    yield
+    Base.metadata.drop_all(pg_sync_engine)
+
+
+@pytest.fixture(scope="session")
 def _create_pgvector_tables(pg_sync_engine):
     """
     Create the langchain pgvector tables once per test session.
     Tables: langchain_pg_collection, langchain_pg_embedding.
     """
+    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
     with pg_sync_engine.connect() as conn:
-        conn.execute(text("""
+        conn.execute(
+            text("""
             CREATE TABLE IF NOT EXISTS langchain_pg_collection (
                 uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                 name VARCHAR NOT NULL UNIQUE,
                 cmetadata JSON
             )
-        """))
-        conn.execute(text("""
+        """)
+        )
+        conn.execute(
+            text("""
             CREATE TABLE IF NOT EXISTS langchain_pg_embedding (
                 id VARCHAR PRIMARY KEY,
                 collection_id UUID REFERENCES langchain_pg_collection(uuid) ON DELETE CASCADE,
@@ -410,11 +565,14 @@ def _create_pgvector_tables(pg_sync_engine):
                 document VARCHAR,
                 cmetadata JSONB
             )
-        """))
-        conn.execute(text("""
+        """)
+        )
+        conn.execute(
+            text("""
             CREATE INDEX IF NOT EXISTS ix_cmetadata_gin
             ON langchain_pg_embedding USING gin (cmetadata jsonb_path_ops)
-        """))
+        """)
+        )
         conn.commit()
     yield
     # Tables persist for the session; cleaned per-test via rollback or truncate
@@ -425,18 +583,19 @@ def pg_clean_tables(pg_sync_engine, _create_pgvector_tables):
     """
     Truncate pgvector tables before a test (for tests that can't use rollback,
     e.g. when PGVector manages its own connections).
+    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
     """
     with pg_sync_engine.connect() as conn:
-        conn.execute(text(
-            "TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE"
-        ))
+        conn.execute(
+            text("TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE")
+        )
         conn.commit()
     yield
     # Post-test cleanup
     with pg_sync_engine.connect() as conn:
-        conn.execute(text(
-            "TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE"
-        ))
+        conn.execute(
+            text("TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE")
+        )
         conn.commit()
 
 
@@ -445,7 +604,7 @@ async def test_vector_store(pg_async_engine, pg_clean_tables, mock_embedding_mod
     """
     A real PGVector store connected to the test database.
     Tables are truncated before and after the test.
-    Uses the mock embedding model to avoid Azure OpenAI calls.
+    Uses the mock embedding model to avoid OpenAI calls.
     """
     from langchain_postgres import PGVector
 
@@ -462,6 +621,7 @@ async def test_vector_store(pg_async_engine, pg_clean_tables, mock_embedding_mod
 def sample_embeddings():
     """Pre-computed embeddings aligned with the full sample document set."""
     from tests.fixtures.sample_documents import get_sample_embeddings
+
     return get_sample_embeddings()
 
 
@@ -469,6 +629,7 @@ def sample_embeddings():
 def sample_documents_full():
     """The full 25-document corpus from the fixtures module."""
     from tests.fixtures.sample_documents import get_sample_documents
+
     return get_sample_documents()
 
 

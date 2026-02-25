@@ -45,7 +45,7 @@ def _make_tool_call_response(query: str = "neural networks", call_id: str = "cal
     )
 
 
-def _make_direct_response(content: str = "Hello! I am Assistant, how can I help you?"):
+def _make_direct_response(content: str = "Hello! How can I help you?"):
     """Create an AIMessage with no tool calls (direct answer)."""
     return AIMessage(content=content, id=f"msg-{uuid4()}")
 
@@ -118,8 +118,8 @@ class TestQueryOrRespondNode:
         assert call_args[0][0] == "kernel"
         assert "messages" in result
 
-    async def test_system_message_prepended(self, rag_assistant, mock_chat_model):
-        """query_or_respond should prepend the Asistente system message."""
+    async def test_system_message_prepended(self, rag_assistant, mock_chat_model, settings):
+        """query_or_respond should prepend the assistant's system message."""
         _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "qr-sys-1"}}
 
@@ -128,7 +128,7 @@ class TestQueryOrRespondNode:
         model_with_tools = mock_chat_model.bind_tools.return_value
         call_args = model_with_tools.ainvoke.call_args[0][0]
         assert isinstance(call_args[0], SystemMessage)
-        assert "Asistente" in call_args[0].content
+        assert settings.RAG_ASSISTANT_NAME in call_args[0].content
 
     async def test_passes_all_conversation_messages(self, rag_assistant, mock_chat_model):
         """All messages in state should be forwarded to the LLM."""
@@ -213,6 +213,26 @@ class TestRetrieveTool:
 
         call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
         assert call_kwargs.kwargs.get("score_threshold") == 0.3
+
+    async def test_retrieve_passes_k_to_vector_store(
+        self, mock_vector_store, mock_chat_model
+    ):
+        """retrieval_k from the constructor should be forwarded as k= to the vector store."""
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            score_threshold=0.3,
+            retrieval_k=15,
+        )
+        _setup_retrieval_path(mock_chat_model)
+        config = {"configurable": {"thread_id": "ret-k-1"}}
+
+        await assistant.invoke("query", config=config)
+
+        call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        assert call_kwargs.kwargs.get("k") == 15
 
 
 # ---------------------------------------------------------------------------

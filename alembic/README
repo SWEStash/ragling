@@ -1,0 +1,29 @@
+# Entorno de migración de base de datos
+
+## Generación de revisión
+Cuando se modifica el modelo de datos de la base se puede generar la revisión con el flag de autogeneración para actualizar la DB.
+
+```
+alembic revision -m "Inicialización de DB" --autogenerate
+```
+
+## Upgrade de DB
+Llevar la DB a la última versión.
+
+```
+alembic revision upgrade head
+```
+
+## Versión actual
+Ver el estado actual de la DB
+
+```
+alembic current
+```
+
+## Historia de versiones
+Mostrar las revisiones de la DB.
+
+```
+alembic history --verbose
+```
