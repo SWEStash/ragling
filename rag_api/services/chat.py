@@ -442,22 +442,47 @@ class RAGAssistant:
                 return message
         raise ValueError(f"Message with ID {message_id} not found.")
 
+    async def get_all_messages(self, config: RunnableConfig) -> list:
+        """
+        Return all chat-visible messages from the conversation state.
+        Includes HumanMessage and AIMessage without tool_calls.
+        Excludes ToolMessage and AIMessage with tool_calls (internal retrieval steps).
+        """
+        state = (await self.graph.aget_state(config)).values
+        messages = state.get("messages", [])
+        return [
+            msg
+            for msg in messages
+            if msg.type == "human"
+            or (msg.type == "ai" and not getattr(msg, "tool_calls", None))
+        ]
+
 
 class ChatSession:
     """
     A class to represent a chat session with the RAG Assistant.
     """
 
-    def __init__(self, assistant: CompiledStateGraph, thread_id: str = None):
+    def __init__(
+        self,
+        assistant: CompiledStateGraph,
+        thread_id: str = None,
+        title: Optional[str] = None,
+        is_new: bool = False,
+    ):
         """
         Initialize the ChatSession.
 
         Args:
             assistant (CompiledStateGraph): The compiled state graph of the assistant.
             thread_id (str, optional): The thread ID for the session. Defaults to None.
+            title (str, optional): The conversation title. Defaults to None.
+            is_new (bool, optional): True when the conversation was just created. Defaults to False.
         """
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
+        self.title = title
+        self.is_new = is_new
         self._set_graph_config()
 
     def _set_graph_config(self):
@@ -563,6 +588,10 @@ class ChatSession:
                 message_id, self.graph_config
             )
         return await self.assistant.get_last_message(self.graph_config)
+
+    async def get_all_messages(self) -> list:
+        """Return all chat-visible messages for this session."""
+        return await self.assistant.get_all_messages(self.graph_config)
 
     async def get_sources(self) -> list[AnyUrl]:
         """

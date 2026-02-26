@@ -37,6 +37,7 @@ from rag_api.models.db import (
     EmbeddingModel,
     IndexingQueue,
 )
+from rag_api.services.ai import generate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -409,7 +410,9 @@ class IndexingService:
             and doc_source.status == "indexed"
             and doc_source.last_indexed_at is not None
         ):
-            age = (datetime.now(timezone.utc) - doc_source.last_indexed_at).total_seconds()
+            age = (
+                datetime.now(timezone.utc) - doc_source.last_indexed_at
+            ).total_seconds()
             cooldown = self.settings.INDEXING_POST_INDEX_COOLDOWN_SECONDS
             if age < cooldown:
                 logger.debug(
@@ -633,7 +636,7 @@ class IndexingService:
 
         # 11. Post-index: generate summary, update CMS, propagate to metadata
         try:
-            summary = await self._generate_summary(title, combined_text)
+            summary = await generate_summary(text=combined_text, title=title)
 
             await self._update_cms_post_index(job.source_id, summary)
 
@@ -735,26 +738,6 @@ class IndexingService:
             )
 
         await self.db.execute(insert(DocumentChunk).values(rows))
-
-    async def _generate_summary(self, title: str, text_: str) -> str:
-        """Generate a brief Spanish summary of the indexed content."""
-        from langchain_core.messages import HumanMessage, SystemMessage
-
-        from rag_api.services.ai import chat_model
-
-        messages = [
-            SystemMessage(
-                content="You are an assistant that generates brief summaries in the content original language."
-            ),
-            HumanMessage(
-                content=(
-                    f"Generate a brief summary (max 500 words) from the following content "
-                    f'titled "{title}":\n\n{text_}'
-                )
-            ),
-        ]
-        response = await chat_model.ainvoke(messages)
-        return response.content.strip()
 
     async def _update_cms_post_index(self, source_id: str, summary: str) -> None:
         """Mark the CMS content as indexed and store the generated summary."""

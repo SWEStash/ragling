@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import AnyUrl, BaseModel, Field
 
@@ -28,6 +28,28 @@ class CompletionResponse(BaseModel):
     message_id: str
     created: datetime = Field(default_factory=datetime.now)
     thread_id: str
+    title: Optional[str] = None
     original_input: Optional[CompletionInput] = None
     sources: list[AnyUrl]
     trace_id: Optional[str] = None  # run_id for Langfuse tracing
+
+
+class MessageItem(BaseModel):
+    message_id: str
+    content: str
+    role: Literal["human", "assistant"]
+
+
+class ConversationHistoryResponse(BaseModel):
+    thread_id: str
+    title: Optional[str] = None
+    messages: list[MessageItem]
+
+
+class ConversationTitleUpdate(BaseModel):
+    title: str
+
+
+class ConversationTitleResponse(BaseModel):
+    thread_id: str
+    title: str

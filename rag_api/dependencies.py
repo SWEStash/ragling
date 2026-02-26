@@ -21,11 +21,8 @@ from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
 from rag_api.models.chat import CompletionInput
 from rag_api.models.db import Conversation, User
-from rag_api.services.ai import chat_model, embedding_model
-from rag_api.services.auth import (
-    validate_api_key,
-    validate_cms_token,
-)
+from rag_api.services.ai import chat_model, embedding_model, generate_title
+from rag_api.services.auth import validate_api_key, validate_cms_token
 from rag_api.services.chat import ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 
@@ -202,7 +199,6 @@ async def get_current_user(
 # ---------------------------------------------------------------------------
 
 
-
 async def require_api_key(
     request: Request,
     settings: Settings = Depends(get_settings),
@@ -264,13 +260,16 @@ async def get_chat_session(
             )
         conv.last_message_at = datetime.now(timezone.utc)
         await db.commit()
-        return ChatSession(assistant=assistant, thread_id=str(conv.id))
+        return ChatSession(
+            assistant=assistant, thread_id=str(conv.id), title=conv.title
+        )
 
-    conv = Conversation(user_id=current_user.id)
+    title = await generate_title(text=input.message)
+    conv = Conversation(user_id=current_user.id, title=title)
     db.add(conv)
     await db.commit()
     await db.refresh(conv)
-    return ChatSession(assistant=assistant, thread_id=str(conv.id))
+    return ChatSession(assistant=assistant, thread_id=str(conv.id), title=title)
 
 
 async def get_chat_session_by_id(
@@ -297,7 +296,7 @@ async def get_chat_session_by_id(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"You have no access to thread {thread_id}",
         )
-    return ChatSession(assistant=assistant, thread_id=thread_id)
+    return ChatSession(assistant=assistant, thread_id=thread_id, title=conv.title)
 
 
 async def list_chat_sessions(
