@@ -11,9 +11,9 @@ from rag_api.routers.base import api_router
 settings = get_settings()
 
 # OpenAPI Specs only in non-production environments
-openapi_url = "/openapi.json" if not settings.is_production() else None
-redoc_url = "/redoc" if not settings.is_production() else None
-docs_url = "/docs" if not settings.is_production() else None
+openapi_url = "/openapi.json" if not settings.IS_PRODUCTION else None
+redoc_url = "/redoc" if not settings.IS_PRODUCTION else None
+docs_url = "/docs" if not settings.IS_PRODUCTION else None
 
 root_router = APIRouter()
 app = FastAPI(
@@ -55,7 +55,7 @@ app.add_middleware(
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "X-API-KEY"],
+    allow_headers=["Authorization", "X-API-KEY", "X-CMS-Signature"],
 )
 
 # API routes
@@ -70,6 +70,6 @@ if __name__ == "__main__":
         "__main__:app",
         host="0.0.0.0",
         port=settings.API_PORT,
-        log_level="info" if settings.is_production() else "debug",
+        log_level="info" if settings.IS_PRODUCTION else "debug",
         reload=True,
     )

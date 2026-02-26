@@ -1,7 +1,7 @@
 """
 E2E test fixtures — real services, no mocks.
 
-All fixtures connect to real Azure OpenAI, PostgreSQL with pgvector,
+All fixtures connect to real OpenAI, PostgreSQL with pgvector,
 and Langfuse.  Documents are seeded into a dedicated e2e collection
 so they don't interfere with production data.
 
@@ -12,19 +12,19 @@ import os
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from langchain_openai import AzureChatOpenAI, AzureOpenAIEmbeddings
-from langfuse.callback import CallbackHandler
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_postgres import PGVector
+from langfuse.langchain import CallbackHandler
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from tests.fixtures.sample_documents import get_sample_documents, SAMPLE_DOCUMENTS
-
+from tests.fixtures.sample_documents import SAMPLE_DOCUMENTS, get_sample_documents
 
 # ---------------------------------------------------------------------------
 # Skip guard — skip all e2e tests if no real credentials
 # ---------------------------------------------------------------------------
+
 
 def _has_real_credentials() -> bool:
     key = os.environ.get("AI_SERVICE_API_KEY", "")
@@ -42,34 +42,11 @@ def _skip_without_credentials():
 # Override parent conftest's autouse env fixture — e2e uses real .env values
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(autouse=True)
 def _set_test_env():
     """No-op: e2e tests use real environment variables from .env."""
     pass
-
-
-# ---------------------------------------------------------------------------
-# E2E environment helpers
-# ---------------------------------------------------------------------------
-
-def _e2e_env(key: str, default: str | None = None) -> str:
-    """Read E2E_<key> with fallback to <key> from env."""
-    val = os.getenv(f"E2E_{key}")
-    if val:
-        return val
-    val = os.getenv(key, default)
-    if val is None:
-        raise ValueError(f"Missing env var: E2E_{key} or {key}")
-    return val
-
-
-def _e2e_db_url() -> str:
-    host = _e2e_env("POSTGRES_HOST", default="localhost")
-    port = _e2e_env("POSTGRES_PORT", default="5432")
-    user = _e2e_env("POSTGRES_USER", default="postgres")
-    password = _e2e_env("POSTGRES_PASSWORD", default="postgres")
-    db = _e2e_env("POSTGRES_DB", default="rag_e2e_db")
-    return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
 
 
 E2E_COLLECTION_NAME = os.getenv("E2E_COLLECTION_NAME", "e2e_test_documents")
@@ -79,45 +56,46 @@ E2E_COLLECTION_NAME = os.getenv("E2E_COLLECTION_NAME", "e2e_test_documents")
 # Session-scoped real service fixtures
 # ---------------------------------------------------------------------------
 
+
 @pytest.fixture(scope="session")
-def e2e_settings():
-    """Fresh Settings instance reading from .env (bypasses lru_cache)."""
+def e2e_embedding_model():
+    """Real OpenAI embedding model."""
     from rag_api.config import Settings
-    return Settings()
 
-
-@pytest.fixture(scope="session")
-def e2e_embedding_model(e2e_settings):
-    """Real Azure OpenAI embedding model."""
-    return AzureOpenAIEmbeddings(
-        azure_endpoint=e2e_settings.AI_SERVICE_ENDPOINT,
-        azure_deployment=e2e_settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        openai_api_version=e2e_settings.AI_SERVICE_EMBEDDING_API_VERSION,
-        openai_api_key=e2e_settings.AI_SERVICE_API_KEY,
+    settings = Settings()
+    return OpenAIEmbeddings(
+        base_url=settings.AI_SERVICE_ENDPOINT,
+        model=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
+        api_version=settings.AI_SERVICE_EMBEDDING_API_VERSION,
+        api_key=settings.AI_SERVICE_API_KEY,
     )
 
 
 @pytest.fixture(scope="session")
-def e2e_chat_model(e2e_settings):
-    """Real Azure OpenAI chat model."""
-    return AzureChatOpenAI(
-        azure_endpoint=e2e_settings.AI_SERVICE_ENDPOINT,
-        openai_api_key=e2e_settings.AI_SERVICE_API_KEY,
-        azure_deployment=e2e_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        api_version=e2e_settings.AI_SERVICE_CHAT_API_VERSION,
+def e2e_chat_model():
+    """Real OpenAI chat model."""
+    from rag_api.config import Settings
+
+    settings = Settings()
+    return ChatOpenAI(
+        base_url=settings.AI_SERVICE_ENDPOINT,
+        api_key=settings.AI_SERVICE_API_KEY,
+        model=settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
+        api_version=settings.AI_SERVICE_CHAT_API_VERSION,
         temperature=0,
         max_tokens=None,
         timeout=None,
         max_retries=2,
         streaming=True,
-        model_version=e2e_settings.AI_SERVICE_CHAT_MODEL_VERSION,
     )
 
 
 @pytest.fixture(scope="session")
 def e2e_sync_engine():
     """Sync SQLAlchemy engine; ensures pgvector extension exists."""
-    url = _e2e_db_url()
+    from rag_api.config import Settings
+
+    url = str(Settings().DATABASE_URI)
     engine = create_engine(url)
     with engine.connect() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
@@ -129,7 +107,9 @@ def e2e_sync_engine():
 @pytest.fixture(scope="session")
 def e2e_async_engine():
     """Async SQLAlchemy engine for PGVector."""
-    url = _e2e_db_url()
+    from rag_api.config import Settings
+
+    url = str(Settings().DATABASE_URI)
     engine = create_async_engine(url)
     yield engine
 
@@ -164,14 +144,16 @@ def e2e_langfuse_handler():
 
 
 @pytest.fixture(scope="session")
-def e2e_assistant(e2e_vector_store, e2e_chat_model, e2e_langfuse_handler, e2e_settings):
+def e2e_assistant(e2e_vector_store, e2e_chat_model, e2e_langfuse_handler):
     """Real RAGAssistant with real LangGraph graph and real services."""
+    from rag_api.config import Settings
     from rag_api.services.chat import RAGAssistant
+
     return RAGAssistant(
         vector_store=e2e_vector_store,
         chat_model=e2e_chat_model,
         callback_handler=e2e_langfuse_handler,
-        score_threshold=e2e_settings.RAG_THRESHOLD_SCORE,
+        score_threshold=Settings().RAG_THRESHOLD_SCORE,
     )
 
 
@@ -190,7 +172,7 @@ async def _ensure_e2e_documents_seeded(e2e_vector_store):
         return
 
     docs = get_sample_documents()
-    ids = [d["metadata"]["documentId"] for d in SAMPLE_DOCUMENTS]
+    ids = [d.metadata["documentId"] for d in docs]
 
     # Clean up any leftover docs from a previous run
     try:
@@ -205,6 +187,8 @@ async def _ensure_e2e_documents_seeded(e2e_vector_store):
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_e2e_documents(request, e2e_sync_engine):
     """Delete seeded documents after all e2e tests complete."""
+    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
+
     def cleanup():
         try:
             with e2e_sync_engine.connect() as conn:
@@ -229,6 +213,7 @@ def _cleanup_e2e_documents(request, e2e_sync_engine):
 # ---------------------------------------------------------------------------
 # E2E HTTP client — wires real assistant into the FastAPI app
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture
 async def e2e_client(e2e_assistant, e2e_sync_engine):

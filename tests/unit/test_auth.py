@@ -5,9 +5,7 @@ Tests cover:
 - validate_cms_token: valid token, 401/403, network errors, caching
 - get_current_user: missing header, malformed header, AUTH_DISABLED bypass,
   valid token → user creation, valid token → existing user returned
-- verify_cms_signature: correct/incorrect HMAC-SHA512 webhook signatures
 - validate_api_key: key present/absent in allowed list
-- require_cms_signature: dependency raises 401/500 or passes; AUTH_DISABLED bypass
 - require_api_key: dependency raises 401/500 or passes; AUTH_DISABLED bypass
 """
 
@@ -339,66 +337,7 @@ class TestGetCurrentUser:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 3. verify_cms_signature
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestVerifyCmsSignature:
-    """Tests for rag_api.services.auth.verify_cms_signature."""
-
-    def _sign(self, secret: str, body: str) -> str:
-        import hashlib
-
-        return hashlib.sha512(f"{secret}{body}".encode("utf-8")).hexdigest()
-
-    def test_valid_signature_returns_true(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        secret = "webhook-secret"
-        body = b'{"event":"entry.create","model":"contents"}'
-        sig = self._sign(secret, body.decode())
-        assert verify_cms_signature(secret, body, sig) is True
-
-    def test_wrong_signature_string_returns_false(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        assert (
-            verify_cms_signature("secret", b'{"event":"entry.create"}', "bad-sig")
-            is False
-        )
-
-    def test_wrong_secret_returns_false(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        body = b"payload"
-        sig = self._sign("correct-secret", body.decode())
-        assert verify_cms_signature("wrong-secret", body, sig) is False
-
-    def test_tampered_body_returns_false(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        sig = self._sign("secret", "original")
-        assert verify_cms_signature("secret", b"tampered", sig) is False
-
-    def test_empty_body_with_correct_signature(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        secret = "s3cr3t"
-        body = b""
-        sig = self._sign(secret, "")
-        assert verify_cms_signature(secret, body, sig) is True
-
-    def test_unicode_body_with_correct_signature(self):
-        from rag_api.services.auth import verify_cms_signature
-
-        secret = "key"
-        body = '{"titulo":"Aprendizaje automático"}'.encode("utf-8")
-        sig = self._sign(secret, body.decode("utf-8"))
-        assert verify_cms_signature(secret, body, sig) is True
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 4. validate_api_key
+# 3. validate_api_key
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -437,113 +376,7 @@ class TestValidateApiKey:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 5. require_cms_signature dependency
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestRequireCmsSignature:
-    """Tests for rag_api.dependencies.require_cms_signature."""
-
-    def _make_settings(
-        self, auth_disabled: bool = False, webhook_secret=None
-    ) -> MagicMock:
-        s = MagicMock()
-        s.AUTH_DISABLED = auth_disabled
-        s.CMS_WEBHOOK_SECRET = webhook_secret
-        return s
-
-    def _make_request(self, signature=None, body: bytes = b"") -> MagicMock:
-        request = MagicMock()
-        headers = {}
-        if signature is not None:
-            headers["X-CMS-Signature"] = signature
-        request.headers = headers
-        request.body = AsyncMock(return_value=body)
-        return request
-
-    def _sign(self, secret: str, body: bytes) -> str:
-        import hashlib
-
-        return hashlib.sha512(
-            f"{secret}{body.decode('utf-8')}".encode("utf-8")
-        ).hexdigest()
-
-    async def test_valid_signature_passes(self):
-        from rag_api.dependencies import require_cms_signature
-
-        secret = "wh-secret"
-        body = b'{"event":"entry.create"}'
-        sig = self._sign(secret, body)
-
-        request = self._make_request(signature=sig, body=body)
-        settings = self._make_settings(webhook_secret=secret)
-
-        await require_cms_signature(
-            request=request, settings=settings
-        )  # no exception
-
-    async def test_missing_header_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=None, body=b"body")
-        settings = self._make_settings(webhook_secret="secret")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-
-        assert exc_info.value.status_code == 401
-
-    async def test_invalid_signature_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature="not-a-valid-sig", body=b"body")
-        settings = self._make_settings(webhook_secret="secret")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-
-        assert exc_info.value.status_code == 401
-
-    async def test_missing_webhook_secret_config_raises_500(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature="any-sig", body=b"body")
-        settings = self._make_settings(webhook_secret=None)
-
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-
-        assert exc_info.value.status_code == 500
-
-    async def test_auth_disabled_bypasses_all_checks(self):
-        from rag_api.dependencies import require_cms_signature
-
-        # No signature and no configured secret — would fail if checks ran
-        request = self._make_request(signature=None, body=b"body")
-        settings = self._make_settings(auth_disabled=True, webhook_secret=None)
-
-        await require_cms_signature(
-            request=request, settings=settings
-        )  # no exception
-
-    async def test_tampered_body_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        secret = "wh-secret"
-        original_body = b'{"event":"entry.create"}'
-        sig = self._sign(secret, original_body)
-
-        request = self._make_request(signature=sig, body=b'{"event":"entry.delete"}')
-        settings = self._make_settings(webhook_secret=secret)
-
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-
-        assert exc_info.value.status_code == 401
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 6. require_api_key dependency
+# 4. require_api_key dependency
 # ═══════════════════════════════════════════════════════════════════════════
 
 

@@ -7,12 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rag_api.dependencies import (
-    get_async_db,
-    get_indexing_service,
-    require_api_key,
-    require_cms_signature,
-)
+from rag_api.dependencies import get_async_db, get_indexing_service, require_api_key
 from rag_api.models.db import IndexingQueue
 from rag_api.models.indexing import (
     EnqueueRequest,
@@ -21,7 +16,6 @@ from rag_api.models.indexing import (
 )
 from rag_api.services.indexing import IndexingService
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -55,7 +49,7 @@ def _operation_from_event(event: str) -> Optional[str]:
 async def cms_webhook(
     payload: CmsWebhookPayload,
     svc: IndexingService = Depends(get_indexing_service),
-    _: None = Depends(require_cms_signature),
+    _: None = Depends(require_api_key),
 ):
     """
     Receives CMS lifecycle webhook events and enqueues the appropriate
@@ -65,6 +59,7 @@ async def cms_webhook(
     - entry.create / entry.update / entry.publish → index / reindex
     - entry.unpublish / entry.delete              → delete
     """
+
     operation = _operation_from_event(payload.event)
     if operation is None:
         # Unknown event — acknowledge without enqueuing
@@ -91,6 +86,8 @@ async def cms_webhook(
         source_id=source_id,
         operation=operation,
     )
+    if job is None:
+        return {"queued": False, "reason": "recently indexed, cooldown active"}
     return {"queued": True, "job_id": str(job.id), "operation": operation}
 
 
@@ -111,6 +108,7 @@ async def enqueue_document(
         source_id=body.source_id,
         operation=body.operation,
         priority=body.priority,
+        skip_cooldown=True,
     )
     return job
 

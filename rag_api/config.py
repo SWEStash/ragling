@@ -14,7 +14,9 @@ class Settings(BaseSettings):
     # Development mode
     ENV: str = Field("production")
 
-    def is_production(self) -> bool:
+    @computed_field
+    @property
+    def IS_PRODUCTION(self) -> bool:
         return self.ENV == "production"
 
     # BACKEND_CORS_ORIGINS is a JSON-formatted list of origins
@@ -62,10 +64,10 @@ class Settings(BaseSettings):
     AI_SERVICE_ENDPOINT: str
     # AI Chat Completion config
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
-    AI_SERVICE_CHAT_API_VERSION: str
-    AI_SERVICE_CHAT_MODEL_VERSION: str
+    # AI_SERVICE_CHAT_API_VERSION: str
+    # AI_SERVICE_CHAT_MODEL_VERSION: str
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
-    AI_SERVICE_EMBEDDING_API_VERSION: str
+    # AI_SERVICE_EMBEDDING_API_VERSION: str
     # Langfuse config
     LANGFUSE_PUBLIC_KEY: str
     LANGFUSE_SECRET_KEY: str
@@ -87,17 +89,25 @@ class Settings(BaseSettings):
     # Indexing pipeline
     INDEXING_CHUNK_SIZE: int = Field(1000)
     INDEXING_CHUNK_OVERLAP: int = Field(200)
+    INDEXING_WORKER_POLL_INTERVAL: float = Field(5.0)
+    # Seconds after indexing during which a new enqueue is silently dropped.
+    # Prevents the post-index CMS update (indexed_at/resumen) from triggering
+    # an infinite webhook → re-index loop.
+    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(120)
     # Dimensions of the active embedding model (text-embedding-3-small = 1536)
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
 
     # Auth
+    OVERRIDE_AUTH_DISABLED: Optional[bool] = Field(default=None)
+
     @computed_field
     @property
     def AUTH_DISABLED(self) -> bool:
-        return not self.is_production()
+        value = self.OVERRIDE_AUTH_DISABLED
+        if value is None or (isinstance(value, str) and value.lower() in ("", "none")):
+            return not self.IS_PRODUCTION if hasattr(self, "IS_PRODUCTION") else False
+        return value
 
-    # M2M auth — CMS webhook signature secret (SHA-512 HMAC)
-    CMS_WEBHOOK_SECRET: Optional[str] = Field(None)
     # Comma-separated static API keys for machine-to-machine access
     M2M_API_KEYS: Optional[str] = Field(None)
 

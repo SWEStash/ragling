@@ -1,4 +1,3 @@
-import hashlib
 import hmac
 import threading
 
@@ -9,20 +8,8 @@ from fastapi import HTTPException, status
 from rag_api.config import Settings
 
 # ---------------------------------------------------------------------------
-# CMS authentication - Machine-to-machine (webhooks) and user authentication (JWT)
+# CMS authentication - User authentication (JWT)
 # ---------------------------------------------------------------------------
-
-
-def verify_cms_signature(secret: str, body: bytes, header_value: str) -> bool:
-    """
-    Validate a CMS webhook signature.
-
-    CMS computes the signature as SHA-512(secret + raw_body) and sends the
-    hex digest in the X-CMS-Signature header.
-    """
-    body_str = body.decode("utf-8")
-    expected = hashlib.sha512(f"{secret}{body_str}".encode("utf-8")).hexdigest()
-    return hmac.compare_digest(expected, header_value)
 
 
 _cache: TTLCache = TTLCache(maxsize=1000, ttl=60)

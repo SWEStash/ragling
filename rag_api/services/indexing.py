@@ -23,10 +23,9 @@ from uuid import UUID
 import httpx
 import tiktoken
 from langchain_core.documents import Document
-from langchain_docling import DoclingLoader
 from langchain_postgres import PGVectorStore
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from youtube_transcript_api import NoTranscriptFound, YouTubeTranscriptApi
 from youtube_transcript_api.formatters import TextFormatter
@@ -109,16 +108,27 @@ def _extract_youtube_id(url: str) -> str | None:
 
 
 async def _fetch_youtube_transcript(url: str) -> str:
-    """Fetch Spanish transcript; falls back to any available language."""
+    """Fetch transcript in priority order: manual ES → auto ES → manual EN → auto EN.
+
+    Raises RuntimeError if no transcript is available in any supported language.
+    """
     vid_id = _extract_youtube_id(url)
     loop = asyncio.get_running_loop()
 
-    def _get():
-        try:
-            t = YouTubeTranscriptApi.get_transcript(vid_id, languages=["es"])
-        except NoTranscriptFound:
-            t = YouTubeTranscriptApi.get_transcript(vid_id)
-        return TextFormatter().format_transcript(t)
+    def _get() -> str:
+        transcript_list = YouTubeTranscriptApi().list(vid_id)
+        candidates = [
+            (transcript_list.find_manually_created_transcript, ["es"]),
+            (transcript_list.find_generated_transcript, ["es"]),
+            (transcript_list.find_manually_created_transcript, ["en"]),
+            (transcript_list.find_generated_transcript, ["en"]),
+        ]
+        for finder, langs in candidates:
+            try:
+                return TextFormatter().format_transcript(finder(langs).fetch())
+            except NoTranscriptFound:
+                continue
+        raise RuntimeError(f"No transcript available for video {vid_id}")
 
     return await loop.run_in_executor(None, _get)
 
@@ -126,7 +136,10 @@ async def _fetch_youtube_transcript(url: str) -> str:
 async def _load_with_docling(
     path_or_url: str, enable_ocr: bool = False
 ) -> list[Document]:
-    """Run DoclingLoader (sync) in a thread-pool executor.
+    """Run Docling DocumentConverter (sync) in a thread-pool executor.
+
+    Uses DocumentConverter directly instead of DoclingLoader to avoid the
+    langchain_docling plugin registration requirement (allow_external_plugins).
 
     Args:
         path_or_url: Local filesystem path or public URL to load.
@@ -137,26 +150,32 @@ async def _load_with_docling(
     loop = asyncio.get_running_loop()
 
     def _load():
+        from docling.document_converter import DocumentConverter
+
         if enable_ocr:
             from docling.datamodel.pipeline_options import (
                 PipelineOptions,
                 TesseractOcrOptions,
             )
-            from docling.document_converter import DocumentConverter
 
             pipeline_options = PipelineOptions()
             pipeline_options.do_ocr = True
             pipeline_options.ocr_options = TesseractOcrOptions(lang=["spa", "eng"])
             converter = DocumentConverter(pipeline_options=pipeline_options)
-            return DoclingLoader(file_path=path_or_url, converter=converter).load()
+        else:
+            converter = DocumentConverter()
 
-        return DoclingLoader(file_path=path_or_url).load()
+        result = converter.convert(path_or_url)
+        text = result.document.export_to_markdown()
+        if not text.strip():
+            return []
+        return [Document(page_content=text, metadata={"source": str(path_or_url)})]
 
     return await loop.run_in_executor(None, _load)
 
 
 async def _load_compressed(url: str, token: str) -> list[Document]:
-    """Download a ZIP or RAR, extract all supported files, load each with DoclingLoader."""
+    """Download a ZIP or RAR, extract all supported files, load each with DocumentConverter."""
     ext = Path(url.split("?")[0]).suffix.lower()
     tmp = tempfile.mkdtemp()
     try:
@@ -323,7 +342,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
 class IndexingService:
     def __init__(
         self,
-        db: AsyncSession,
+        db: Optional[AsyncSession],
         vector_store: PGVectorStore,
         settings: Settings,
     ) -> None:
@@ -347,10 +366,16 @@ class IndexingService:
         source_id: str,
         operation: str = "index",
         priority: int = 0,
-    ) -> IndexingQueue:
+        skip_cooldown: bool = False,
+    ) -> Optional[IndexingQueue]:
         """
-        Create a new IndexingQueue job. Idempotent for the same
-        (source_type, source_id) pair that already has a pending job.
+        Create a new IndexingQueue job. Returns None (without creating a job) when:
+        - a pending job for the same source already exists, or
+        - the source was indexed within the cooldown window (unless skip_cooldown=True).
+
+        skip_cooldown should be True for deliberate manual enqueues so the cooldown
+        does not block them; leave False (default) for webhook-triggered enqueues to
+        prevent the post-index CMS write-back from looping.
         """
         # Avoid duplicate pending jobs for the same source
         existing = await self.db.execute(
@@ -365,17 +390,39 @@ class IndexingService:
             logger.debug("Skipping duplicate enqueue for %s/%s", source_type, source_id)
             return existing_job
 
-        # Resolve existing document_source_id if the document was indexed before
+        # Fetch the existing DocumentSource (needed for cooldown check and job linkage)
         ds_result = await self.db.execute(
-            select(DocumentSource.id).where(
+            select(DocumentSource).where(
                 DocumentSource.source_type == source_type,
                 DocumentSource.source_id == source_id,
             )
         )
-        doc_source_id = ds_result.scalar_one_or_none()
+        doc_source = ds_result.scalar_one_or_none()
+
+        # Drop webhook-triggered re-index requests that arrive during the cooldown
+        # window after a successful index. This prevents the post-index CMS update
+        # (writing indexed_at/resumen) from firing a webhook that loops back into indexing.
+        if (
+            not skip_cooldown
+            and operation != "delete"
+            and doc_source is not None
+            and doc_source.status == "indexed"
+            and doc_source.last_indexed_at is not None
+        ):
+            age = (datetime.now(timezone.utc) - doc_source.last_indexed_at).total_seconds()
+            cooldown = self.settings.INDEXING_POST_INDEX_COOLDOWN_SECONDS
+            if age < cooldown:
+                logger.debug(
+                    "Skipping enqueue for %s/%s — indexed %.0fs ago (cooldown=%ds)",
+                    source_type,
+                    source_id,
+                    age,
+                    cooldown,
+                )
+                return None
 
         job = IndexingQueue(
-            document_source_id=doc_source_id,
+            document_source_id=doc_source.id if doc_source else None,
             source_type=source_type,
             source_id=source_id,
             operation=operation,
@@ -431,7 +478,12 @@ class IndexingService:
             logger.exception(
                 "Job %s failed (attempt %d): %s", job.id, job.attempts, exc
             )
-            job.error_message = str(exc)
+            err_msg = str(exc)
+            job_id = job.id
+            # Roll back the aborted transaction before writing the failure status.
+            await self.db.rollback()
+            job = await self.db.get(IndexingQueue, job_id)
+            job.error_message = err_msg
             if job.attempts >= job.max_attempts:
                 job.status = "failed"
             else:
@@ -542,17 +594,8 @@ class IndexingService:
         # 8. Embed and store — returns list of assigned IDs (strings)
         embedding_ids = await self.vector_store.aadd_documents(texts)
 
-        # 9. Write document_chunks shadow rows
+        # 9. Upsert DocumentSource first so doc_source.id is available for chunks
         language = (doc_source.language if doc_source else "es") or "es"
-        chunk_text_list = [d.page_content for d in texts]
-        await self._insert_document_chunks(
-            source_id=doc_source.id if doc_source else None,
-            chunks_data=list(zip(embedding_ids, chunk_text_list)),
-            language=language,
-        )
-
-        # 10. Upsert DocumentSource
-        chunk_uuids = [UUID(eid) for eid in embedding_ids]
         if doc_source is None:
             doc_source = DocumentSource(
                 source_type=job.source_type,
@@ -564,12 +607,7 @@ class IndexingService:
                 metadata_=cms_metadata,
             )
             self.db.add(doc_source)
-            await self.db.flush()
-            await self.db.execute(
-                update(DocumentChunk)
-                .where(DocumentChunk.id.in_(chunk_uuids))
-                .values(document_source_id=doc_source.id)
-            )
+            await self.db.flush()  # populate doc_source.id
 
         doc_source.title = title
         doc_source.content_hash = content_hash
@@ -582,6 +620,15 @@ class IndexingService:
             doc_source.embedding_model_id = active_model.id
 
         job.document_source_id = doc_source.id
+
+        # 10. Write document_chunks shadow rows with the correct document_source_id
+        chunk_text_list = [d.page_content for d in texts]
+        await self._insert_document_chunks(
+            source_id=doc_source.id,
+            chunks_data=list(zip(embedding_ids, chunk_text_list)),
+            language=language,
+        )
+
         await self.db.flush()
 
         # 11. Post-index: generate summary, update CMS, propagate to metadata
@@ -670,6 +717,8 @@ class IndexingService:
         if not chunks_data:
             return
 
+        language = "spanish" if language.startswith("es") else "english"
+
         rows = []
         for idx, (chunk_id, content) in enumerate(chunks_data):
             token_count = min(
@@ -741,17 +790,40 @@ class IndexingService:
     async def run_worker(self, poll_interval: float = 5.0) -> None:
         """
         Continuous worker loop. Polls the queue, processes one job at a time.
-        Designed to run as a background asyncio task or a standalone process.
+        Each job runs inside its own database session to avoid long-lived
+        transactions. Designed to run as a background asyncio task.
 
         After a batch of index jobs drains the queue, areindex() is called to
         retrain the IVFFlat centroids so that new embeddings are well-clustered.
         """
+        from rag_api.database import AsyncSessionDB
+
         logger.info("Indexing worker started (poll_interval=%.1fs)", poll_interval)
         reindex_needed = False
         while True:
             try:
-                job = await self.claim_next_job()
-                if job is None:
+                job_found = False
+                async with AsyncSessionDB() as session:
+                    svc = IndexingService(
+                        db=session,
+                        vector_store=self.vector_store,
+                        settings=self.settings,
+                    )
+                    job = await svc.claim_next_job()
+                    if job is not None:
+                        job_found = True
+                        logger.info(
+                            "Processing job %s (%s %s/%s attempt %d)",
+                            job.id,
+                            job.operation,
+                            job.source_type,
+                            job.source_id,
+                            job.attempts,
+                        )
+                        await svc.process_job(job)
+                        reindex_needed = True
+
+                if not job_found:
                     if reindex_needed:
                         logger.info("Queue drained — rebuilding vector index")
                         try:
@@ -760,18 +832,6 @@ class IndexingService:
                             logger.exception("areindex() failed — continuing")
                         reindex_needed = False
                     await asyncio.sleep(poll_interval)
-                    continue
-
-                logger.info(
-                    "Processing job %s (%s %s/%s attempt %d)",
-                    job.id,
-                    job.operation,
-                    job.source_type,
-                    job.source_id,
-                    job.attempts,
-                )
-                await self.process_job(job)
-                reindex_needed = True
 
             except asyncio.CancelledError:
                 logger.info("Indexing worker stopping")

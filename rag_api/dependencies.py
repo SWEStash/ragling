@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -24,7 +25,6 @@ from rag_api.services.ai import chat_model, embedding_model
 from rag_api.services.auth import (
     validate_api_key,
     validate_cms_token,
-    verify_cms_signature,
 )
 from rag_api.services.chat import ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
@@ -115,7 +115,21 @@ async def lifespan(app: FastAPI):
     app.state.store = store
     app.state.pg_pool = pool
 
+    # Start the indexing worker as a background task.
+    # db=None because run_worker opens its own sessions per job.
+    worker_svc = IndexingService(db=None, vector_store=vector_store, settings=settings)
+    worker_task = asyncio.create_task(
+        worker_svc.run_worker(poll_interval=settings.INDEXING_WORKER_POLL_INTERVAL)
+    )
+    app.state.indexing_worker = worker_task
+
     yield
+
+    worker_task.cancel()
+    try:
+        await worker_task
+    except asyncio.CancelledError:
+        pass
 
     await pool.close()
 
@@ -187,35 +201,6 @@ async def get_current_user(
 # M2M authentication dependencies
 # ---------------------------------------------------------------------------
 
-
-async def require_cms_signature(
-    request: Request,
-    settings: Settings = Depends(get_settings),
-) -> None:
-    """
-    Validates the X-CMS-Signature header on incoming webhook requests.
-    CMS signs the raw body with SHA-512(secret + body) and sends the hex
-    digest in that header. Bypassed when AUTH_DISABLED=True.
-    """
-    if settings.AUTH_DISABLED:
-        return
-    if not settings.CMS_WEBHOOK_SECRET:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Webhook secret not configured",
-        )
-    signature = request.headers.get("X-CMS-Signature", "")
-    if not signature:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing X-CMS-Signature header",
-        )
-    body = await request.body()
-    if not verify_cms_signature(settings.CMS_WEBHOOK_SECRET, body, signature):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid webhook signature",
-        )
 
 
 async def require_api_key(

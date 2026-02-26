@@ -65,7 +65,6 @@ Editar `.env` con los valores reales:
 | `LANGFUSE_HOST` | Host de Langfuse (ej. `https://cloud.langfuse.com`) |
 | `CMS_URL` | URL base del CMS |
 | `CMS_API_TOKEN` | Token de API de CMS |
-| `CMS_WEBHOOK_SECRET` | Secreto del webhook de CMS (debe coincidir con el configurado en CMS > Settings > Webhooks) |
 | `POSTGRES_HOST` | Host de PostgreSQL (ej. `localhost`) |
 | `POSTGRES_PORT` | Puerto de PostgreSQL (ej. `5432`) |
 | `POSTGRES_USER` | Usuario de PostgreSQL |
@@ -185,7 +184,7 @@ Authorization: Bearer <cms-jwt>
 
 ### Endpoints máquina a máquina (API key)
 
-Los endpoints de contents e indexación (excepto el webhook) usan autenticación por API key estática:
+Los endpoints de contents e indexación (incluido el webhook) usan autenticación por API key estática:
 
 ```
 X-API-Key: <api-key>
@@ -196,16 +195,6 @@ Las claves se configuran en `M2M_API_KEYS` (separadas por coma). Para generar un
 ```bash
 openssl rand -hex 32
 ```
-
-### Webhook de CMS (firma HMAC)
-
-`POST /v1/indexing/webhook` verifica la firma del payload usando SHA-512:
-
-```
-X-CMS-Signature: <sha512-hex>
-```
-
-Configurar el secreto en CMS > Settings > Webhooks y asignarlo a `CMS_WEBHOOK_SECRET`.
 
 ### Modo desarrollo
 
