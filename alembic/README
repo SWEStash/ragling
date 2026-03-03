@@ -4,7 +4,7 @@
 Cuando se modifica el modelo de datos de la base se puede generar la revisión con el flag de autogeneración para actualizar la DB.
 
 ```
-alembic revision -m "Inicialización de DB" --autogenerate
+alembic revision -m "Inicialización de DB" --autogenerate --rev-id <xxxx>
 ```
 
 ## Upgrade de DB

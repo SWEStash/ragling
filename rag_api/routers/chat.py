@@ -21,7 +21,6 @@ from rag_api.models.chat import (
     MessageItem,
 )
 from rag_api.models.db import Conversation
-from rag_api.services.ai import generate_summary
 from rag_api.services.chat import ChatSession
 
 router = APIRouter()

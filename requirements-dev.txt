@@ -20,3 +20,6 @@ openai>=1.50.0
 
 # Observability (already in requirements.txt, pinned here for test compatibility)
 langfuse>=2.0.0
+
+# Sample file generation (generate.py only — not needed at runtime)
+fpdf2>=2.8.0

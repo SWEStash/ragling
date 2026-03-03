@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import AnyUrl, BaseModel, Field
 
@@ -53,3 +53,14 @@ class ConversationTitleUpdate(BaseModel):
 class ConversationTitleResponse(BaseModel):
     thread_id: str
     title: str
+
+
+class ThreadListItem(BaseModel):
+    thread_id: str
+    title: Optional[str] = None
+    is_archived: bool = False
+    created: datetime = Field(default_factory=datetime.now)
+
+
+class ThreadListResponse(BaseModel):
+    threads: list[ThreadListItem]
