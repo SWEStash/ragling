@@ -67,16 +67,11 @@ def _sanitize_messages(messages: list) -> list:
     return result
 
 
-def _merge_documents(existing: list[Document], new: list[Document]) -> list[Document]:
-    """Merge new documents into existing context, deduplicating by document ID."""
-    existing_ids = {doc.id for doc in existing if doc.id}
-    merged = list(existing)
-    for doc in new:
-        if doc.id is None or doc.id not in existing_ids:
-            merged.append(doc)
-            if doc.id:
-                existing_ids.add(doc.id)
-    return merged
+def _merge_context_dicts(
+    existing: dict[str, list[Document]], new: dict[str, list[Document]]
+) -> dict[str, list[Document]]:
+    """Merge per-turn context dicts, preserving all message-keyed entries."""
+    return {**existing, **new}
 
 
 # ---------------------------------------------------------------------------
@@ -94,9 +89,9 @@ class RAGAssistant:
         A class to represent the state of the RAG Assistant.
         """
 
-        # TODO: add response id (message_id) mapped to sources returned by the retriever for better source tracking;
-        # requires deduping and merging sources across turns so the context doesn't explode with long conversations
-        context: Annotated[list[Document], _merge_documents]
+        # Maps each AI message ID to the documents retrieved for that turn.
+        # The reducer merges entries across turns without losing history.
+        context_index: Annotated[dict[str, list[Document]], _merge_context_dicts]
 
     def __init__(
         self,
@@ -269,7 +264,7 @@ class RAGAssistant:
             context = []
             for tool_message in tool_messages:
                 context.extend(tool_message.artifact)
-            return {"messages": [response], "context": context}
+            return {"messages": [response], "context_index": {response.id: context}}
 
         # Graph building
         graph_builder = StateGraph(RAGAssistant.State)
@@ -397,18 +392,35 @@ class RAGAssistant:
         ):
             yield response
 
-    async def get_context(self, config: RunnableConfig) -> list[Document]:
+    async def get_context(
+        self, config: RunnableConfig, message_id: str | None = None
+    ) -> list[Document]:
         """
-        Get the context from the last state.
+        Get retrieved documents from the graph state.
 
         Args:
             config (RunnableConfig): The configuration options for the request.
+            message_id (str | None): When provided, returns only the documents
+                retrieved for that specific AI message. When omitted, returns the
+                deduplicated union across all conversation turns.
 
         Returns:
-            list[Document]: The list of documents in the context.
+            list[Document]: The list of documents.
         """
         last_state = (await self.graph.aget_state(config)).values
-        return last_state.get("context", [])
+        context_index: dict[str, list[Document]] = last_state.get("context_index", {})
+        if message_id is not None:
+            return context_index.get(message_id, [])
+        # Union across all turns, deduplicated by document ID
+        seen_ids: set[str] = set()
+        all_docs: list[Document] = []
+        for docs in context_index.values():
+            for doc in docs:
+                key = doc.id or id(doc)
+                if key not in seen_ids:
+                    seen_ids.add(key)
+                    all_docs.append(doc)
+        return all_docs
 
     async def get_last_message(self, config: RunnableConfig) -> AIMessage:
         """
@@ -514,9 +526,11 @@ class ChatSession:
         run_id = uuid4()
         config = {**self.graph_config, "run_id": run_id}
         response = await self.assistant.invoke(message, config=config)
-        documents = response.get("context", [])
+        last_message = response["messages"][-1]
+        context_index = response.get("context_index", {})
+        documents = context_index.get(last_message.id, [])
         return (
-            response["messages"][-1],
+            last_message,
             list(set([doc.metadata["source"] for doc in documents])),
             str(run_id),
         )
@@ -553,14 +567,18 @@ class ChatSession:
         """Return all chat-visible messages for this session."""
         return await self.assistant.get_all_messages(self.graph_config)
 
-    async def get_sources(self) -> list[AnyUrl]:
+    async def get_sources(self, message_id: str | None = None) -> list[AnyUrl]:
         """
-        Get the sources of the documents in the context.
+        Get the sources of the documents retrieved for a conversation turn.
+
+        Args:
+            message_id (str | None): When provided, returns sources only for that
+                AI message. When omitted, returns the union across all turns.
 
         Returns:
             list[AnyUrl]: The list of document sources.
         """
-        context = await self.assistant.get_context(self.graph_config)
+        context = await self.assistant.get_context(self.graph_config, message_id=message_id)
         return list(set([doc.metadata["source"] for doc in context]))
 
     def reset(self):

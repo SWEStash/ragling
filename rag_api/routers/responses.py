@@ -126,7 +126,9 @@ async def _stream_v2_events(
     )
 
     # --- event 5: response.done ---
-    context = await chat_session.assistant.get_context(chat_session.graph_config)
+    context = await chat_session.assistant.get_context(
+        chat_session.graph_config, message_id=item_id
+    )
     sources = list(set(doc.metadata["source"] for doc in context))
 
     response_obj = _build_response_object(
@@ -229,7 +231,7 @@ async def get_response_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-    sources = await chat_session.get_sources()
+    sources = await chat_session.get_sources(message_id=message.id)
     return _build_response_object(
         chat_session=chat_session,
         message_id=message.id,
