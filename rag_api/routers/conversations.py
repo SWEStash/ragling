@@ -43,7 +43,7 @@ def _db_conv_to_object(conv: Conversation) -> ConversationObject:
     )
 
 
-def _msg_to_item(msg) -> ConversationItem:
+def _msg_to_item(msg, sources: list = []) -> ConversationItem:
     """Convert a LangGraph message to a typed ConversationItem."""
     text = msg.content if isinstance(msg.content, str) else str(msg.content)
     if msg.type == "human":
@@ -54,6 +54,7 @@ def _msg_to_item(msg) -> ConversationItem:
     return AssistantConversationItem(
         id=msg.id,
         content=[OutputItemText(text=text)],
+        sources=sources,
     )
 
 
@@ -164,7 +165,11 @@ async def list_conversation_items_endpoint(
         assistant=assistant, thread_id=str(conv.id), title=conv.title
     )
     raw_messages = await chat_session.get_all_messages()
-    items = [_msg_to_item(msg) for msg in raw_messages]
+    sources_by_id = await chat_session.get_sources_per_message()
+    items = [
+        _msg_to_item(msg, sources=sources_by_id.get(msg.id, []))
+        for msg in raw_messages
+    ]
     first_id = items[0].id if items else None
     last_id = items[-1].id if items else None
     return ListResponse(data=items, first_id=first_id, last_id=last_id)

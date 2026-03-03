@@ -392,6 +392,21 @@ class RAGAssistant:
         ):
             yield response
 
+    async def get_context_index(
+        self, config: RunnableConfig
+    ) -> dict[str, list[Document]]:
+        """
+        Return the full per-turn context index from the graph state.
+
+        Args:
+            config (RunnableConfig): The configuration options for the request.
+
+        Returns:
+            dict[str, list[Document]]: Mapping of AI message ID → retrieved documents.
+        """
+        last_state = (await self.graph.aget_state(config)).values
+        return last_state.get("context_index", {})
+
     async def get_context(
         self, config: RunnableConfig, message_id: str | None = None
     ) -> list[Document]:
@@ -407,8 +422,7 @@ class RAGAssistant:
         Returns:
             list[Document]: The list of documents.
         """
-        last_state = (await self.graph.aget_state(config)).values
-        context_index: dict[str, list[Document]] = last_state.get("context_index", {})
+        context_index = await self.get_context_index(config)
         if message_id is not None:
             return context_index.get(message_id, [])
         # Union across all turns, deduplicated by document ID
@@ -566,6 +580,20 @@ class ChatSession:
     async def get_all_messages(self) -> list:
         """Return all chat-visible messages for this session."""
         return await self.assistant.get_all_messages(self.graph_config)
+
+    async def get_sources_per_message(self) -> dict[str, list[AnyUrl]]:
+        """
+        Return a mapping of AI message ID → deduplicated source URLs for the
+        entire conversation. Reads the graph state once.
+
+        Returns:
+            dict[str, list[AnyUrl]]: Mapping of message ID → source URLs.
+        """
+        context_index = await self.assistant.get_context_index(self.graph_config)
+        return {
+            msg_id: list(set(doc.metadata["source"] for doc in docs))
+            for msg_id, docs in context_index.items()
+        }
 
     async def get_sources(self, message_id: str | None = None) -> list[AnyUrl]:
         """

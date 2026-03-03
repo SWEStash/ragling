@@ -91,6 +91,7 @@ class AssistantConversationItem(BaseModel):
     role: Literal["assistant"] = "assistant"
     status: Literal["completed"] = "completed"
     content: list[OutputItemText]
+    sources: list[AnyUrl] = []
 
 
 ConversationItem = Annotated[
