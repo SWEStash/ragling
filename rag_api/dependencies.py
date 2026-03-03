@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
-from rag_api.models.chat import CompletionInput
+from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
 from rag_api.services.ai import chat_model, embedding_model, generate_title
 from rag_api.services.auth import validate_api_key, validate_cms_token
@@ -239,24 +239,33 @@ def get_assistant(request: Request) -> RAGAssistant:
 
 
 async def get_chat_session(
-    input: CompletionInput,
+    body: CreateResponseRequest,
     assistant: RAGAssistant = Depends(get_assistant),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ) -> ChatSession:
-    if input.thread_id:
+    if body.previous_response_id and not body.conversation_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "previous_response_id requires conversation_id. "
+                "Message-to-conversation lookup is not yet supported."
+            ),
+        )
+
+    if body.conversation_id:
         try:
-            conv_id = UUID(input.thread_id)
+            conv_id = UUID(body.conversation_id)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Thread {input.thread_id} not found",
+                detail=f"Conversation {body.conversation_id} not found",
             )
         conv = await db.get(Conversation, conv_id)
         if conv is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Thread {input.thread_id} not found",
+                detail=f"Conversation {body.conversation_id} not found",
             )
         conv.last_message_at = datetime.now(timezone.utc)
         await db.commit()
@@ -264,7 +273,7 @@ async def get_chat_session(
             assistant=assistant, thread_id=str(conv.id), title=conv.title
         )
 
-    title = await generate_title(text=input.message)
+    title = await generate_title(text=body.input_text)
     conv = Conversation(user_id=current_user.id, title=title)
     db.add(conv)
     await db.commit()

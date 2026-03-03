@@ -1,66 +1,129 @@
-from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
 from pydantic import AnyUrl, BaseModel, Field
 
 
-class CompletionInput(BaseModel):
-    message: str
-    thread_id: Optional[str] = Field(default=None)
+# ---------------------------------------------------------------------------
+# v2 – OpenAI Responses-style models
+# ---------------------------------------------------------------------------
 
 
-class CompletionResponse(BaseModel):
-    """
-    What each identifier represents in langgraph:
-
-    ┌────────────┬─────────────────────────────────┬────────────────────────────────────────┐
-    │     ID     │              Level              │            Langfuse concept            │
-    ├────────────┼─────────────────────────────────┼────────────────────────────────────────┤
-    │ thread_id  │ Session (whole conversation)    │ langfuse_session_id — groups all turns │
-    ├────────────┼─────────────────────────────────┼────────────────────────────────────────┤
-    │ run_id     │ Single invocation/turn          │ Trace ID — one graph execution         │
-    ├────────────┼─────────────────────────────────┼────────────────────────────────────────┤
-    │ message_id │ Single AI message within a turn │ No direct Langfuse mapping             │
-    └────────────┴─────────────────────────────────┴────────────────────────────────────────┘
-    """
-
-    message: str
-    message_id: str
-    created: datetime = Field(default_factory=datetime.now)
-    thread_id: str
-    title: Optional[str] = None
-    original_input: Optional[CompletionInput] = None
-    sources: list[AnyUrl]
-    trace_id: Optional[str] = None  # run_id for Langfuse tracing
-
-
-class MessageItem(BaseModel):
-    message_id: str
+class TextInputItem(BaseModel):
+    role: Literal["user"] = "user"
     content: str
-    role: Literal["human", "assistant"]
 
 
-class ConversationHistoryResponse(BaseModel):
-    thread_id: str
+class CreateResponseRequest(BaseModel):
+    input: Union[str, list[TextInputItem]]
+    conversation_id: Optional[str] = None   # maps to thread_id; continue existing conv
+    previous_response_id: Optional[str] = None
+    store: bool = True                      # reserved; no-op for now
+    instructions: Optional[str] = None     # reserved; RAG uses Langfuse prompt
+
+    @property
+    def input_text(self) -> str:
+        if isinstance(self.input, str):
+            return self.input
+        return self.input[-1].content
+
+
+# --- Response output items ---
+
+
+class OutputItemText(BaseModel):
+    type: Literal["output_text"] = "output_text"
+    text: str
+
+
+class AssistantOutputItem(BaseModel):
+    object: Literal["response.output_item"] = "response.output_item"
+    id: str
+    type: Literal["message"] = "message"
+    role: Literal["assistant"] = "assistant"
+    status: Literal["completed"] = "completed"
+    content: list[OutputItemText]
+
+
+class ResponseObject(BaseModel):
+    object: Literal["response"] = "response"
+    id: str                                  # message_id
+    created_at: int                          # Unix timestamp
+    status: Literal["completed", "in_progress", "failed"] = "completed"
+    output: list[AssistantOutputItem]
+    output_text: str                         # convenience shortcut
+    conversation_id: str                     # thread_id
     title: Optional[str] = None
-    messages: list[MessageItem]
+    sources: list[AnyUrl]
+    trace_id: Optional[str] = None
 
 
-class ConversationTitleUpdate(BaseModel):
-    title: str
+# --- Conversation objects ---
 
 
-class ConversationTitleResponse(BaseModel):
-    thread_id: str
-    title: str
-
-
-class ThreadListItem(BaseModel):
-    thread_id: str
+class ConversationObject(BaseModel):
+    object: Literal["conversation"] = "conversation"
+    id: str
+    created_at: int                          # Unix timestamp
     title: Optional[str] = None
+    status: Literal["active", "archived"] = "active"
     is_archived: bool = False
-    created: datetime = Field(default_factory=datetime.now)
+    metadata: Optional[dict] = None
+
+    model_config = {"from_attributes": True}
 
 
-class ThreadListResponse(BaseModel):
-    threads: list[ThreadListItem]
+# --- Conversation items (messages) ---
+
+
+class UserConversationItem(BaseModel):
+    object: Literal["conversation.item"] = "conversation.item"
+    id: str
+    type: Literal["message"] = "message"
+    role: Literal["user"] = "user"
+    status: Literal["completed"] = "completed"
+    content: list[OutputItemText]
+
+
+class AssistantConversationItem(BaseModel):
+    object: Literal["conversation.item"] = "conversation.item"
+    id: str
+    type: Literal["message"] = "message"
+    role: Literal["assistant"] = "assistant"
+    status: Literal["completed"] = "completed"
+    content: list[OutputItemText]
+
+
+ConversationItem = Annotated[
+    Union[UserConversationItem, AssistantConversationItem],
+    Field(discriminator="role"),
+]
+
+
+# --- Conversation update ---
+
+
+class ConversationUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    is_archived: Optional[bool] = None
+    metadata: Optional[dict] = None
+
+
+class ConversationUpdateResponse(BaseModel):
+    object: Literal["conversation"] = "conversation"
+    id: str
+    title: Optional[str] = None
+    is_archived: bool
+    metadata: Optional[dict] = None
+
+
+# --- Generic list wrapper ---
+
+T = TypeVar("T")
+
+
+class ListResponse(BaseModel, Generic[T]):
+    object: Literal["list"] = "list"
+    data: list[T]
+    first_id: Optional[str] = None
+    last_id: Optional[str] = None
+    has_more: bool = False
