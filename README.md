@@ -1,84 +1,112 @@
-# Asistente RAG
+# RAG Assistant
 
-Es una API de chatbot con recuperación aumentada por generación (RAG). Combina búsqueda semántica por vectores (pgvector), un grafo de agente (LangGraph) y un proveedor de LLM configurable para responder preguntas sobre el contenido de los documentos. Lee los documentos desde un CMS.
+A Retrieval-Augmented Generation (RAG) chatbot API for document-grounded question answering. It combines semantic vector search (pgvector), an agent graph (LangGraph), and a configurable LLM provider to answer questions about a document collection. Content is consumed from a CMS.
 
-## Stack tecnológico
+## Tech stack
 
-| Componente | Tecnología |
+| Component | Technology |
 |---|---|
-| Framework web | FastAPI |
-| Grafo de agente | LangGraph |
+| Web framework | FastAPI |
+| Agent graph | LangGraph |
 | LLM / embeddings | Azure OpenAI (configurable) |
 | Vector store | PostgreSQL + pgvector (langchain-postgres) |
-| Observabilidad | Langfuse |
-| Fuente de content | CMS |
-| Base de datos ORM | SQLAlchemy 2 (async) |
-| Migraciones | Alembic |
+| Observability | Langfuse |
+| Content source | CMS |
+| Database ORM | SQLAlchemy 2 (async) |
+| Migrations | Alembic |
 
 ---
 
-## Requisitos previos
+## Prerequisites
 
 - Python 3.12+
-- Docker (para la base de datos en desarrollo)
-- Tesseract OCR (sistema) — requerido para indexación de imágenes y PDFs escaneados (ver [Dependencias del sistema](#dependencias-del-sistema))
-- Acceso a los servicios externos requeridos (ver [Configuración de entorno](#configuración-de-entorno))
+- Docker (for the database in development)
+- Tesseract OCR (system) — required for image and scanned PDF indexing (see [System dependencies](#system-dependencies))
+- Access to the required external services (see [Environment configuration](#environment-configuration))
 
 ---
 
-## Instalación del entorno
+## Setup
 
 ```bash
-# 1. Clonar el repositorio
+# 1. Clone the repository
 git clone <repo-url>
 cd rag-api
 
-# 2. Crear y activar el entorno virtual
+# 2. Create and activate the virtual environment
 python -m venv venv
 source venv/Scripts/activate   # Windows (Git Bash / MSYS2)
-source venv/bin/activate      # Linux / macOS
+source venv/bin/activate       # Linux / macOS
 
-# 3. Instalar dependencias de producción
+# 3. Install production dependencies
 pip install -r requirements.txt
 ```
 
-### Configuración de entorno
+### Environment configuration
 
 ```bash
 cp .env.example .env
 ```
 
-Editar `.env` con los valores reales:
+Edit `.env` with the real values:
 
-| Variable | Descripción |
+| Variable | Description |
 |---|---|
-| `ENV` | `development` o `testing` expone OpenAPI docs; `production` las oculta |
-| `AI_SERVICE_API_KEY` | API key de Azure OpenAI |
-| `AI_SERVICE_ENDPOINT` | Endpoint de Azure OpenAI |
-| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Nombre del deployment del modelo de chat (ej. `gpt-4o-mini`) |
-| `AI_SERVICE_CHAT_API_VERSION` | Versión de API del modelo de chat |
-| `AI_SERVICE_CHAT_MODEL_VERSION` | Versión del modelo (para cálculo de costos) |
-| `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` | Nombre del deployment del modelo de embeddings |
-| `AI_SERVICE_EMBEDDING_API_VERSION` | Versión de API del modelo de embeddings |
-| `LANGFUSE_PUBLIC_KEY` | Public key de Langfuse |
-| `LANGFUSE_SECRET_KEY` | Secret key de Langfuse |
-| `LANGFUSE_HOST` | Host de Langfuse (ej. `https://cloud.langfuse.com`) |
-| `CMS_URL` | URL base del CMS |
-| `CMS_API_TOKEN` | Token de API de CMS |
-| `POSTGRES_HOST` | Host de PostgreSQL (ej. `localhost`) |
-| `POSTGRES_PORT` | Puerto de PostgreSQL (ej. `5432`) |
-| `POSTGRES_USER` | Usuario de PostgreSQL |
-| `POSTGRES_PASSWORD` | Contraseña de PostgreSQL |
-| `POSTGRES_DB` | Nombre de la base de datos |
-| `BACKEND_CORS_ORIGINS` | Lista JSON de orígenes CORS permitidos |
-| `API_PORT` | Puerto de la API (default: `8000`) |
-| `M2M_API_KEYS` | Claves separadas por coma para acceso máquina a máquina (generar con `openssl rand -hex 32`) |
+| `ENV` | `development` or `testing` exposes OpenAPI docs; `production` hides them |
+| `AI_SERVICE_API_KEY` | Azure OpenAI API key |
+| `AI_SERVICE_ENDPOINT` | Azure OpenAI endpoint |
+| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name (e.g. `gpt-4o-mini`) |
+| `AI_SERVICE_CHAT_API_VERSION` | Chat model API version |
+| `AI_SERVICE_CHAT_MODEL_VERSION` | Model version (used for cost calculation) |
+| `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` | Embedding model deployment name |
+| `AI_SERVICE_EMBEDDING_API_VERSION` | Embedding model API version |
+| `LANGFUSE_PUBLIC_KEY` | Langfuse public key |
+| `LANGFUSE_SECRET_KEY` | Langfuse secret key |
+| `LANGFUSE_HOST` | Langfuse host (e.g. `https://cloud.langfuse.com`) |
+| `CMS_URL` | CMS base URL |
+| `CMS_API_TOKEN` | CMS API token |
+| `POSTGRES_HOST` | PostgreSQL host (e.g. `localhost`) |
+| `POSTGRES_PORT` | PostgreSQL port (e.g. `5432`) |
+| `POSTGRES_USER` | PostgreSQL user |
+| `POSTGRES_PASSWORD` | PostgreSQL password |
+| `POSTGRES_DB` | Database name |
+| `BACKEND_CORS_ORIGINS` | JSON list of allowed CORS origins |
+| `API_PORT` | API port (default: `8000`) |
+| `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
+| `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
+| `TRUSTED_SERVICE_KEY` | Static service key for the Trusted service (generate with `openssl rand -hex 32`) |
 
 ---
 
-## Base de datos
+### CMS API token permissions
 
-### Levantar PostgreSQL con Docker
+The `CMS_API_TOKEN` must be a **Custom** API token with the specific permissions listed below.
+
+#### Creating the token
+
+1. Log in to the CMS admin panel and go to **Settings → API Tokens**.
+2. Click **Create new API token**.
+3. Fill in the fields:
+   - **Name**: e.g. `rag-assistant`
+   - **Token duration**: choose an appropriate expiry (or *Unlimited* for non-rotating credentials).
+   - **Token type**: select **Custom**.
+4. In the **Permissions** section, expand each content type and enable only the permissions listed below.
+5. Click **Save**. Copy the token  and paste the value into `CMS_API_TOKEN` in your `.env` file.
+
+#### Required permissions
+
+| Content type | Permissions |
+|---|---|
+| Autor | `find`, `findOne` |
+| Content | `find`, `findOne`, `update` |
+| Etiqueta | `find`, `findOne` |
+| Publicacion | `find`, `findOne` |
+
+> **Tip:** the *Custom* token type lets you grant the minimum required access. Avoid *Full access* tokens in production.
+
+## Database
+
+### Start PostgreSQL with Docker
 
 ```bash
 docker run \
@@ -90,60 +118,60 @@ docker run \
   -d pgvector/pgvector
 ```
 
-Los valores deben coincidir con las variables `POSTGRES_*` del `.env`.
+Values must match the `POSTGRES_*` variables in `.env`.
 
-### Ejecutar las migraciones
+### Run migrations
 
-Las migraciones Alembic crean **todas** las tablas necesarias, incluyendo la extensión pgvector y las tablas del vector store:
+Alembic migrations create **all** required tables, including the pgvector extension and vector store tables:
 
 ```bash
 alembic upgrade head
 ```
 
-Cadena de migraciones:
+Migration chain:
 
-| Revisión | Content |
+| Revision | Contents |
 |---|---|
-| `0000` | Extensión `vector` (pgvector) |
-| `0001` | Tablas `users`, `conversations` |
-| `0002` | Tablas `embedding_models`, `document_sources`, `document_chunks`, `indexing_queue` |
-| `0003` | Tabla `feedback` |
+| `0000` | `vector` extension (pgvector) |
+| `0001` | `users`, `conversations` tables |
+| `0002` | `embedding_models`, `document_sources`, `document_chunks`, `indexing_queue` tables |
+| `0003` | `feedback` table |
 
-> **Nota:** No es necesario ejecutar `CREATE EXTENSION vector` manualmente. La migración `0000` lo hace con `CREATE EXTENSION IF NOT EXISTS vector`.
+> **Note:** There is no need to run `CREATE EXTENSION vector` manually. Migration `0000` handles it with `CREATE EXTENSION IF NOT EXISTS vector`.
 
-### Tablas adicionales (creadas en el arranque de la app)
+### Additional tables (created at app startup)
 
-Al iniciar la aplicación, LangGraph crea automáticamente sus tablas de checkpointing:
+On startup, LangGraph automatically creates its checkpointing tables:
 `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `store`.
 
-### Revertir migraciones
+### Rollback migrations
 
 ```bash
-# Revertir una revisión
+# Roll back one revision
 alembic downgrade -1
 
-# Revertir todo
+# Roll back everything
 alembic downgrade base
 ```
 
 ---
 
-## Iniciar el servidor
+## Starting the server
 
-### Modo desarrollo (con auto-reload)
+### Development mode (with auto-reload)
 
 ```bash
 source venv/Scripts/activate
 python rag_api/main.py
-# o directamente con uvicorn:
+# or directly with uvicorn:
 uvicorn rag_api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Con `ENV="development"` la documentación interactiva está available en:
+With `ENV="development"` the interactive API docs are available at:
 - Swagger UI: `http://localhost:8000/docs`
 - ReDoc: `http://localhost:8000/redoc`
 
-### Verificar que el servicio está activo
+### Verify the service is running
 
 ```bash
 curl http://localhost:8000/
@@ -152,114 +180,162 @@ curl http://localhost:8000/
 
 ---
 
-## Endpoints de la API
+## API endpoints
 
-Todos los endpoints están prefijados con `/v{major}` (ej. `/v1` para la versión `1.x.x`).
+All endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x.x`).
 
-| Método | Ruta | Descripción |
+#### Responses and conversations (require user authentication)
+
+| Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/chat/completion/` | Enviar mensaje, obtener respuesta RAG |
-| `POST` | `/v1/chat/completion/stream` | Respuesta en streaming (SSE) |
-| `GET` | `/v1/chat/completion/` | Listar IDs de sesiones de chat |
-| `GET` | `/v1/chat/completion/{thread_id}` | Obtener mensaje por hilo |
-| `POST` | `/v1/feedback/` | Enviar feedback (👍/👎) sobre una respuesta |
-| `GET` | `/v1/feedback/{message_id}` | Consultar feedback por mensaje |
-| `GET` | `/v1/contents/{document_id}` | Obtener documento por UUID |
-| `GET` | `/v1/contents/findByCMS` | Buscar documentos por ID de CMS |
-| `POST` | `/v1/indexing/webhook` | Webhook de CMS (encola indexación) |
-| `POST` | `/v1/indexing/enqueue` | Encolar documento manualmente |
-| `GET` | `/v1/indexing/queue` | Listar cola de indexación |
+| `POST` | `/api/v1/chat/responses/` | Send a message, get a RAG response |
+| `POST` | `/api/v1/chat/responses/stream` | Streaming response (SSE) |
+| `GET` | `/api/v1/chat/responses/{response_id}` | Get a response by ID |
+| `GET` | `/api/v1/chat/conversations/` | List user conversations |
+| `GET` | `/api/v1/chat/conversations/{conversation_id}` | Get a conversation |
+| `PATCH` | `/api/v1/chat/conversations/{conversation_id}` | Update a conversation (e.g. archive) |
+| `GET` | `/api/v1/chat/conversations/{conversation_id}/items` | List messages in a conversation |
+
+#### Contents and indexing (require `X-API-Key`)
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/v1/contents/{document_id}` | Get a document by UUID |
+| `GET` | `/api/v1/contents/findByCMS` | Find documents by CMS ID |
+| `POST` | `/api/v1/indexing/webhook` | CMS webhook (enqueues indexing) |
+| `POST` | `/api/v1/indexing/enqueue` | Manually enqueue a document |
+| `GET` | `/api/v1/indexing/queue` | List the indexing queue |
 
 ---
 
-## Autenticación
+## Authentication
 
-### Endpoints de usuario (JWT de CMS)
+Three authentication mechanisms coexist:
 
-Los endpoints de chat y feedback requieren un token JWT emitido por CMS:
+### User endpoints — frontend gateway (internal HS256 JWT)
+
+Chat endpoints require an HS256 JWT issued by the frontend gateway and signed with the shared secret `ASSISTANT_JWT_SECRET`. The token must include the `sub` (user identifier) and `exp` (expiration) claims.
 
 ```
-Authorization: Bearer <cms-jwt>
+Authorization: Bearer <jwt-hs256>
 ```
 
-### Endpoints máquina a máquina (API key)
+The frontend gateway generates this token in the Auth.js `jwt` callback using `jose`:
 
-Los endpoints de contents e indexación (incluido el webhook) usan autenticación por API key estática:
+```js
+// auth.config.js
+import { SignJWT, jwtVerify } from 'jose'
+
+const secret = new TextEncoder().encode(process.env.ASSISTANT_JWT_SECRET)
+
+export const authConfig = {
+  jwt: {
+    async encode({ token }) {
+      return new SignJWT(token)
+        .setProtectedHeader({ alg: 'HS256' })
+        .setSubject(String(token.sub))  // user ID (e.g. CMS user ID)
+        .setExpirationTime('1h')
+        .sign(secret)
+    },
+    async decode({ token }) {
+      const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] })
+      return payload
+    },
+  },
+}
+```
+
+> `ASSISTANT_JWT_SECRET` must be identical in the frontend gateway and in the RAG assistant.
+
+### User endpoints — Trusted service (service key)
+
+The Trusted service authenticates with a static service key plus the user ID:
+
+```
+X-Service-Key: <service-key>
+X-User-Id: <service-user-id>
+```
+
+The key is configured in `TRUSTED_SERVICE_KEY`. Each user ID becomes the user's `external_id` in the database (created automatically on the first message).
+
+### Machine-to-machine endpoints (API key)
+
+Content and indexing endpoints (including the CMS webhook) use static API key authentication:
 
 ```
 X-API-Key: <api-key>
 ```
 
-Las claves se configuran en `M2M_API_KEYS` (separadas por coma). Para generar una clave segura:
+Keys are configured in `M2M_API_KEYS` (comma-separated). To generate a secure key:
 
 ```bash
 openssl rand -hex 32
 ```
 
-### Modo desarrollo
+### Development mode
 
-Con `ENV="development"` y `AUTH_DISABLED=True` se omiten todas las verificaciones de autenticación.
+With `ENV="development"` and `AUTH_DISABLED=True` all authentication checks are bypassed.
 
 ---
 
-## Pruebas
+## Testing
 
-### Instalar dependencias de desarrollo
+### Install development dependencies
 
 ```bash
 pip install -r requirements-dev.txt
 ```
 
-### Marcadores de prueba
+### Test markers
 
-| Marcador | Descripción | Servicios externos requeridos |
+| Marker | Description | External services required |
 |---|---|---|
-| `unit` | Pruebas unitarias con todos los servicios mockeados | Ninguno |
-| `integration` | Flujos de integración del grafo y LangGraph | Ninguno (mocks) |
-| `e2e` | Pruebas de extremo a extremo contra el servidor real | API + DB + LLM |
-| `evaluation` | Evaluación de calidad RAG con métricas (RAGAS, ROUGE, BERTScore) | LLM service |
+| `unit` | Unit tests with all services mocked | None |
+| `integration` | Graph and LangGraph integration flows | None (mocks) |
+| `e2e` | End-to-end tests against a live server | API + DB + LLM |
+| `evaluation` | RAG quality evaluation with metrics (RAGAS, ROUGE, BERTScore) | LLM service |
 
-### Comandos
+### Commands
 
 ```bash
-# Todas las pruebas
+# All tests
 python -m pytest
 
-# Solo pruebas unitarias (sin servicios externos, las más rápidas)
+# Unit tests only (no external services, fastest)
 python -m pytest -m unit
 
-# Pruebas de integración
+# Integration tests
 python -m pytest -m integration
 
-# Pruebas de evaluación de calidad RAG
+# RAG quality evaluation
 python -m pytest -m evaluation
 
-# Pruebas e2e (requiere servidor y base de datos activos)
+# End-to-end tests (requires a running server and database)
 python -m pytest -m e2e
 
-# Sin reporte de cobertura (más rápido)
+# Without coverage report (faster)
 python -m pytest --no-cov -q
 
-# Un archivo específico
+# A specific file
 python -m pytest tests/unit/test_generation.py
 
-# Una prueba específica
+# A specific test
 python -m pytest tests/unit/test_generation.py::TestChatSessionResponseParsing::test_ask_returns_ai_message_and_sources
 ```
 
-El reporte de cobertura HTML se genera en `htmlcov/index.html`.
+The HTML coverage report is generated at `htmlcov/index.html`.
 
 ---
 
-## Despliegue en producción
+## Production deployment
 
-### Dependencias del sistema
+### System dependencies
 
-El servicio de indexación usa Tesseract OCR para extraer texto de imágenes (`.jpg`, `.png`, `.tiff`, etc.) y de PDFs escaneados. Tesseract es una dependencia del sistema operativo, no de Python.
+The indexing service uses Tesseract OCR to extract text from images (`.jpg`, `.png`, `.tiff`, etc.) and scanned PDFs. Tesseract is an OS-level dependency, not a Python one.
 
-#### En Docker (recomendado)
+#### In Docker (recommended)
 
-Agregar al `Dockerfile` antes de instalar dependencias de Python:
+Add to the `Dockerfile` before installing Python dependencies:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -268,9 +344,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-`tesseract-ocr-spa` instala el modelo de idioma español. Agregar otros paquetes de idioma según el content a indexar (ej. `tesseract-ocr-eng` para inglés).
+`tesseract-ocr-spa` installs the Spanish language model. Add other language packs as needed for the content being indexed (e.g. `tesseract-ocr-eng` for English).
 
-#### En desarrollo local (Linux/macOS)
+#### Local development (Linux/macOS)
 
 ```bash
 # Debian/Ubuntu
@@ -280,45 +356,45 @@ sudo apt-get install tesseract-ocr tesseract-ocr-spa
 brew install tesseract
 ```
 
-#### En desarrollo local (Windows)
+#### Local development (Windows)
 
-Descargar el instalador desde [UB Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) y agregar el directorio de instalación al `PATH`.
+Download the installer from [UB Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) and add the installation directory to `PATH`.
 
-> **Nota:** Sin Tesseract instalado, la indexación de archivos de imagen fallará con un error en tiempo de ejecución. Los documentos de texto (PDF con texto nativo, DOCX, HTML) siguen funcionando sin él.
+> **Note:** Without Tesseract installed, indexing of image files will fail at runtime. Text documents (native-text PDFs, DOCX, HTML) continue to work without it.
 
 ---
 
-### Variables de entorno recomendadas
+### Recommended environment variables
 
 ```bash
-ENV="production"          # Oculta OpenAPI docs
-BACKEND_CORS_ORIGINS='["https://tu-dominio.com"]'
-RAG_THRESHOLD_SCORE=0.5     # Umbral de relevancia para recuperación
+ENV="production"          # Hides OpenAPI docs
+BACKEND_CORS_ORIGINS='["https://your-domain.com"]'
+RAG_THRESHOLD_SCORE=0.5   # Relevance threshold for retrieval
 ```
 
-### Iniciar sin auto-reload
+### Start without auto-reload
 
 ```bash
 uvicorn rag_api.main:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
-> Con múltiples workers, el `MemorySaver` de LangGraph no comparte estado entre procesos. En producción, el checkpointer usa PostgreSQL (`AsyncPostgresSaver`) que sí es compartido.
+> With multiple workers, LangGraph's `MemorySaver` does not share state across processes. In production the checkpointer uses PostgreSQL (`AsyncPostgresSaver`), which is shared.
 
-### Orden de despliegue recomendado
+### Recommended deployment order
 
-1. Levantar la base de datos PostgreSQL con la imagen `pgvector/pgvector`
-2. Ejecutar `alembic upgrade head`
-3. Iniciar la aplicación (crea las tablas de LangGraph automáticamente)
-4. Verificar con `GET /`
+1. Start the PostgreSQL database using the `pgvector/pgvector` image
+2. Run `alembic upgrade head`
+3. Start the application (LangGraph tables are created automatically)
+4. Verify with `GET /`
 
-### Índice IVFFlat
+### IVFFlat index
 
-El índice IVFFlat creado en la migración `0000` usa `lists=100`, apropiado para hasta ~1 M de vectores. Luego de ingestas masivas, reconstruir con:
+The IVFFlat index created in migration `0000` uses `lists=100`, suitable for up to ~1 M vectors. After large ingestion runs, rebuild with:
 
 ```sql
--- Ajustar probes según precisión/velocidad deseada (default: 1)
+-- Adjust probes for desired precision/speed trade-off (default: 1)
 SET ivfflat.probes = 10;
 
--- Reindexar si se cambió el valor de lists
+-- Reindex if the lists value was changed
 REINDEX INDEX ix_<collection_name>_ivfflat;
 ```

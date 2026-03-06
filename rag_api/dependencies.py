@@ -22,7 +22,7 @@ from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
 from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
 from rag_api.services.ai import chat_model, embedding_model, generate_title
-from rag_api.services.auth import validate_api_key, validate_cms_token
+from rag_api.services.auth import validate_api_key, validate_internal_jwt
 from rag_api.services.chat import ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 
@@ -168,21 +168,48 @@ async def get_current_user(
     then looks up or creates the corresponding User in the database.
     First time a user authenticates, a local User record is created (lazy upsert).
     If AUTH_DISABLED=True, returns a fixed dev user.
+    Supports three authentication paths:
+    1. Development mode: AUTH_DISABLED=True bypasses auth and returns a fixed user.
+    2. Trusted service: X-Service-Key header with a valid service key, plus X-User-Id
+       header for user identification.
+    3. frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
+       containing the user ID (external_id) in the "sub" claim.
     """
     if settings.AUTH_DISABLED:
         external_id = "dev-user"
     else:
-        authorization = request.headers.get("Authorization")
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        token = authorization[len("Bearer ") :].strip()
-
-        cms_user = await validate_cms_token(token, settings)
-        external_id = str(cms_user["id"])
+        service_key = request.headers.get("X-Service-Key", "").strip()
+        if service_key:
+            # Trusted service path
+            if not settings.TRUSTED_SERVICE_KEY:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="service key not configured",
+                )
+            if not validate_api_key(service_key, [settings.TRUSTED_SERVICE_KEY]):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid service key",
+                )
+            user_id = request.headers.get("X-User-Id", "").strip()
+            if not user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Missing X-User-Id header",
+                )
+            external_id = user_id
+        else:
+            # frontend gateway path (internal JWT)
+            authorization = request.headers.get("Authorization")
+            if not authorization or not authorization.startswith("Bearer "):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authentication required",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            token = authorization[len("Bearer ") :].strip()
+            payload = validate_internal_jwt(token, settings)
+            external_id = str(payload["sub"])
 
     result = await db.execute(select(User).where(User.external_id == external_id))
     user = result.scalar_one_or_none()

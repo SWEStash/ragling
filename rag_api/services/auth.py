@@ -1,63 +1,47 @@
 import hmac
-import threading
 
-import httpx
-from cachetools import TTLCache
+import jwt as _jwt
 from fastapi import HTTPException, status
 
 from rag_api.config import Settings
 
+
 # ---------------------------------------------------------------------------
-# CMS authentication - User authentication (JWT)
+# Internal JWT authentication - User authentication (HS256)
 # ---------------------------------------------------------------------------
 
 
-_cache: TTLCache = TTLCache(maxsize=1000, ttl=60)
-_lock = threading.Lock()
-
-
-async def validate_cms_token(token: str, settings: Settings) -> dict:
+def validate_internal_jwt(token: str, settings: Settings) -> dict:
     """
-    Validate a JWT from CMS calling /api/users/me.
+    Decode and validate an HS256 JWT minted by the frontend gateway.
 
-    Caches responses for 60 seconds to reduce load on CMS.
-    Raises HTTPException 401 if token is invalid/expired,
-    or 503 if the auth service is unavailable.
+    Raises HTTPException 500 if the secret is not configured,
+    401 if the token is expired or invalid.
     """
-    with _lock:
-        if token in _cache:
-            return _cache[token]
-
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{settings.CMS_URL}/api/users/me",
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=10.0,
-            )
-    except (httpx.ConnectError, httpx.TimeoutException) as exc:
+    if not settings.ASSISTANT_JWT_SECRET:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service not available",
-        ) from exc
-
-    if response.status_code in (401, 403):
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="JWT secret not configured",
+        )
+    try:
+        return _jwt.decode(
+            token,
+            settings.ASSISTANT_JWT_SECRET,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub"]},
+        )
+    except _jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token invalid or expired",
+            detail="Token expired",
             headers={"WWW-Authenticate": "Bearer"},
         )
-
-    if not response.is_success:
+    except _jwt.InvalidTokenError:
         raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service not available",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-
-    user_data = response.json()
-    with _lock:
-        _cache[token] = user_data
-    return user_data
 
 
 # ---------------------------------------------------------------------------

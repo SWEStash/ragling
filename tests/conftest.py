@@ -7,9 +7,15 @@ that touch application code must ensure environment variables are set
 BEFORE importing those modules, or must mock the relevant objects.
 """
 
+import asyncio
 import os
+import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
+
+# psycopg async requires SelectorEventLoop; Windows defaults to ProactorEventLoop.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -29,10 +35,7 @@ _TEST_ENV = {
     "AI_SERVICE_API_KEY": "test-key",
     "AI_SERVICE_ENDPOINT": "https://test.openai.azure.com/",
     "AI_SERVICE_CHAT_DEPLOYMENT_NAME": "gpt-4o-mini",
-    "AI_SERVICE_CHAT_API_VERSION": "2024-08-01-preview",
-    "AI_SERVICE_CHAT_MODEL_VERSION": "0718",
     "AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME": "text-embedding-3-small",
-    "AI_SERVICE_EMBEDDING_API_VERSION": "2023-05-15",
     "LANGFUSE_PUBLIC_KEY": "test-public-key",
     "LANGFUSE_SECRET_KEY": "test-secret-key",
     "LANGFUSE_HOST": "http://localhost:3000",
@@ -141,7 +144,7 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
     """A representative LangGraph RAGAssistant.State snapshot."""
     return {
         "messages": [sample_human_message, sample_ai_message],
-        "context": sample_documents,
+        "context_index": {sample_ai_message.id: sample_documents},
     }
 
 
@@ -152,16 +155,15 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
 
 @pytest.fixture
 def mock_vector_store(sample_documents_with_scores):
-    """Mock PGVector store that returns sample documents."""
+    """Mock PGVectorStore that returns sample documents."""
     store = MagicMock()
-    store.collection_name = "documents"  # required by RAGAssistant._bm25_search
+    store.get_table_name = MagicMock(return_value="rag_documents")  # required by RAGAssistant._bm25_search
     store.asimilarity_search_with_relevance_scores = AsyncMock(
         return_value=sample_documents_with_scores
     )
     store.get_by_ids = MagicMock(
-        # TODO: migrate to langchain_postgres version that uses a single table for all collections
-        # Real PGVector.get_by_ids() filters by langchain_pg_embedding.id (row id),
-        # not by documentId metadata. This mock returns all sample docs for any ids list.
+        # Real PGVectorStore.get_by_ids() filters by langchain_id (the stored document id).
+        # This mock returns all sample docs for any ids list.
         side_effect=lambda ids: [doc for doc, _ in sample_documents_with_scores]
     )
     store.search = MagicMock(
@@ -175,8 +177,7 @@ def mock_db_session_factory(sample_documents):
     """
     Mock async_sessionmaker for BM25 search tests.
 
-    # TODO: migrate to langchain_postgres version that uses a single table for all collections
-    Simulates the document_chunks + langchain_pg_embedding join that
+    Simulates the document_chunks + rag_documents join that
     RAGAssistant._bm25_search() executes.  Each row mirrors a sample document
     with a unique chunk ID so the RRF fusion treats them as distinct from the
     vector-search results (which have id=None).
@@ -221,11 +222,13 @@ def mock_embedding_model():
     """Mock OpenAI embedding model."""
     model = AsyncMock()
     model.aembed_documents = AsyncMock(
-        return_value=[[0.1] * 1536]  # text-embedding-3-small dimensions
+        side_effect=lambda texts: [[0.1] * 1536 for _ in texts]  # text-embedding-3-small dimensions
     )
     model.aembed_query = AsyncMock(return_value=[0.1] * 1536)
-    model.embed_documents = MagicMock(return_value=[[0.1] * 1536])
+    model.embed_documents = MagicMock(side_effect=lambda texts: [[0.1] * 1536 for _ in texts])
     model.embed_query = MagicMock(return_value=[0.1] * 1536)
+    # v2 PGVectorStore checks for embed_query_inline; set to None to use aembed_documents()
+    model.embed_query_inline = None
     return model
 
 
@@ -292,12 +295,14 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
                 HumanMessage(content="test"),
                 AIMessage(content="response", id="msg-123"),
             ],
-            "context": [
-                doc
-                for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value[
-                    :1
+            "context_index": {
+                "msg-123": [
+                    doc
+                    for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value[
+                        :1
+                    ]
                 ]
-            ],
+            },
         }
     )
 
@@ -324,6 +329,12 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
     assistant.get_message_from_id = AsyncMock(
         return_value=AIMessage(content="response", id="msg-123")
     )
+    assistant.get_all_messages = AsyncMock(
+        return_value=[
+            HumanMessage(content="test", id="h-1"),
+            AIMessage(content="response", id="msg-123"),
+        ]
+    )
     return assistant
 
 
@@ -335,6 +346,7 @@ def mock_chat_session(mock_rag_assistant):
     session = ChatSession.__new__(ChatSession)
     session.assistant = mock_rag_assistant
     session.thread_id = str(uuid4())
+    session.title = "Test session"
     session.graph_config = {
         "configurable": {"thread_id": session.thread_id},
     }
@@ -364,11 +376,18 @@ async def async_client(
     """
     from uuid import uuid4 as _uuid4
 
+    _conv_id = _uuid4()
+    _user_id = _uuid4()
+
     mock_conversation = MagicMock()
-    mock_conversation.id = _uuid4()
+    mock_conversation.id = _conv_id
+    mock_conversation.user_id = _user_id
+    mock_conversation.title = "Test conversation"
+    mock_conversation.is_archived = False
+    mock_conversation.metadata_ = None
 
     mock_user = MagicMock()
-    mock_user.id = _uuid4()
+    mock_user.id = _user_id
     mock_user.external_id = "dev-user"
 
     mock_db_session = AsyncMock()
@@ -540,81 +559,39 @@ def create_custom_schema(pg_sync_engine):
 
 
 @pytest.fixture(scope="session")
-def _create_pgvector_tables(pg_sync_engine):
-    """
-    Create the langchain pgvector tables once per test session.
-    Tables: langchain_pg_collection, langchain_pg_embedding.
-    """
-    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
-    with pg_sync_engine.connect() as conn:
-        conn.execute(
-            text("""
-            CREATE TABLE IF NOT EXISTS langchain_pg_collection (
-                uuid UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                name VARCHAR NOT NULL UNIQUE,
-                cmetadata JSON
-            )
-        """)
-        )
-        conn.execute(
-            text("""
-            CREATE TABLE IF NOT EXISTS langchain_pg_embedding (
-                id VARCHAR PRIMARY KEY,
-                collection_id UUID REFERENCES langchain_pg_collection(uuid) ON DELETE CASCADE,
-                embedding vector(1536),
-                document VARCHAR,
-                cmetadata JSONB
-            )
-        """)
-        )
-        conn.execute(
-            text("""
-            CREATE INDEX IF NOT EXISTS ix_cmetadata_gin
-            ON langchain_pg_embedding USING gin (cmetadata jsonb_path_ops)
-        """)
-        )
-        conn.commit()
-    yield
-    # Tables persist for the session; cleaned per-test via rollback or truncate
+def pg_engine_v2(pg_async_engine):
+    """Session-scoped PGEngine wrapping the test async engine (v2 API)."""
+    from langchain_postgres import PGEngine
+
+    return PGEngine.from_engine(pg_async_engine)
 
 
 @pytest.fixture
-def pg_clean_tables(pg_sync_engine, _create_pgvector_tables):
+def pg_clean_tables(pg_sync_engine):
     """
-    Truncate pgvector tables before a test (for tests that can't use rollback,
-    e.g. when PGVector manages its own connections).
-    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
+    Truncate the rag_documents vector store table before and after a test.
+    Used by tests that cannot rely on transaction rollback (PGVectorStore
+    manages its own connections).
     """
     with pg_sync_engine.connect() as conn:
-        conn.execute(
-            text("TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE")
-        )
+        conn.execute(text("TRUNCATE rag_documents"))
         conn.commit()
     yield
-    # Post-test cleanup
     with pg_sync_engine.connect() as conn:
-        conn.execute(
-            text("TRUNCATE langchain_pg_embedding, langchain_pg_collection CASCADE")
-        )
+        conn.execute(text("TRUNCATE rag_documents"))
         conn.commit()
 
 
 @pytest.fixture
-async def test_vector_store(pg_async_engine, pg_clean_tables, mock_embedding_model):
+async def test_vector_store(pg_engine_v2, pg_clean_tables, mock_embedding_model):
     """
-    A real PGVector store connected to the test database.
-    Tables are truncated before and after the test.
+    A real PGVectorStore connected to the test database (v2 API).
+    Rows are truncated before and after each test via pg_clean_tables.
     Uses the mock embedding model to avoid OpenAI calls.
     """
-    from langchain_postgres import PGVector
+    from langchain_postgres import PGVectorStore
 
-    store = PGVector(
-        collection_name="test_documents",
-        embeddings=mock_embedding_model,
-        connection=pg_async_engine,
-        use_jsonb=True,
-    )
-    yield store
+    return await PGVectorStore.create(pg_engine_v2, mock_embedding_model, "rag_documents")
 
 
 @pytest.fixture

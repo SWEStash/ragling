@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     # Comma-separated static API keys for machine-to-machine access
     M2M_API_KEYS: Optional[str] = Field(None)
 
+    # Shared secret for HS256 JWTs minted by the frontend gateway
+    ASSISTANT_JWT_SECRET: Optional[str] = Field(None)
+    # Service key for Trusted service (X-Service-Key header)
+    TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
+
     class Config:
         case_sensitive = True
         env_file = ".env"

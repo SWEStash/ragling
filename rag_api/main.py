@@ -55,7 +55,7 @@ app.add_middleware(
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "X-API-KEY", "X-CMS-Signature"],
+    allow_headers=["Authorization", "X-API-KEY", "X-Service-Key", "X-User-Id"],
 )
 
 # API routes
