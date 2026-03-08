@@ -145,9 +145,13 @@ class TestFullGraphExecution:
         result = await integration_assistant.invoke("What networks are there?", config=config)
 
         assert "messages" in result
-        assert "context" in result
-        assert len(result["context"]) > 0
-        assert all(isinstance(d, Document) for d in result["context"])
+        assert "context_index" in result
+        assert len(result["context_index"]) > 0
+        assert all(
+            isinstance(d, Document)
+            for docs in result["context_index"].values()
+            for d in docs
+        )
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == "Networks include softmax."
@@ -165,8 +169,8 @@ class TestFullGraphExecution:
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == f"Hello! I am {settings.RAG_ASSISTANT_NAME}."
-        context = result.get("context", [])
-        assert context == []
+        context_index = result.get("context_index", {})
+        assert context_index == {}
 
     async def test_retrieval_path_message_sequence(
         self, integration_assistant, mock_chat_model, mock_vector_store
@@ -636,20 +640,20 @@ class TestChatSessionIntegration:
         assert isinstance(msg, AIMessage)
         assert sources == []
 
-    async def test_ask_stream_yields_events(
+    async def test_stream_chunks_yields_chunks(
         self, integration_session, mock_chat_model, mock_vector_store
     ):
-        """ask_stream() should yield SSE-formatted events without errors."""
-        _setup_retrieval_path(mock_chat_model, final_answer="Streaming answer.")
-        events = []
-        async for event in integration_session.ask_stream("What networks are there?"):
-            events.append(event)
+        """stream_chunks() should yield (chunk, metadata) tuples without errors."""
+        from langchain_core.messages import AIMessageChunk
 
-        # Should have at least metadata and sources events
-        event_text = "".join(events)
-        assert "event: metadata" in event_text
-        assert "event: sources" in event_text
-        assert integration_session.thread_id in event_text
+        _setup_retrieval_path(mock_chat_model, final_answer="Streaming answer.")
+        chunks = []
+        async for chunk, _meta in integration_session.stream_chunks("What networks are there?"):
+            chunks.append(chunk)
+
+        assert len(chunks) >= 1
+        ai_chunks = [c for c in chunks if isinstance(c, AIMessageChunk) and c.content]
+        assert len(ai_chunks) >= 1
 
     async def test_get_message_after_ask(
         self, integration_session, mock_chat_model

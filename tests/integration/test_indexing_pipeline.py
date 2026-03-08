@@ -18,11 +18,14 @@ Focus areas:
 import hashlib
 import zipfile
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import pytest
 from langchain_core.documents import Document
+
+_SAMPLES_DIR = Path(__file__).parent.parent / "samples" / "generated"
 
 pytestmark = pytest.mark.integration
 
@@ -477,7 +480,7 @@ class TestFullJobLifecycleWithImageSource:
             ),
             # Post-index summary generation uses the LLM — skip it
             patch.object(
-                svc, "_generate_summary", AsyncMock(return_value="Summary generated.")
+                svc, "generate_summary", AsyncMock(return_value="Summary generated.")
             ),
             patch.object(svc, "_update_cms_post_index", AsyncMock()),
         ):
@@ -518,9 +521,140 @@ class TestFullJobLifecycleWithImageSource:
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=[_make_doc()]),
             ),
-            patch.object(svc, "_generate_summary", AsyncMock(return_value="")),
+            patch.object(svc, "generate_summary", AsyncMock(return_value="")),
             patch.object(svc, "_update_cms_post_index", AsyncMock()),
         ):
             await svc._handle_index(job)
 
         vs.aadd_documents.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# 5. Real sample file bytes through loading helpers
+# ---------------------------------------------------------------------------
+
+
+class TestRealSampleFiles:
+    """
+    Feed actual generated file bytes through the service's loading helpers.
+    DB and pgvector are mocked; Docling runs for real on TXT/HTML/ZIP inner files.
+    PNG test mocks _load_with_docling to verify the enable_ocr=True flag.
+    """
+
+    async def test_md_file_loads_with_anchor_phrase(self):
+        """mlops_lifecycle_small.md → ≥1 Document; text contains a BM25 anchor phrase.
+
+        Note: Docling does not support plain .txt files (raises ConversionError).
+        Markdown (.md) is supported and used here instead.
+        """
+        from rag_api.services.indexing import _load_with_docling
+        from tests.samples.content import mlops_lifecycle
+
+        md_path = str(_SAMPLES_DIR / "mlops_lifecycle_small.md")
+        docs = await _load_with_docling(md_path)
+
+        assert len(docs) >= 1, "Expected at least one Document from mlops_lifecycle_small.md"
+        all_text = " ".join(d.page_content for d in docs)
+        assert any(phrase in all_text for phrase in mlops_lifecycle.BM25_ANCHOR_PHRASES), (
+            f"Expected one of {mlops_lifecycle.BM25_ANCHOR_PHRASES} in extracted text. "
+            f"Got: {all_text[:300]!r}"
+        )
+
+    async def test_html_file_loads_with_anchor_phrase(self):
+        """gradient_descent_small.html → ≥1 Document; text contains a gradient_descent anchor."""
+        from rag_api.services.indexing import _load_with_docling
+        from tests.samples.content import gradient_descent
+
+        html_path = str(_SAMPLES_DIR / "gradient_descent_small.html")
+        docs = await _load_with_docling(html_path)
+
+        assert len(docs) >= 1, "Expected at least one Document from gradient_descent_small.html"
+        all_text = " ".join(d.page_content for d in docs)
+        assert any(phrase in all_text for phrase in gradient_descent.BM25_ANCHOR_PHRASES), (
+            f"Expected one of {gradient_descent.BM25_ANCHOR_PHRASES} in extracted text. "
+            f"Got: {all_text[:300]!r}"
+        )
+
+    async def test_zip_extracts_multiple_documents(self):
+        """ensemble_methods_small.zip → ≥1 Document; text contains ensemble_methods anchor.
+
+        The ZIP contains a .txt file and a .md file. Docling skips .txt (format not
+        supported), so only the .md file produces Documents. The assertion is ≥1.
+        """
+        from rag_api.services.indexing import _load_compressed
+        from tests.samples.content import ensemble_methods
+
+        zip_bytes = (_SAMPLES_DIR / "ensemble_methods_small.zip").read_bytes()
+
+        async def _aiter_bytes(chunk_size=65536):
+            yield zip_bytes
+
+        mock_response = AsyncMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.aiter_bytes = _aiter_bytes
+        mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+        mock_response.__aexit__ = AsyncMock(return_value=False)
+
+        mock_client = AsyncMock()
+        mock_client.stream = MagicMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+            docs = await _load_compressed(
+                "http://example.com/ensemble_methods_small.zip", "test-token"
+            )
+
+        assert len(docs) >= 1, (
+            f"Expected ≥1 Document from ensemble_methods_small.zip (.md inner file), got {len(docs)}"
+        )
+        all_text = " ".join(d.page_content for d in docs)
+        assert any(phrase in all_text for phrase in ensemble_methods.BM25_ANCHOR_PHRASES), (
+            f"Expected one of {ensemble_methods.BM25_ANCHOR_PHRASES} in ZIP content. "
+            f"Got: {all_text[:300]!r}"
+        )
+
+    @pytest.mark.slow
+    async def test_png_ocr_enabled_flag_set(self):
+        """bias_variance_small.png → _load_with_docling is called with enable_ocr=True."""
+        png_bytes = (_SAMPLES_DIR / "bias_variance_small.png").read_bytes()
+
+        ocr_flags: list[bool] = []
+
+        async def _mock_load_with_docling(path_or_url, enable_ocr: bool = False):
+            ocr_flags.append(enable_ocr)
+            return [_make_doc("texto extraído de imagen PNG")]
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = png_bytes
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        svc = _make_indexing_service()
+        svc._active_embedding_model = None
+        job = _make_job(source_id="bias_variance-png-001")
+
+        cms = _make_cms_result(
+            sources=["http://example.com/bias_variance_small.png"], doc_id="bias_variance-001"
+        )
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                side_effect=_mock_load_with_docling,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert len(ocr_flags) == 1, "Expected exactly one call to _load_with_docling"
+        assert ocr_flags[0] is True, "PNG source must trigger enable_ocr=True"

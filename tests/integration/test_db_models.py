@@ -16,11 +16,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from rag_api.models.db import (
     Conversation,
+    DocumentChunk,
     EmbeddingModel,
     Feedback,
     IndexingQueue,
@@ -144,23 +145,24 @@ class TestConversationCRUD:
 class TestGetChatSessionDependency:
     """Test the get_chat_session FastAPI dependency against a real DB."""
 
-    async def test_creates_conversation_when_no_thread_id(self, db_session):
-        """Without thread_id, get_chat_session creates a new Conversation row."""
+    async def test_creates_conversation_when_no_conversation_id(self, db_session):
+        """Without conversation_id, get_chat_session creates a new Conversation row."""
         from rag_api.dependencies import get_chat_session
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         mock_assistant = MagicMock()
         mock_assistant.callback_handler = None
         mock_user = MagicMock()
         mock_user.id = uuid4()
-        input_ = CompletionInput(message="Hello")
+        body = CreateResponseRequest(input="Hello")
 
-        session = await get_chat_session(
-            input=input_,
-            assistant=mock_assistant,
-            db=db_session,
-            current_user=mock_user,
-        )
+        with patch("rag_api.dependencies.generate_title", new=AsyncMock(return_value="Test Title")):
+            session = await get_chat_session(
+                body=body,
+                assistant=mock_assistant,
+                db=db_session,
+                current_user=mock_user,
+            )
 
         # A Conversation row should exist with session.thread_id as its UUID
         result = await db_session.execute(
@@ -171,10 +173,10 @@ class TestGetChatSessionDependency:
         conv = result.scalar_one_or_none()
         assert conv is not None
 
-    async def test_returns_session_for_existing_thread_id(self, db_session):
-        """With a valid thread_id, get_chat_session loads the existing Conversation."""
+    async def test_returns_session_for_existing_conversation_id(self, db_session):
+        """With a valid conversation_id, get_chat_session loads the existing Conversation."""
         from rag_api.dependencies import get_chat_session
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         # Pre-create a Conversation
         conv = Conversation()
@@ -186,10 +188,10 @@ class TestGetChatSessionDependency:
         mock_assistant.callback_handler = None
         mock_user = MagicMock()
         mock_user.id = uuid4()
-        input_ = CompletionInput(message="Hello", thread_id=str(conv.id))
+        body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         session = await get_chat_session(
-            input=input_,
+            body=body,
             assistant=mock_assistant,
             db=db_session,
             current_user=mock_user,
@@ -197,21 +199,22 @@ class TestGetChatSessionDependency:
 
         assert session.thread_id == str(conv.id)
 
-    async def test_raises_404_for_unknown_thread_id(self, db_session):
-        """A thread_id that doesn't exist raises HTTP 404."""
+    async def test_raises_404_for_unknown_conversation_id(self, db_session):
+        """A conversation_id that doesn't exist raises HTTP 404."""
         from fastapi import HTTPException
+
         from rag_api.dependencies import get_chat_session
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         missing_id = str(uuid4())
         mock_assistant = MagicMock()
         mock_user = MagicMock()
         mock_user.id = uuid4()
-        input_ = CompletionInput(message="Hello", thread_id=missing_id)
+        body = CreateResponseRequest(input="Hello", conversation_id=missing_id)
 
         with pytest.raises(HTTPException) as exc_info:
             await get_chat_session(
-                input=input_,
+                body=body,
                 assistant=mock_assistant,
                 db=db_session,
                 current_user=mock_user,
@@ -220,19 +223,20 @@ class TestGetChatSessionDependency:
         assert exc_info.value.status_code == 404
 
     async def test_raises_404_for_invalid_uuid(self, db_session):
-        """A thread_id that is not a valid UUID raises HTTP 404."""
+        """A conversation_id that is not a valid UUID raises HTTP 404."""
         from fastapi import HTTPException
+
         from rag_api.dependencies import get_chat_session
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         mock_assistant = MagicMock()
         mock_user = MagicMock()
         mock_user.id = uuid4()
-        input_ = CompletionInput(message="Hello", thread_id="not-a-uuid")
+        body = CreateResponseRequest(input="Hello", conversation_id="not-a-uuid")
 
         with pytest.raises(HTTPException) as exc_info:
             await get_chat_session(
-                input=input_,
+                body=body,
                 assistant=mock_assistant,
                 db=db_session,
                 current_user=mock_user,
@@ -240,10 +244,10 @@ class TestGetChatSessionDependency:
 
         assert exc_info.value.status_code == 404
 
-    async def test_updates_last_message_at_for_existing_thread(self, db_session):
-        """Loading an existing thread updates its last_message_at timestamp."""
+    async def test_updates_last_message_at_for_existing_conversation(self, db_session):
+        """Loading an existing conversation updates its last_message_at timestamp."""
         from rag_api.dependencies import get_chat_session
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         conv = Conversation()
         db_session.add(conv)
@@ -256,10 +260,10 @@ class TestGetChatSessionDependency:
         mock_assistant.callback_handler = None
         mock_user = MagicMock()
         mock_user.id = uuid4()
-        input_ = CompletionInput(message="Hello", thread_id=str(conv.id))
+        body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         await get_chat_session(
-            input=input_,
+            body=body,
             assistant=mock_assistant,
             db=db_session,
             current_user=mock_user,
@@ -267,6 +271,30 @@ class TestGetChatSessionDependency:
 
         await db_session.refresh(conv)
         assert conv.last_message_at is not None
+
+    async def test_raises_422_for_previous_response_id_without_conversation_id(
+        self, db_session
+    ):
+        """previous_response_id without conversation_id raises HTTP 422."""
+        from fastapi import HTTPException
+
+        from rag_api.dependencies import get_chat_session
+        from rag_api.models.chat import CreateResponseRequest
+
+        mock_assistant = MagicMock()
+        mock_user = MagicMock()
+        mock_user.id = uuid4()
+        body = CreateResponseRequest(input="Hello", previous_response_id="some-msg-id")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_chat_session(
+                body=body,
+                assistant=mock_assistant,
+                db=db_session,
+                current_user=mock_user,
+            )
+
+        assert exc_info.value.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -539,3 +567,125 @@ class TestFeedbackPersistence:
         assert all_rows[0].id == first_id
         assert all_rows[0].score == 0
         assert all_rows[0].comment == "I changed my mind."
+
+
+# ---------------------------------------------------------------------------
+# 5. TestDocumentChunkFTS
+# ---------------------------------------------------------------------------
+
+
+class TestDocumentChunkFTS:
+    """
+    FTS layer for DocumentChunk — exercises content_tsv population and
+    Spanish-language ts_rank queries in pure SQL (no indexing service, no Docling).
+
+    Uses its own db_session fixture that does NOT depend on create_custom_schema
+    (which would drop production tables on teardown). Tables must already exist.
+    """
+
+    @pytest.fixture
+    async def db_session(self, pg_async_engine):
+        """Per-test async session with SAVEPOINT rollback; no schema modification."""
+        factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+        async with factory() as session:
+            async with session.begin():
+                nested = await session.begin_nested()
+                yield session
+                await nested.rollback()
+
+    @staticmethod
+    async def _make_doc_source(db_session) -> DocumentSource:
+        """Create a DocumentSource using the existing active EmbeddingModel.
+
+        Does NOT insert a new EmbeddingModel — the dev DB has exactly one active
+        model (uq_embedding_models_one_active partial unique index) and we must
+        not violate or replace it.  The SAVEPOINT rollback ensures the inserted
+        DocumentSource (and DocumentChunks) are rolled back after each test.
+        """
+        result = await db_session.execute(
+            select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
+        )
+        model = result.scalar_one()
+
+        source = DocumentSource(
+            source_type="contents",
+            source_id=f"fts-test-{uuid4().hex[:8]}",
+            status="indexed",
+            embedding_model_id=model.id,
+        )
+        db_session.add(source)
+        await db_session.flush()
+        await db_session.refresh(source)
+        return source
+
+    @staticmethod
+    async def _insert_chunk(db_session, chunk_id: str, source_id, chunk_index: int, content: str) -> None:
+        """Insert a DocumentChunk row with content_tsv computed server-side.
+
+        Pass source_id as a UUID object (not a string) so psycopg maps it to the UUID
+        column type without an explicit ::uuid cast, which confuses SQLAlchemy's text parser.
+        """
+        await db_session.execute(
+            text(
+                "INSERT INTO document_chunks (id, document_source_id, chunk_index, content_tsv) "
+                "VALUES (:id, :sid, :idx, to_tsvector('spanish', :content))"
+            ).bindparams(id=chunk_id, sid=source_id, idx=chunk_index, content=content),
+        )
+
+    async def test_content_tsv_populated_on_insert(self, db_session):
+        """A DocumentChunk inserted with Spanish text has a non-null content_tsv."""
+        source = await self._make_doc_source(db_session)
+        chunk_id = f"fts-{uuid4().hex}"
+        await self._insert_chunk(db_session, chunk_id, source.id, 0, "La transferencia permite reutilizar un modelo ya entrenado.")
+
+        result = await db_session.execute(
+            text("SELECT content_tsv FROM document_chunks WHERE id = :id").bindparams(id=chunk_id)
+        )
+        row = result.fetchone()
+        assert row is not None
+        assert row.content_tsv is not None
+
+    async def test_bm25_anchor_found_via_ts_rank(self, db_session):
+        """A chunk containing a BM25 anchor phrase is returned by a ts_rank query."""
+        from tests.samples.content import transfer_learning
+
+        source = await self._make_doc_source(db_session)
+        chunk_id = f"fts-{uuid4().hex}"
+        await self._insert_chunk(db_session, chunk_id, source.id, 0, transfer_learning.SMALL)
+
+        anchor = transfer_learning.BM25_ANCHOR_PHRASES[0]  # "congelamiento de capas"
+        tsquery_term = " & ".join(anchor.split())
+
+        result = await db_session.execute(
+            text(
+                "SELECT id, ts_rank(content_tsv, to_tsquery('spanish', :query)) AS rank "
+                "FROM document_chunks "
+                "WHERE content_tsv @@ to_tsquery('spanish', :query) "
+                "  AND id = :chunk_id"
+            ).bindparams(query=tsquery_term, chunk_id=chunk_id)
+        )
+        rows = result.fetchall()
+        assert len(rows) == 1, f"Expected chunk to be found by tsquery '{tsquery_term}'"
+        assert rows[0].rank > 0
+
+    async def test_cross_topic_term_returns_both_chunks(self, db_session):
+        """Two chunks from different topics both containing 'validación cruzada' are returned by BM25."""
+        from tests.samples.content import mlops_lifecycle, ensemble_methods
+
+        source = await self._make_doc_source(db_session)
+        chunk_ids = [f"fts-{uuid4().hex}", f"fts-{uuid4().hex}"]
+
+        await self._insert_chunk(db_session, chunk_ids[0], source.id, 0, mlops_lifecycle.SMALL)
+        await self._insert_chunk(db_session, chunk_ids[1], source.id, 1, ensemble_methods.SMALL)
+
+        result = await db_session.execute(
+            text(
+                "SELECT id FROM document_chunks "
+                "WHERE content_tsv @@ to_tsquery('spanish', 'validación & cruzada') "
+                "  AND id = ANY(:ids)"
+            ).bindparams(ids=chunk_ids)
+        )
+        found_ids = {row.id for row in result.fetchall()}
+
+        assert chunk_ids[0] in found_ids, "mlops_lifecycle chunk should match 'validación cruzada' query"
+        assert chunk_ids[1] in found_ids, "ensemble_methods chunk should match 'validación cruzada' query"

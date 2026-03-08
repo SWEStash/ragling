@@ -419,8 +419,8 @@ class TestStateTransitions:
 
         state = rag_assistant.graph.get_state(config).values
         assert "messages" in state
-        assert "context" in state
-        assert len(state["context"]) > 0
+        assert "context_index" in state
+        assert len(state["context_index"]) > 0
         # Should have tool messages in the history
         tool_messages = [m for m in state["messages"] if isinstance(m, ToolMessage)]
         assert len(tool_messages) > 0

@@ -7,8 +7,8 @@ model configuration — without calling real AI services.
 
 Modules under test:
 - rag_api/services/chat.py — RAGAssistant (prompt building in generate &
-  query_or_respond), ChatSession (ask, ask_stream, _format_stream_event)
-- rag_api/models/chat.py  — CompletionResponse validation
+  query_or_respond), ChatSession (ask, stream_chunks)
+- rag_api/models/chat.py  — ResponseObject / CreateResponseRequest validation
 - rag_api/services/ai.py  — AzureChatOpenAI instantiation parameters
 
 All external services (Azure OpenAI, PostgreSQL, Langfuse) are mocked.
@@ -452,7 +452,7 @@ class TestChatSessionResponseParsing:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context": docs,
+                "context_index": {"x": docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -469,7 +469,7 @@ class TestChatSessionResponseParsing:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context": docs,
+                "context_index": {"x": docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -480,7 +480,7 @@ class TestChatSessionResponseParsing:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context": [],
+                "context_index": {"x": []},
             }
         )
         _, sources, _ = await mock_chat_session.ask("hola")
@@ -514,110 +514,132 @@ class TestChatSessionResponseParsing:
         assert msg.id == "final-id"
 
 
-class TestCompletionResponseValidation:
-    """Test the CompletionResponse Pydantic model."""
+class TestResponseObjectValidation:
+    """Test the ResponseObject Pydantic model."""
 
     def test_valid_response(self):
-        from rag_api.models.chat import CompletionResponse
+        import time
 
-        resp = CompletionResponse(
-            message="Hello",
-            message_id="msg-123",
-            thread_id="thread-456",
+        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+
+        output_item = AssistantOutputItem(
+            id="msg-123",
+            content=[OutputItemText(text="Hello")],
+        )
+        resp = ResponseObject(
+            id="msg-123",
+            created_at=int(time.time()),
+            output=[output_item],
+            output_text="Hello",
+            conversation_id="thread-456",
             sources=["https://example.com/a"],
         )
-        assert resp.message == "Hello"
-        assert resp.message_id == "msg-123"
-        assert resp.thread_id == "thread-456"
+        assert resp.output_text == "Hello"
+        assert resp.id == "msg-123"
+        assert resp.conversation_id == "thread-456"
         assert len(resp.sources) == 1
-        assert isinstance(resp.created, datetime)
+        assert isinstance(resp.created_at, int)
 
     def test_empty_sources_is_valid(self):
-        from rag_api.models.chat import CompletionResponse
+        import time
 
-        resp = CompletionResponse(
-            message="No context",
-            message_id="msg-1",
-            thread_id="t-1",
+        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+
+        output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="No context")])
+        resp = ResponseObject(
+            id="m",
+            created_at=int(time.time()),
+            output=[output_item],
+            output_text="No context",
+            conversation_id="t-1",
             sources=[],
         )
         assert resp.sources == []
 
     def test_multiple_sources(self):
-        from rag_api.models.chat import CompletionResponse
+        import time
+
+        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
 
         urls = [
             "https://example.com/a",
             "https://example.com/b",
             "https://example.com/c",
         ]
-        resp = CompletionResponse(
-            message="r", message_id="m", thread_id="t", sources=urls
+        output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
+        resp = ResponseObject(
+            id="m", created_at=int(time.time()), output=[output_item],
+            output_text="r", conversation_id="t", sources=urls,
         )
         assert len(resp.sources) == 3
 
     def test_invalid_source_url_rejected(self):
+        import time
+
         from pydantic import ValidationError
 
-        from rag_api.models.chat import CompletionResponse
+        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
 
+        output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
         with pytest.raises(ValidationError):
-            CompletionResponse(
-                message="r",
-                message_id="m",
-                thread_id="t",
+            ResponseObject(
+                id="m",
+                created_at=int(time.time()),
+                output=[output_item],
+                output_text="r",
+                conversation_id="t",
                 sources=["not-a-url"],
             )
 
-    def test_created_defaults_to_now(self):
-        from rag_api.models.chat import CompletionResponse
+    def test_trace_id_optional(self):
+        import time
 
-        before = datetime.now()
-        resp = CompletionResponse(
-            message="r", message_id="m", thread_id="t", sources=[]
+        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+
+        output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
+        resp = ResponseObject(
+            id="m", created_at=int(time.time()), output=[output_item],
+            output_text="r", conversation_id="t", sources=[],
         )
-        after = datetime.now()
-        assert before <= resp.created <= after
-
-    def test_original_input_optional(self):
-        from rag_api.models.chat import CompletionInput, CompletionResponse
-
-        # Without original_input
-        resp1 = CompletionResponse(
-            message="r", message_id="m", thread_id="t", sources=[]
-        )
-        assert resp1.original_input is None
-
-        # With original_input
-        inp = CompletionInput(message="question", thread_id="t-1")
-        resp2 = CompletionResponse(
-            message="r", message_id="m", thread_id="t", sources=[], original_input=inp
-        )
-        assert resp2.original_input.message == "question"
+        assert resp.trace_id is None
 
 
-class TestCompletionInputValidation:
-    """Test the CompletionInput Pydantic model."""
+class TestCreateResponseRequestValidation:
+    """Test the CreateResponseRequest Pydantic model."""
 
-    def test_message_required(self):
+    def test_input_required(self):
         from pydantic import ValidationError
 
-        from rag_api.models.chat import CompletionInput
+        from rag_api.models.chat import CreateResponseRequest
 
         with pytest.raises(ValidationError):
-            CompletionInput()
+            CreateResponseRequest()
 
-    def test_thread_id_optional(self):
-        from rag_api.models.chat import CompletionInput
+    def test_conversation_id_optional(self):
+        from rag_api.models.chat import CreateResponseRequest
 
-        inp = CompletionInput(message="hola")
-        assert inp.thread_id is None
+        req = CreateResponseRequest(input="hola")
+        assert req.conversation_id is None
 
-    def test_with_thread_id(self):
-        from rag_api.models.chat import CompletionInput
+    def test_with_conversation_id(self):
+        from rag_api.models.chat import CreateResponseRequest
 
-        inp = CompletionInput(message="hola", thread_id="abc-123")
-        assert inp.thread_id == "abc-123"
+        req = CreateResponseRequest(input="hola", conversation_id="abc-123")
+        assert req.conversation_id == "abc-123"
+
+    def test_input_text_property_with_string(self):
+        from rag_api.models.chat import CreateResponseRequest
+
+        req = CreateResponseRequest(input="hello world")
+        assert req.input_text == "hello world"
+
+    def test_input_text_property_with_list(self):
+        from rag_api.models.chat import CreateResponseRequest, TextInputItem
+
+        req = CreateResponseRequest(
+            input=[TextInputItem(content="first"), TextInputItem(content="last")]
+        )
+        assert req.input_text == "last"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -625,53 +647,8 @@ class TestCompletionInputValidation:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-class TestFormatStreamEvent:
-    """Test ChatSession._format_stream_event() SSE formatting."""
-
-    def test_basic_event(self):
-        from rag_api.services.chat import ChatSession
-
-        result = ChatSession._format_stream_event("ai_message", "Hello")
-        assert result == "event: ai_message\ndata: Hola\n\n"
-
-    def test_multiline_data(self):
-        from rag_api.services.chat import ChatSession
-
-        result = ChatSession._format_stream_event("ai_message", "line1\nline2")
-        assert result == "event: ai_message\ndata: line1\ndata: line2\n\n"
-
-    def test_metadata_event_with_json(self):
-        from rag_api.services.chat import ChatSession
-
-        data = json.dumps({"thread_id": "t-1", "message_id": "m-1"})
-        result = ChatSession._format_stream_event("metadata", data)
-        assert result.startswith("event: metadata\n")
-        assert "thread_id" in result
-
-    def test_sources_event(self):
-        from rag_api.services.chat import ChatSession
-
-        sources = json.dumps(["https://example.com/a", "https://example.com/b"])
-        result = ChatSession._format_stream_event("sources", sources)
-        assert result.startswith("event: sources\n")
-        assert "example.com/a" in result
-
-    def test_empty_data(self):
-        from rag_api.services.chat import ChatSession
-
-        result = ChatSession._format_stream_event("ai_message", "")
-        assert result == "event: ai_message\ndata: \n\n"
-
-    def test_event_ends_with_double_newline(self):
-        """SSE spec requires events to end with \\n\\n."""
-        from rag_api.services.chat import ChatSession
-
-        result = ChatSession._format_stream_event("test", "data")
-        assert result.endswith("\n\n")
-
-
-class TestAskStream:
-    """Test the full ask_stream() SSE event sequence."""
+class TestStreamChunks:
+    """Test ChatSession.stream_chunks() raw chunk yielding."""
 
     @pytest.fixture
     def streaming_session(self, mock_rag_assistant):
@@ -686,57 +663,33 @@ class TestAskStream:
         }
         return session
 
-    async def test_stream_yields_ai_message_events(self, streaming_session):
-        """Streaming should yield at least one ai_message event."""
-        events = []
-        async for event in streaming_session.ask_stream("question"):
-            events.append(event)
+    async def test_stream_chunks_yields_tuples(self, streaming_session):
+        """stream_chunks() should yield (chunk, metadata) tuples."""
+        chunks = []
+        async for chunk, metadata in streaming_session.stream_chunks("question"):
+            chunks.append((chunk, metadata))
 
-        ai_events = [e for e in events if e.startswith("event: ai_message")]
-        assert len(ai_events) >= 1
+        assert len(chunks) >= 1
 
-    async def test_stream_ends_with_metadata_and_sources(self, streaming_session):
-        """The last two events should be metadata and sources."""
-        events = []
-        async for event in streaming_session.ask_stream("question"):
-            events.append(event)
+    async def test_stream_chunks_yields_ai_message_chunks(self, streaming_session):
+        """Each yielded chunk should be an AIMessageChunk with content."""
+        from langchain_core.messages import AIMessageChunk
 
-        assert len(events) >= 2
-        assert events[-2].startswith("event: metadata")
-        assert events[-1].startswith("event: sources")
+        chunks = []
+        async for chunk, _meta in streaming_session.stream_chunks("question"):
+            chunks.append(chunk)
 
-    async def test_stream_metadata_contains_thread_id(self, streaming_session):
-        events = []
-        async for event in streaming_session.ask_stream("question"):
-            events.append(event)
+        ai_chunks = [c for c in chunks if isinstance(c, AIMessageChunk) and c.content]
+        assert len(ai_chunks) >= 1
 
-        metadata_event = [e for e in events if e.startswith("event: metadata")][0]
-        # Extract data line
-        data_line = [l for l in metadata_event.split("\n") if l.startswith("data:")][0]
-        data_json = json.loads(data_line[len("data: ") :])
-        assert data_json["thread_id"] == "stream-thread-1"
+    async def test_stream_chunks_content_matches_mock(self, streaming_session):
+        """Accumulated content should match the mock assistant's output."""
+        accumulated = ""
+        async for chunk, _meta in streaming_session.stream_chunks("question"):
+            if hasattr(chunk, "content") and chunk.content:
+                accumulated += chunk.content
 
-    async def test_stream_metadata_contains_created_timestamp(self, streaming_session):
-        events = []
-        async for event in streaming_session.ask_stream("question"):
-            events.append(event)
-
-        metadata_event = [e for e in events if e.startswith("event: metadata")][0]
-        data_line = [l for l in metadata_event.split("\n") if l.startswith("data:")][0]
-        data_json = json.loads(data_line[len("data: ") :])
-        assert "created" in data_json
-        # Should be a valid ISO format timestamp
-        datetime.fromisoformat(data_json["created"])
-
-    async def test_stream_sources_is_json_list(self, streaming_session):
-        events = []
-        async for event in streaming_session.ask_stream("question"):
-            events.append(event)
-
-        sources_event = [e for e in events if e.startswith("event: sources")][0]
-        data_line = [l for l in sources_event.split("\n") if l.startswith("data:")][0]
-        sources = json.loads(data_line[len("data: ") :])
-        assert isinstance(sources, list)
+        assert "In " in accumulated or "the model" in accumulated
 
 
 # ═══════════════════════════════════════════════════════════════════════════

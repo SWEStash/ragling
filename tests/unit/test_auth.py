@@ -2,17 +2,19 @@
 Unit tests for authentication helpers and dependencies.
 
 Tests cover:
-- validate_cms_token: valid token, 401/403, network errors, caching
+- validate_internal_jwt: valid HS256 token, expired, tampered, missing sub, missing secret
 - get_current_user: missing header, malformed header, AUTH_DISABLED bypass,
-  valid token → user creation, valid token → existing user returned
+  valid JWT → user creation, valid JWT → existing user returned,
+  X-Service-Key path (valid, missing X-User-Id, invalid key, unconfigured)
 - validate_api_key: key present/absent in allowed list
 - require_api_key: dependency raises 401/500 or passes; AUTH_DISABLED bypass
 """
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
-import httpx
+import jwt
 import pytest
 from fastapi import HTTPException
 
@@ -20,146 +22,91 @@ pytestmark = pytest.mark.unit
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1. validate_cms_token
+# 1. validate_internal_jwt
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-class TestValidateCmsToken:
-    """Tests for rag_api.services.auth.validate_cms_token."""
+class TestValidateInternalJWT:
+    """Tests for rag_api.services.auth.validate_internal_jwt."""
 
-    @pytest.fixture(autouse=True)
-    def clear_cache(self):
-        """Reset the TTL cache before each test to prevent cross-test pollution."""
-        from rag_api.services import auth as auth_module
+    _SECRET = "test-secret-key"
 
-        auth_module._cache.clear()
+    def _make_token(self, payload: dict, secret: str = _SECRET) -> str:
+        return jwt.encode(payload, secret, algorithm="HS256")
 
-    @pytest.fixture
-    def mock_settings(self, settings):
-        return settings
+    def _make_settings(self, secret=_SECRET) -> MagicMock:
+        s = MagicMock()
+        s.ASSISTANT_JWT_SECRET = secret
+        return s
 
-    async def test_valid_token_returns_user_dict(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+    def test_valid_token_returns_payload(self):
+        from rag_api.services.auth import validate_internal_jwt
 
-        cms_user = {"id": 42, "username": "testuser", "email": "test@example.com"}
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.is_success = True
-        mock_response.json.return_value = cms_user
+        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        token = self._make_token({"sub": "42", "email": "u@x.com", "exp": exp})
+        result = validate_internal_jwt(token, self._make_settings())
 
-        with patch("httpx.AsyncClient.get", AsyncMock(return_value=mock_response)):
-            result = await validate_cms_token("valid-token", mock_settings)
+        assert result["sub"] == "42"
+        assert result["email"] == "u@x.com"
 
-        assert result == cms_user
+    def test_expired_token_raises_401(self):
+        from rag_api.services.auth import validate_internal_jwt
 
-    async def test_valid_token_is_cached(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+        exp = datetime.now(timezone.utc) - timedelta(seconds=1)
+        token = self._make_token({"sub": "42", "exp": exp})
 
-        cms_user = {"id": 1, "username": "cached"}
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.is_success = True
-        mock_response.json.return_value = cms_user
-
-        mock_get = AsyncMock(return_value=mock_response)
-        with patch("httpx.AsyncClient.get", mock_get):
-            await validate_cms_token("cached-token", mock_settings)
-            await validate_cms_token("cached-token", mock_settings)
-
-        # Should only call CMS once — second call hits cache
-        mock_get.assert_called_once()
-
-    async def test_401_raises_http_401(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
-
-        mock_response = MagicMock()
-        mock_response.status_code = 401
-        mock_response.is_success = False
-
-        with patch("httpx.AsyncClient.get", AsyncMock(return_value=mock_response)):
-            with pytest.raises(HTTPException) as exc_info:
-                await validate_cms_token("expired-token", mock_settings)
+        with pytest.raises(HTTPException) as exc_info:
+            validate_internal_jwt(token, self._make_settings())
 
         assert exc_info.value.status_code == 401
-        assert (
-            "invalid" in exc_info.value.detail.lower()
-            or "expired" in exc_info.value.detail.lower()
-        )
+        assert "expired" in exc_info.value.detail.lower()
 
-    async def test_403_raises_http_401(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+    def test_tampered_signature_raises_401(self):
+        from rag_api.services.auth import validate_internal_jwt
 
-        mock_response = MagicMock()
-        mock_response.status_code = 403
-        mock_response.is_success = False
+        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        token = self._make_token({"sub": "42", "exp": exp}, secret="other-secret")
 
-        with patch("httpx.AsyncClient.get", AsyncMock(return_value=mock_response)):
-            with pytest.raises(HTTPException) as exc_info:
-                await validate_cms_token("forbidden-token", mock_settings)
+        with pytest.raises(HTTPException) as exc_info:
+            validate_internal_jwt(token, self._make_settings())
+
+        assert exc_info.value.status_code == 401
+        assert "invalid" in exc_info.value.detail.lower()
+
+    def test_missing_sub_claim_raises_401(self):
+        from rag_api.services.auth import validate_internal_jwt
+
+        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        # sub is missing
+        token = self._make_token({"email": "u@x.com", "exp": exp})
+
+        with pytest.raises(HTTPException) as exc_info:
+            validate_internal_jwt(token, self._make_settings())
 
         assert exc_info.value.status_code == 401
 
-    async def test_network_error_raises_503(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+    def test_missing_exp_claim_raises_401(self):
+        from rag_api.services.auth import validate_internal_jwt
 
-        with patch(
-            "httpx.AsyncClient.get",
-            AsyncMock(side_effect=httpx.ConnectError("Connection refused")),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await validate_cms_token("any-token", mock_settings)
+        # exp is missing
+        token = self._make_token({"sub": "42"})
 
-        assert exc_info.value.status_code == 503
+        with pytest.raises(HTTPException) as exc_info:
+            validate_internal_jwt(token, self._make_settings())
 
-    async def test_timeout_raises_503(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+        assert exc_info.value.status_code == 401
 
-        with patch(
-            "httpx.AsyncClient.get",
-            AsyncMock(side_effect=httpx.TimeoutException("timed out")),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await validate_cms_token("any-token", mock_settings)
+    def test_unconfigured_secret_raises_500(self):
+        from rag_api.services.auth import validate_internal_jwt
 
-        assert exc_info.value.status_code == 503
+        settings = self._make_settings(secret=None)
+        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        token = self._make_token({"sub": "42", "exp": exp})
 
-    async def test_cms_server_error_raises_503(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
+        with pytest.raises(HTTPException) as exc_info:
+            validate_internal_jwt(token, settings)
 
-        mock_response = MagicMock()
-        mock_response.status_code = 500
-        mock_response.is_success = False
-
-        with patch("httpx.AsyncClient.get", AsyncMock(return_value=mock_response)):
-            with pytest.raises(HTTPException) as exc_info:
-                await validate_cms_token("any-token", mock_settings)
-
-        assert exc_info.value.status_code == 503
-
-    async def test_different_tokens_cached_separately(self, mock_settings):
-        from rag_api.services.auth import validate_cms_token
-
-        def _make_response(user_id):
-            r = MagicMock()
-            r.status_code = 200
-            r.is_success = True
-            r.json.return_value = {"id": user_id}
-            return r
-
-        with patch(
-            "httpx.AsyncClient.get",
-            AsyncMock(
-                side_effect=[
-                    _make_response(1),
-                    _make_response(2),
-                ]
-            ),
-        ):
-            result_a = await validate_cms_token("token-a", mock_settings)
-            result_b = await validate_cms_token("token-b", mock_settings)
-
-        assert result_a["id"] == 1
-        assert result_b["id"] == 2
+        assert exc_info.value.status_code == 500
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -170,19 +117,26 @@ class TestValidateCmsToken:
 class TestGetCurrentUser:
     """Tests for rag_api.dependencies.get_current_user."""
 
-    def _make_request(self, authorization: str | None = None) -> MagicMock:
+    def _make_request(
+        self,
+        authorization: str | None = None,
+        service_key: str | None = None,
+        user_id: str | None = None,
+    ) -> MagicMock:
         request = MagicMock()
         headers = {}
         if authorization is not None:
             headers["Authorization"] = authorization
+        if service_key is not None:
+            headers["X-Service-Key"] = service_key
+        if user_id is not None:
+            headers["X-User-Id"] = user_id
         request.headers = headers
         return request
 
     def _make_db(self, existing_user=None) -> AsyncMock:
-        """Return a mock AsyncSession that yields existing_user on execute."""
         mock_result = MagicMock()
         mock_result.scalar_one_or_none = MagicMock(return_value=existing_user)
-
         db = AsyncMock()
         db.execute = AsyncMock(return_value=mock_result)
         db.add = MagicMock()
@@ -190,16 +144,60 @@ class TestGetCurrentUser:
         db.refresh = AsyncMock()
         return db
 
-    def _make_settings(self, auth_disabled: bool = False) -> MagicMock:
+    def _make_settings(
+        self,
+        auth_disabled: bool = False,
+        jwt_secret: str | None = "test-secret",
+        service_service_key: str | None = None,
+    ) -> MagicMock:
         s = MagicMock()
         s.AUTH_DISABLED = auth_disabled
-        s.CMS_URL = "http://localhost:1400"
+        s.ASSISTANT_JWT_SECRET = jwt_secret
+        s.TRUSTED_SERVICE_KEY = service_service_key
         return s
+
+    # --- AUTH_DISABLED bypass ---
+
+    async def test_auth_disabled_returns_dev_user(self):
+        from rag_api.dependencies import get_current_user
+        from rag_api.models.db import User
+
+        dev_user = MagicMock(spec=User)
+        dev_user.external_id = "dev-user"
+
+        request = self._make_request()
+        db = self._make_db(existing_user=dev_user)
+        settings = self._make_settings(auth_disabled=True)
+
+        result = await get_current_user(request=request, db=db, settings=settings)
+
+        assert result.external_id == "dev-user"
+        db.execute.assert_called_once()  # SELECT only
+
+    async def test_auth_disabled_creates_dev_user_if_missing(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request()
+        db = self._make_db(existing_user=None)
+        settings = self._make_settings(auth_disabled=True)
+
+        async def _refresh(user):
+            user.external_id = "dev-user"
+
+        db.refresh = AsyncMock(side_effect=_refresh)
+
+        await get_current_user(request=request, db=db, settings=settings)
+
+        db.add.assert_called_once()
+        db.commit.assert_called_once()
+        db.refresh.assert_called_once()
+
+    # --- Bearer JWT path ---
 
     async def test_missing_authorization_header_raises_401(self):
         from rag_api.dependencies import get_current_user
 
-        request = self._make_request(authorization=None)
+        request = self._make_request()
         db = self._make_db()
         settings = self._make_settings()
 
@@ -220,43 +218,7 @@ class TestGetCurrentUser:
 
         assert exc_info.value.status_code == 401
 
-    async def test_auth_disabled_returns_dev_user(self):
-        from rag_api.dependencies import get_current_user
-        from rag_api.models.db import User
-
-        dev_user = MagicMock(spec=User)
-        dev_user.external_id = "dev-user"
-
-        request = self._make_request(authorization="Bearer any-token")
-        db = self._make_db(existing_user=dev_user)
-        settings = self._make_settings(auth_disabled=True)
-
-        result = await get_current_user(request=request, db=db, settings=settings)
-
-        assert result.external_id == "dev-user"
-        # validate_cms_token should NOT have been called
-        db.execute.assert_called_once()  # SELECT only, no CMS call
-
-    async def test_auth_disabled_creates_dev_user_if_missing(self):
-        from rag_api.dependencies import get_current_user
-
-        request = self._make_request(authorization="Bearer any-token")
-        db = self._make_db(existing_user=None)
-        settings = self._make_settings(auth_disabled=True)
-
-        # When user doesn't exist, refresh sets external_id
-        async def _refresh(user):
-            user.external_id = "dev-user"
-
-        db.refresh = AsyncMock(side_effect=_refresh)
-
-        result = await get_current_user(request=request, db=db, settings=settings)
-
-        db.add.assert_called_once()
-        db.commit.assert_called_once()
-        db.refresh.assert_called_once()
-
-    async def test_valid_token_returns_existing_user(self):
+    async def test_valid_jwt_returns_existing_user(self):
         from rag_api.dependencies import get_current_user
         from rag_api.models.db import User
 
@@ -265,29 +227,27 @@ class TestGetCurrentUser:
 
         request = self._make_request(authorization="Bearer valid-jwt")
         db = self._make_db(existing_user=existing_user)
-        settings = self._make_settings(auth_disabled=False)
+        settings = self._make_settings()
 
-        cms_data = {"id": 42, "username": "user42"}
         with patch(
-            "rag_api.dependencies.validate_cms_token",
-            AsyncMock(return_value=cms_data),
+            "rag_api.dependencies.validate_internal_jwt",
+            return_value={"sub": "42", "email": "u@x.com"},
         ):
             result = await get_current_user(request=request, db=db, settings=settings)
 
         assert result.external_id == "42"
-        db.add.assert_not_called()  # user already exists — no insert
+        db.add.assert_not_called()
 
-    async def test_valid_token_creates_new_user(self):
+    async def test_valid_jwt_creates_new_user(self):
         from rag_api.dependencies import get_current_user
 
         request = self._make_request(authorization="Bearer new-user-jwt")
         db = self._make_db(existing_user=None)
-        settings = self._make_settings(auth_disabled=False)
+        settings = self._make_settings()
 
-        cms_data = {"id": 99, "username": "newuser"}
         with patch(
-            "rag_api.dependencies.validate_cms_token",
-            AsyncMock(return_value=cms_data),
+            "rag_api.dependencies.validate_internal_jwt",
+            return_value={"sub": "99"},
         ):
             await get_current_user(request=request, db=db, settings=settings)
 
@@ -295,45 +255,76 @@ class TestGetCurrentUser:
         db.commit.assert_called_once()
         db.refresh.assert_called_once()
 
-    async def test_invalid_token_propagates_401(self):
+    async def test_invalid_jwt_propagates_401(self):
         from rag_api.dependencies import get_current_user
 
         request = self._make_request(authorization="Bearer bad-token")
         db = self._make_db()
-        settings = self._make_settings(auth_disabled=False)
+        settings = self._make_settings()
 
         with patch(
-            "rag_api.dependencies.validate_cms_token",
-            AsyncMock(
-                side_effect=HTTPException(
-                    status_code=401, detail="Token invalid or expired"
-                )
-            ),
+            "rag_api.dependencies.validate_internal_jwt",
+            side_effect=HTTPException(status_code=401, detail="Invalid token"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await get_current_user(request=request, db=db, settings=settings)
 
         assert exc_info.value.status_code == 401
 
-    async def test_cms_unavailable_propagates_503(self):
+    # --- X-Service-Key (Trusted service) path ---
+
+    async def test_service_key_valid_returns_user(self):
+        from rag_api.dependencies import get_current_user
+        from rag_api.models.db import User
+
+        existing_user = MagicMock(spec=User)
+        existing_user.external_id = "service-user-7"
+
+        request = self._make_request(
+            service_key="my-service-key", user_id="service-user-7"
+        )
+        db = self._make_db(existing_user=existing_user)
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        result = await get_current_user(request=request, db=db, settings=settings)
+
+        assert result.external_id == "service-user-7"
+
+    async def test_service_key_missing_user_id_raises_400(self):
         from rag_api.dependencies import get_current_user
 
-        request = self._make_request(authorization="Bearer some-token")
+        request = self._make_request(service_key="my-service-key")  # no X-User-Id
         db = self._make_db()
-        settings = self._make_settings(auth_disabled=False)
+        settings = self._make_settings(service_service_key="my-service-key")
 
-        with patch(
-            "rag_api.dependencies.validate_cms_token",
-            AsyncMock(
-                side_effect=HTTPException(
-                    status_code=503, detail="Authentication service not available"
-                )
-            ),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await get_current_user(request=request, db=db, settings=settings)
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
 
-        assert exc_info.value.status_code == 503
+        assert exc_info.value.status_code == 400
+
+    async def test_invalid_service_key_raises_401(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request(service_key="wrong-key", user_id="user-1")
+        db = self._make_db()
+        settings = self._make_settings(service_service_key="correct-key")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 401
+
+    async def test_unconfigured_trusted_service_service_key_raises_500(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request(service_key="some-key", user_id="user-1")
+        db = self._make_db()
+        settings = self._make_settings(service_service_key=None)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 500
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -451,7 +442,6 @@ class TestRequireApiKey:
     async def test_auth_disabled_bypasses_all_checks(self):
         from rag_api.dependencies import require_api_key
 
-        # No key and no config — would fail if checks ran
         request = self._make_request(api_key=None)
         settings = self._make_settings(auth_disabled=True, m2m_api_keys=None)
 
@@ -460,7 +450,6 @@ class TestRequireApiKey:
     async def test_keys_with_whitespace_still_match(self):
         from rag_api.dependencies import require_api_key
 
-        # Config may have spaces around commas — they must be stripped
         request = self._make_request(api_key="my-key")
         settings = self._make_settings(m2m_api_keys=" my-key , other-key ")
 

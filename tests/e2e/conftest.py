@@ -13,13 +13,13 @@ import os
 import pytest
 from httpx import ASGITransport, AsyncClient
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from langchain_postgres import PGVector
+from langchain_postgres import PGEngine, PGVectorStore
 from langfuse.langchain import CallbackHandler
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from tests.fixtures.sample_documents import SAMPLE_DOCUMENTS, get_sample_documents
+from tests.fixtures.sample_documents import SAMPLE_DOCUMENTS, cms_id, get_sample_documents
 
 # ---------------------------------------------------------------------------
 # Skip guard — skip all e2e tests if no real credentials
@@ -49,12 +49,17 @@ def _set_test_env():
     pass
 
 
-E2E_COLLECTION_NAME = os.getenv("E2E_COLLECTION_NAME", "e2e_test_documents")
-
-
 # ---------------------------------------------------------------------------
 # Session-scoped real service fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def e2e_settings():
+    """Real Settings instance loaded from environment (used for API_VERSION etc.)."""
+    from rag_api.config import Settings
+
+    return Settings()
 
 
 @pytest.fixture(scope="session")
@@ -106,7 +111,7 @@ def e2e_sync_engine():
 
 @pytest.fixture(scope="session")
 def e2e_async_engine():
-    """Async SQLAlchemy engine for PGVector."""
+    """Async SQLAlchemy engine for PGVectorStore."""
     from rag_api.config import Settings
 
     url = str(Settings().DATABASE_URI)
@@ -115,14 +120,15 @@ def e2e_async_engine():
 
 
 @pytest.fixture(scope="session")
-def e2e_vector_store(e2e_async_engine, e2e_embedding_model):
-    """Real PGVector store with a dedicated e2e collection."""
-    return PGVector(
-        collection_name=E2E_COLLECTION_NAME,
-        embeddings=e2e_embedding_model,
-        connection=e2e_async_engine,
-        use_jsonb=True,
-    )
+def e2e_pg_engine(e2e_async_engine):
+    """PGEngine wrapping the e2e async engine (v2 API)."""
+    return PGEngine.from_engine(e2e_async_engine)
+
+
+@pytest.fixture(scope="session")
+async def e2e_vector_store(e2e_pg_engine, e2e_embedding_model):
+    """Real PGVectorStore connected to the production rag_documents table."""
+    return await PGVectorStore.create(e2e_pg_engine, e2e_embedding_model, "rag_documents")
 
 
 @pytest.fixture(scope="session")
@@ -172,7 +178,7 @@ async def _ensure_e2e_documents_seeded(e2e_vector_store):
         return
 
     docs = get_sample_documents()
-    ids = [d.metadata["documentId"] for d in docs]
+    ids = [cms_id(d.metadata["documentId"]) for d in docs]
 
     # Clean up any leftover docs from a previous run
     try:
@@ -186,22 +192,17 @@ async def _ensure_e2e_documents_seeded(e2e_vector_store):
 
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_e2e_documents(request, e2e_sync_engine):
-    """Delete seeded documents after all e2e tests complete."""
-    # TODO: Update to new version of langchain_postgres that uses a single table for all collections, so we don't need to create/destroy tables in tests.
+    """Delete seeded documents from rag_documents after all e2e tests complete."""
 
     def cleanup():
         try:
+            ids = [cms_id(d.metadata["documentId"]) for d in get_sample_documents()]
             with e2e_sync_engine.connect() as conn:
                 conn.execute(
                     text(
-                        "DELETE FROM langchain_pg_embedding WHERE collection_id IN "
-                        "(SELECT uuid FROM langchain_pg_collection WHERE name = :name)"
+                        "DELETE FROM rag_documents WHERE langchain_id = ANY(:ids::uuid[])"
                     ),
-                    {"name": E2E_COLLECTION_NAME},
-                )
-                conn.execute(
-                    text("DELETE FROM langchain_pg_collection WHERE name = :name"),
-                    {"name": E2E_COLLECTION_NAME},
+                    {"ids": ids},
                 )
                 conn.commit()
         except Exception:

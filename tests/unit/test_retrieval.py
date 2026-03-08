@@ -311,10 +311,9 @@ class TestDocumentLookupById:
     """
     Test get_by_ids mock behaviour.
 
-    The real PGVector.get_by_ids() filters by langchain_pg_embedding.id (row id),
-    not by documentId metadata. The mock returns all sample documents for any ids
-    list, reflecting that the row-id mapping is external to the mock.
-    # TODO: migrate to langchain_postgres version that uses a single table for all collections
+    The real PGVectorStore.get_by_ids() filters by langchain_id (the stored document id).
+    The mock returns all sample documents for any ids list, reflecting that the
+    id mapping is external to the mock.
     """
 
     def test_get_by_ids_returns_documents(self, mock_vector_store, sample_documents):
@@ -510,7 +509,7 @@ class TestChatSessionRetrieval:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context": dup_docs,
+                "context_index": {"x": dup_docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -520,7 +519,7 @@ class TestChatSessionRetrieval:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context": [],
+                "context_index": {},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query without context")
@@ -580,8 +579,7 @@ class TestEdgeCases:
 
     async def test_query_with_sql_injection_chars(self, mock_vector_store):
         """Queries with SQL-like content should be passed as-is (parameterized)."""
-        # TODO: migrate to langchain_postgres version that uses a single table for all collections
-        malicious = "'; DROP TABLE langchain_pg_embedding; --"
+        malicious = "'; DROP TABLE rag_documents; --"
         await mock_vector_store.asimilarity_search_with_relevance_scores(malicious)
         call_args = (
             mock_vector_store.asimilarity_search_with_relevance_scores.call_args[0][0]
