@@ -772,6 +772,9 @@ class IndexingService:
 
         await self.db.flush()
 
+        # Commit indexing data before CMS PUT so the cooldown check works
+        await self.db.commit()
+
         # 11. Post-index: generate summary, update CMS, propagate to metadata
         try:
             summary = await generate_summary(text=combined_text, title=title)
@@ -988,6 +991,9 @@ class IndexingService:
 
         job.document_source_id = pub_ds.id
         await self.db.flush()
+
+        # Commit indexing data before CMS PUT so the cooldown check works
+        await self.db.commit()
 
         # Post-index: generate summary, update CMS contents
         try:

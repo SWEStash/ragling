@@ -33,13 +33,8 @@ A Retrieval-Augmented Generation (RAG) chatbot API for document-grounded questio
 git clone <repo-url>
 cd rag-api
 
-# 2. Create and activate the virtual environment
-python -m venv venv
-source venv/Scripts/activate   # Windows (Git Bash / MSYS2)
-source venv/bin/activate       # Linux / macOS
-
-# 3. Install production dependencies
-pip install -r requirements.txt
+# 2. Install dependencies (creates .venv automatically)
+uv sync --group dev
 ```
 
 ### Environment configuration
@@ -113,9 +108,9 @@ docker run \
   -e POSTGRES_USER=postgres \
   -e POSTGRES_PASSWORD=postgres \
   -e POSTGRES_DB=rag_api \
-  --name my_postgres \
-  -p 5432:5432 \
-  -d pgvector/pgvector
+  --name rag_api_db \
+  -p 54321:5432 \
+  -d pgvector/pgvector:pg18
 ```
 
 Values must match the `POSTGRES_*` variables in `.env`.
@@ -125,7 +120,7 @@ Values must match the `POSTGRES_*` variables in `.env`.
 Alembic migrations create **all** required tables, including the pgvector extension and vector store tables:
 
 ```bash
-alembic upgrade head
+uv run alembic upgrade head
 ```
 
 Migration chain:
@@ -148,10 +143,10 @@ On startup, LangGraph automatically creates its checkpointing tables:
 
 ```bash
 # Roll back one revision
-alembic downgrade -1
+uv run alembic downgrade -1
 
 # Roll back everything
-alembic downgrade base
+uv run alembic downgrade base
 ```
 
 ---
@@ -161,10 +156,9 @@ alembic downgrade base
 ### Development mode (with auto-reload)
 
 ```bash
-source venv/Scripts/activate
-python rag_api/main.py
+uv run python rag_api/main.py
 # or directly with uvicorn:
-uvicorn rag_api.main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn rag_api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 With `ENV="development"` the interactive API docs are available at:
@@ -280,12 +274,6 @@ With `ENV="development"` and `AUTH_DISABLED=True` all authentication checks are 
 
 ## Testing
 
-### Install development dependencies
-
-```bash
-pip install -r requirements-dev.txt
-```
-
 ### Test markers
 
 | Marker | Description | External services required |
@@ -299,28 +287,28 @@ pip install -r requirements-dev.txt
 
 ```bash
 # All tests
-python -m pytest
+uv run pytest
 
 # Unit tests only (no external services, fastest)
-python -m pytest -m unit
+uv run pytest -m unit
 
 # Integration tests
-python -m pytest -m integration
+uv run pytest -m integration
 
 # RAG quality evaluation
-python -m pytest -m evaluation
+uv run pytest -m evaluation
 
 # End-to-end tests (requires a running server and database)
-python -m pytest -m e2e
+uv run pytest -m e2e
 
 # Without coverage report (faster)
-python -m pytest --no-cov -q
+uv run pytest --no-cov -q
 
 # A specific file
-python -m pytest tests/unit/test_generation.py
+uv run pytest tests/unit/test_generation.py
 
 # A specific test
-python -m pytest tests/unit/test_generation.py::TestChatSessionResponseParsing::test_ask_returns_ai_message_and_sources
+uv run pytest tests/unit/test_generation.py::TestChatSessionResponseParsing::test_ask_returns_ai_message_and_sources
 ```
 
 The HTML coverage report is generated at `htmlcov/index.html`.
