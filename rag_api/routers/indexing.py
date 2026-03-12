@@ -80,6 +80,14 @@ async def cms_webhook(
     if not source_type:
         source_type = "document"
 
+    # Only index supported content types ()
+    _SUPPORTED_CMS_MODELS_INDEXABLE = {"content", "publicacion"}
+    if source_type not in _SUPPORTED_CMS_MODELS_INDEXABLE:
+        return {
+            "queued": False,
+            "reason": f"content type '{source_type}' not supported",
+        }
+
     job = await svc.enqueue_document(
         source_type=source_type,
         source_id=source_id,
