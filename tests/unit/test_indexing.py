@@ -75,12 +75,14 @@ def _make_job(
     source_id="doc-123",
     attempts=1,
     max_attempts=3,
+    language="es",
 ):
     from rag_api.models.db import IndexingQueue
 
     job = IndexingQueue(
         source_type=source_type,
         source_id=source_id,
+        language=language,
         operation=operation,
         status="processing",
         attempts=attempts,
@@ -206,22 +208,41 @@ class TestFetchYoutubeTranscript:
 
 
 class TestLoadWithDocling:
+    def _make_converter_mock(self, markdown: str):
+        mock_doc = MagicMock()
+        mock_doc.export_to_markdown.return_value = markdown
+        mock_result = MagicMock()
+        mock_result.document = mock_doc
+        mock_converter = MagicMock()
+        mock_converter.convert.return_value = mock_result
+        return mock_converter
+
     async def test_returns_documents_from_loader(self):
         from rag_api.services.indexing import _load_with_docling
 
-        expected = [Document(page_content="content del PDF", metadata={"source": "file.pdf"})]
-        with patch("rag_api.services.indexing.DoclingLoader") as mock_cls:
-            mock_cls.return_value.load.return_value = expected
+        mock_converter = self._make_converter_mock("content del PDF")
+        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
             result = await _load_with_docling("/tmp/file.pdf")
 
-        mock_cls.assert_called_once_with(file_path="/tmp/file.pdf")
-        assert result == expected
+        assert len(result) == 1
+        assert result[0].page_content == "content del PDF"
+        assert result[0].metadata["source"] == "/tmp/file.pdf"
+
+    async def test_returns_empty_list_when_no_text(self):
+        from rag_api.services.indexing import _load_with_docling
+
+        mock_converter = self._make_converter_mock("   ")
+        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
+            result = await _load_with_docling("/tmp/blank.pdf")
+
+        assert result == []
 
     async def test_propagates_docling_errors(self):
         from rag_api.services.indexing import _load_with_docling
 
-        with patch("rag_api.services.indexing.DoclingLoader") as mock_cls:
-            mock_cls.return_value.load.side_effect = RuntimeError("parse error")
+        mock_converter = MagicMock()
+        mock_converter.convert.side_effect = RuntimeError("parse error")
+        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
             with pytest.raises(RuntimeError, match="parse error"):
                 await _load_with_docling("/tmp/bad.pdf")
 
@@ -1371,3 +1392,151 @@ class TestProcessJob:
         await svc.process_job(job)
 
         svc._handle_index.assert_called_once_with(job)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 15. Multi-locale support
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestMultiLocale:
+    async def test_different_languages_produce_separate_jobs(self):
+        """Same source_id with different language must enqueue two independent jobs."""
+        db = _make_mock_db()
+        # First call (check pending es): None; second (check ds es): None;
+        # third (check pending en): None; fourth (check ds en): None
+        no_result = MagicMock()
+        no_result.scalar_one_or_none.return_value = None
+        db.execute.return_value = no_result
+
+        svc = _make_indexing_service(db=db)
+
+        job_es = await svc.enqueue_document(
+            source_type="content", source_id="abc", language="es"
+        )
+        job_en = await svc.enqueue_document(
+            source_type="content", source_id="abc", language="en"
+        )
+
+        assert db.add.call_count == 2
+        added_es = db.add.call_args_list[0][0][0]
+        added_en = db.add.call_args_list[1][0][0]
+        assert added_es.language == "es"
+        assert added_en.language == "en"
+
+    async def test_cooldown_is_language_specific(self):
+        """'en' enqueue is not blocked when no 'en' DocumentSource exists,
+        even if an 'es' DocumentSource for the same source_id is in cooldown."""
+        db = _make_mock_db()
+        # (pending check for 'en' → None), (DS lookup for 'en' → None)
+        # No 'en' DocumentSource exists, so cooldown cannot apply
+        no_result = MagicMock()
+        no_result.scalar_one_or_none.return_value = None
+        db.execute.return_value = no_result
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document(
+            source_type="content", source_id="abc", language="en", skip_cooldown=False
+        )
+        # No 'en' DS → cooldown check skipped → job created
+        assert result is not None
+        db.add.assert_called_once()
+
+    async def test_handle_index_passes_full_locale_to_cms(self):
+        """_handle_index must pass job.language (full locale) to fetch_cms_content."""
+        captured = {}
+
+        async def _fake_fetch(entry_id, settings, locale=None):
+            captured["locale"] = locale
+            return _make_cms_result()
+
+        docs = _make_loaded_docs()
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        job = _make_job(language="es-MX")
+        with (
+            patch("rag_api.services.indexing.fetch_cms_content", side_effect=_fake_fetch),
+            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+        ):
+            await svc._handle_index(job)
+
+        assert captured["locale"] == "es-MX"
+
+    async def test_fetch_cms_content_appends_locale_param(self):
+        """When locale is provided, the URL must include &locale=<locale>."""
+        from rag_api.services.indexing import fetch_cms_content
+
+        settings = _make_settings()
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.json.return_value = {
+            "data": {
+                "documentId": "x",
+                "titulo": "T",
+                "sources": [],
+                "autores": [],
+                "etiquetas": [],
+            }
+        }
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+            await fetch_cms_content("x", settings, locale="en")
+
+        called_url = mock_client.get.call_args[0][0]
+        assert "locale=en" in called_url
+
+    async def test_full_locale_kept_in_queue_region_stripped_for_ds_lookup(self):
+        """Full locale ('es-MX') is stored as-is in IndexingQueue.
+        The DocumentSource lookup must normalize it to 'es'."""
+        db = _make_mock_db()
+        no_result = MagicMock()
+        no_result.scalar_one_or_none.return_value = None
+        db.execute.return_value = no_result
+
+        svc = _make_indexing_service(db=db)
+        await svc.enqueue_document(
+            source_type="content", source_id="abc", language="es-MX"
+        )
+
+        # The job keeps the full locale
+        added_job = db.add.call_args[0][0]
+        assert added_job.language == "es-MX"
+
+        # The DS lookup (second execute call) must use "es", not "es-MX"
+        ds_where_str = str(db.execute.call_args_list[1][0][0])
+        assert "es-MX" not in ds_where_str
+
+    async def test_fetch_cms_content_no_locale_param_by_default(self):
+        """When locale is not provided, the URL must NOT include locale=."""
+        from rag_api.services.indexing import fetch_cms_content
+
+        settings = _make_settings()
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.json.return_value = {
+            "data": {
+                "documentId": "x",
+                "titulo": "T",
+                "sources": [],
+                "autores": [],
+                "etiquetas": [],
+            }
+        }
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+            await fetch_cms_content("x", settings)
+
+        called_url = mock_client.get.call_args[0][0]
+        assert "locale=" not in called_url

@@ -72,12 +72,13 @@ def _make_indexing_service(db=None, vector_store=None, settings=None):
     )
 
 
-def _make_job(operation="index", source_type="contents", source_id="doc-123"):
+def _make_job(operation="index", source_type="contents", source_id="doc-123", language="es"):
     from rag_api.models.db import IndexingQueue
 
     job = IndexingQueue(
         source_type=source_type,
         source_id=source_id,
+        language=language,
         operation=operation,
         status="processing",
         attempts=1,
@@ -658,3 +659,67 @@ class TestRealSampleFiles:
 
         assert len(ocr_flags) == 1, "Expected exactly one call to _load_with_docling"
         assert ocr_flags[0] is True, "PNG source must trigger enable_ocr=True"
+
+
+# ---------------------------------------------------------------------------
+# Multi-locale support
+# ---------------------------------------------------------------------------
+
+
+class TestMultiLocaleIndexing:
+    """
+    Two jobs for the same source_id with different language values must each
+    complete and produce separate DocumentSource rows.
+    """
+
+    async def test_two_locales_same_source_id_produce_separate_document_sources(self):
+        from rag_api.models.db import DocumentSource
+
+        docs = [Document(page_content="Test text.", metadata={"source": "http://example.com/doc.pdf"})]
+
+        added_objects = []
+
+        def _capture_add(obj):
+            added_objects.append(obj)
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"%PDF-1.4 content"
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        for lang in ("es", "en"):
+            db = _make_mock_db()
+            db.add.side_effect = _capture_add
+            vs = _make_mock_vector_store()
+            vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+            svc = _make_indexing_service(db=db, vector_store=vs)
+            svc._active_embedding_model = None
+
+            job = _make_job(source_id="shared-doc", language=lang)
+            cms = _make_cms_result(
+                sources=["http://example.com/doc.pdf"], doc_id="shared-doc"
+            )
+
+            with (
+                patch(
+                    "rag_api.services.indexing.fetch_cms_content",
+                    AsyncMock(return_value=cms),
+                ),
+                patch(
+                    "rag_api.services.indexing._load_with_docling",
+                    AsyncMock(return_value=docs),
+                ),
+                patch(
+                    "rag_api.services.indexing.httpx.AsyncClient",
+                    return_value=mock_client,
+                ),
+            ):
+                await svc._handle_index(job)
+
+        doc_sources = [o for o in added_objects if isinstance(o, DocumentSource)]
+        assert len(doc_sources) == 2
+        languages = {ds.language for ds in doc_sources}
+        assert languages == {"es", "en"}

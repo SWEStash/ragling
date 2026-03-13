@@ -28,6 +28,7 @@ class IndexingQueueItem(BaseModel):
     document_source_id: Optional[UUID]
     source_type: str
     source_id: str
+    language: str
     operation: str
     status: str
     priority: int
@@ -45,5 +46,6 @@ class IndexingQueueItem(BaseModel):
 class EnqueueRequest(BaseModel):
     source_type: str
     source_id: str
+    language: str = "es"
     operation: str = "index"
     priority: int = 0

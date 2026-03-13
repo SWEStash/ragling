@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from typing import Optional
 from uuid import UUID
@@ -16,6 +17,7 @@ from rag_api.models.indexing import (
 from rag_api.services.indexing import IndexingService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +63,7 @@ async def cms_webhook(
 
     operation = _operation_from_event(payload.event)
     if operation is None:
-        # Unknown event — acknowledge without enqueuing
+        logger.debug("Webhook event '%s' not handled — skipping", payload.event)
         return {"queued": False, "reason": f"event '{payload.event}' not handled"}
 
     entry = payload.entry or {}
@@ -83,18 +85,29 @@ async def cms_webhook(
     # Only index supported content types ()
     _SUPPORTED_CMS_MODELS_INDEXABLE = {"content", "publicacion"}
     if source_type not in _SUPPORTED_CMS_MODELS_INDEXABLE:
+        logger.debug("Webhook source_type '%s' not supported — skipping", source_type)
         return {
             "queued": False,
             "reason": f"content type '{source_type}' not supported",
         }
 
+    locale = entry.get("locale", "es")
+
     job = await svc.enqueue_document(
         source_type=source_type,
         source_id=source_id,
+        language=locale,
         operation=operation,
     )
     if job is None:
         return {"queued": False, "reason": "recently indexed, cooldown active"}
+    logger.info(
+        "Webhook enqueued %s job for %s/%s [job_id=%s]",
+        operation,
+        source_type,
+        source_id,
+        job.id,
+    )
     return {"queued": True, "job_id": str(job.id), "operation": operation}
 
 
@@ -113,9 +126,17 @@ async def enqueue_document(
     job = await svc.enqueue_document(
         source_type=body.source_type,
         source_id=body.source_id,
+        language=body.language,
         operation=body.operation,
         priority=body.priority,
         skip_cooldown=True,
+    )
+    logger.info(
+        "Manual enqueue: %s job for %s/%s [job_id=%s]",
+        body.operation,
+        body.source_type,
+        body.source_id,
+        job.id,
     )
     return job
 
@@ -166,10 +187,12 @@ async def retry_job(
             detail=f"Job is '{job.status}' — only failed or cancelled jobs can be retried",
         )
 
+    old_status = job.status
     job.status = "pending"
     job.attempts = 0
     job.error_message = None
     job.scheduled_at = datetime.utcnow().replace(tzinfo=None)
+    logger.info("Job %s reset to pending for retry (was '%s')", job_id, old_status)
     await db.commit()
     await db.refresh(job)
     return job

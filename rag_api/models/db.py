@@ -151,7 +151,7 @@ class DocumentSource(Base):
     __tablename__ = "document_sources"
     __table_args__ = (
         UniqueConstraint(
-            "source_type", "source_id", name="uq_document_sources_type_id"
+            "source_type", "source_id", "language", name="uq_document_sources_type_id_lang"
         ),
         Index("ix_document_sources_collection_status", "collection_id", "status"),
         Index("ix_document_sources_model_status", "embedding_model_id", "status"),
@@ -272,7 +272,7 @@ class IndexingQueue(Base):
             postgresql_where=text("status = 'pending'"),
         ),
         # Deduplication check before enqueuing
-        Index("ix_indexing_queue_source", "source_type", "source_id"),
+        Index("ix_indexing_queue_source", "source_type", "source_id", "language"),
     )
 
     id: Mapped[uuid4] = mapped_column(
@@ -285,6 +285,7 @@ class IndexingQueue(Base):
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    language: Mapped[str] = mapped_column(String(10), nullable=False, server_default="es")
     # index | reindex | delete
     operation: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="index"

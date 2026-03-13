@@ -1,3 +1,4 @@
+import logging
 import time
 
 from fastapi import APIRouter, Depends, FastAPI, Request, status
@@ -9,6 +10,11 @@ from rag_api.dependencies import get_db, lifespan
 from rag_api.routers.base import api_router
 
 settings = get_settings()
+
+logging.basicConfig(
+    level="INFO" if settings.IS_PRODUCTION else "DEBUG",
+    format="%(levelname)-8s %(asctime)s [%(name)s]: %(message)s",
+)
 
 # OpenAPI Specs only in non-production environments
 openapi_url = "/openapi.json" if not settings.IS_PRODUCTION else None

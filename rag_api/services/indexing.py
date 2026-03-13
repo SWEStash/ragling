@@ -144,28 +144,35 @@ async def _load_with_docling(
 
     Args:
         path_or_url: Local filesystem path or public URL to load.
-        enable_ocr: When True, activates the Tesseract OCR pipeline so that
-                    image files and scanned pages inside PDFs/DOCX are
-                    converted to text before chunking.
+        enable_ocr: When True, activates OCR via the Tesseract CLI engine so
+                    that scanned pages inside PDFs are converted to text before
+                    chunking. Requires the `tesseract` binary to be installed.
     """
     loop = asyncio.get_running_loop()
 
     def _load():
-        from docling.document_converter import DocumentConverter
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import (
+            PdfPipelineOptions,
+            TesseractCliOcrOptions,
+        )
+        from docling.document_converter import (
+            DocumentConverter,
+            ImageFormatOption,
+            PdfFormatOption,
+        )
 
+        pdf_options = PdfPipelineOptions(do_ocr=enable_ocr)
         if enable_ocr:
-            from docling.datamodel.pipeline_options import (
-                PipelineOptions,
-                TesseractOcrOptions,
-            )
+            pdf_options.ocr_options = TesseractCliOcrOptions(lang=["spa", "eng"])
+        converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
+                InputFormat.IMAGE: ImageFormatOption(pipeline_options=pdf_options),
+            }
+        )
 
-            pipeline_options = PipelineOptions()
-            pipeline_options.do_ocr = True
-            pipeline_options.ocr_options = TesseractOcrOptions(lang=["spa", "eng"])
-            converter = DocumentConverter(pipeline_options=pipeline_options)
-        else:
-            converter = DocumentConverter()
-
+        logger.info("Docling processing: %s (ocr=%s)", path_or_url, enable_ocr)
         result = converter.convert(path_or_url)
         text = result.document.export_to_markdown()
         if not text.strip():
@@ -189,6 +196,7 @@ async def _load_compressed(url: str, token: str) -> list[Document]:
                     async for chunk in r.aiter_bytes(chunk_size=65536):
                         f.write(chunk)
 
+        logger.info("Loading archive %s (%s)", url, ext)
         loop = asyncio.get_running_loop()
 
         def _extract():
@@ -203,22 +211,38 @@ async def _load_compressed(url: str, token: str) -> list[Document]:
 
         await loop.run_in_executor(None, _extract)
 
+        supported_files = [
+            p
+            for p in Path(tmp).rglob("*")
+            if p.is_file()
+            and p != archive_path
+            and p.suffix.lower() in _SUPPORTED_EXTENSIONS
+        ]
+        logger.debug(
+            "Archive contains %d supported file(s): %s",
+            len(supported_files),
+            [p.name for p in supported_files],
+        )
+
         docs: list[Document] = []
-        for p in Path(tmp).rglob("*"):
-            if (
-                p.is_file()
-                and p != archive_path
-                and p.suffix.lower() in _SUPPORTED_EXTENSIONS
-            ):
-                try:
-                    loaded = await _load_with_docling(
-                        str(p), enable_ocr=p.suffix.lower() in _IMAGE_EXTENSIONS
-                    )
-                    for d in loaded:
-                        d.metadata["source"] = url  # attribute to archive URL
-                    docs.extend(loaded)
-                except Exception as e:
-                    logger.warning("Could not load %s from archive: %s", p.name, e)
+        files_attempted = 0
+        for p in supported_files:
+            files_attempted += 1
+            try:
+                loaded = await _load_with_docling(
+                    str(p), enable_ocr=p.suffix.lower() in _IMAGE_EXTENSIONS
+                )
+                for d in loaded:
+                    d.metadata["source"] = url  # attribute to archive URL
+                docs.extend(loaded)
+            except Exception as e:
+                logger.warning("Could not load %s from archive: %s", p.name, e)
+        logger.info(
+            "Archive %s: loaded %d doc(s) from %d file(s)",
+            url,
+            len(docs),
+            files_attempted,
+        )
         return docs
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -229,7 +253,9 @@ async def _load_compressed(url: str, token: str) -> list[Document]:
 # ---------------------------------------------------------------------------
 
 
-async def fetch_cms_content(entry_id: str, settings: Settings) -> dict:
+async def fetch_cms_content(
+    entry_id: str, settings: Settings, locale: Optional[str] = None
+) -> dict:
     """
     Fetch a CMS contents entry with all sources populated.
 
@@ -248,6 +274,8 @@ async def fetch_cms_content(entry_id: str, settings: Settings) -> dict:
         "&include[autores][include][fields][0]=nombre"
         "&include[etiquetas][include]=*"
     )
+    if locale:
+        qs += f"&locale={locale}"
     base_url = f"{settings.CMS_URL.rstrip('/')}/api/contents/{entry_id}?{qs}"
     headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
 
@@ -283,7 +311,9 @@ async def fetch_cms_content(entry_id: str, settings: Settings) -> dict:
     return {"sources": sources, "metadata": metadata}
 
 
-async def fetch_cms_publicacion(entry_id: str, settings: Settings) -> dict:
+async def fetch_cms_publicacion(
+    entry_id: str, settings: Settings, locale: Optional[str] = None
+) -> dict:
     """
     Fetch a CMS publicaciones entry with all contents (and their sources) populated.
     Returns per-content entries so each content can be indexed separately.
@@ -307,7 +337,11 @@ async def fetch_cms_publicacion(entry_id: str, settings: Settings) -> dict:
         }
     """
     qs = "include[contents][include]=*"
-    base_url = f"{settings.CMS_URL.rstrip('/')}/api/publicaciones/{entry_id}?{qs}"
+    if locale:
+        qs += f"&locale={locale}"
+    base_url = (
+        f"{settings.CMS_URL.rstrip('/')}/api/publicaciones/{entry_id}?{qs}"
+    )
     headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
 
     async with httpx.AsyncClient(timeout=30) as client:
@@ -332,14 +366,18 @@ async def fetch_cms_publicacion(entry_id: str, settings: Settings) -> dict:
             comp = source.get("__component", "")
             if comp == "content-sources.archivos":
                 for upload in source.get("uploads", []):
-                    c_sources.append(settings.CMS_URL.rstrip("/") + upload["url"])
+                    c_sources.append(
+                        settings.CMS_URL.rstrip("/") + upload["url"]
+                    )
             elif comp == "content-sources.externo":
                 if url_ := source.get("url"):
                     c_sources.append(url_)
 
         c_metadata = {
             "documentId": cid,
-            "titulo": content.get("titulo") or content.get("title") or f"Content {cid}",
+            "titulo": content.get("titulo")
+            or content.get("title")
+            or f"Content {cid}",
             "descripcion": content.get("descripcion") or "",
             "fecha": content.get("fecha") or "",
             "autores": ", ".join(
@@ -349,11 +387,15 @@ async def fetch_cms_publicacion(entry_id: str, settings: Settings) -> dict:
                 e.get("nombre", "") for e in (content.get("etiquetas") or [])
             ),
         }
-        contents.append({"content_id": cid, "sources": c_sources, "metadata": c_metadata})
+        contents.append(
+            {"content_id": cid, "sources": c_sources, "metadata": c_metadata}
+        )
 
     metadata = {
         "documentId": entry.get("documentId") or str(entry.get("id", entry_id)),
-        "titulo": entry.get("titulo") or entry.get("title") or f"Publicación {entry_id}",
+        "titulo": entry.get("titulo")
+        or entry.get("title")
+        or f"Publicación {entry_id}",
         "descripcion": entry.get("descripcion") or "",
         "fecha": entry.get("fecha") or "",
         "autores": ", ".join(a.get("nombre", "") for a in (entry.get("autores") or [])),
@@ -417,6 +459,7 @@ async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
 async def _load_source(url: str, settings: Settings) -> list[Document]:
     """Route a single source URL to the appropriate loader."""
     if _extract_youtube_id(url):
+        logger.debug("Loading source [youtube]: %s", url)
         try:
             text = await _fetch_youtube_transcript(url)
             return [Document(page_content=text, metadata={"source": url})]
@@ -425,10 +468,12 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
 
     ext = Path(url.split("?")[0]).suffix.lower()
     if ext in _COMPRESSED_EXTENSIONS:
+        logger.debug("Loading source [archive]: %s", url)
         return await _load_compressed(url, settings.CMS_API_TOKEN)
 
     # File hosted on CMS — must be downloaded with auth before passing to Docling
     if url.startswith(settings.CMS_URL.rstrip("/")):
+        logger.debug("Loading source [cms-file]: %s", url)
         try:
             return await _load_cms_file(url, settings)
         except Exception as exc:
@@ -436,6 +481,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
                 f"DoclingLoader failed for CMS file {url}: {exc}"
             ) from exc
 
+    logger.debug("Loading source [url]: %s", url)
     # External URL — try Docling first; fall back to plain HTTP extraction for web pages
     # (Docling works well for PDFs/DOCX but may return empty content or fail on HTML pages)
     docling_exc: Exception | None = None
@@ -445,6 +491,9 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
             return docs
         # Docling loaded the URL but extracted nothing — treat as soft failure
         docling_exc = RuntimeError(f"Docling returned no content for {url}")
+        logger.info(
+            "Docling returned no content for %s — falling back to web extraction", url
+        )
     except Exception as exc:
         docling_exc = exc
 
@@ -458,7 +507,9 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
                 f"Failed to load {url}: Docling=({docling_exc}), HTTP=({web_exc})"
             ) from docling_exc
 
-    raise RuntimeError(f"DoclingLoader failed for {url}: {docling_exc}") from docling_exc
+    raise RuntimeError(
+        f"DoclingLoader failed for {url}: {docling_exc}"
+    ) from docling_exc
 
 
 # ---------------------------------------------------------------------------
@@ -491,37 +542,46 @@ class IndexingService:
         self,
         source_type: str,
         source_id: str,
+        language: str = "es",
         operation: str = "index",
         priority: int = 0,
         skip_cooldown: bool = False,
     ) -> Optional[IndexingQueue]:
         """
         Create a new IndexingQueue job. Returns None (without creating a job) when:
-        - a pending job for the same source already exists, or
+        - a pending job for the same (source_type, source_id, language) already exists, or
         - the source was indexed within the cooldown window (unless skip_cooldown=True).
 
         skip_cooldown should be True for deliberate manual enqueues so the cooldown
         does not block them; leave False (default) for webhook-triggered enqueues to
         prevent the post-index CMS write-back from looping.
         """
-        # Avoid duplicate pending jobs for the same source
+        # Avoid duplicate pending jobs for the same source + locale
         existing = await self.db.execute(
             select(IndexingQueue).where(
                 IndexingQueue.source_type == source_type,
                 IndexingQueue.source_id == source_id,
+                IndexingQueue.language == language,
                 IndexingQueue.status == "pending",
             )
         )
         existing_job = existing.scalar_one_or_none()
         if existing_job:
-            logger.debug("Skipping duplicate enqueue for %s/%s", source_type, source_id)
+            logger.debug(
+                "Skipping duplicate enqueue for %s/%s/%s",
+                source_type,
+                source_id,
+                language,
+            )
             return existing_job
 
         # Fetch the existing DocumentSource (needed for cooldown check and job linkage)
+        # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
         ds_result = await self.db.execute(
             select(DocumentSource).where(
                 DocumentSource.source_type == source_type,
                 DocumentSource.source_id == source_id,
+                DocumentSource.language == language.split("-")[0],
             )
         )
         doc_source = ds_result.scalar_one_or_none()
@@ -542,9 +602,10 @@ class IndexingService:
             cooldown = self.settings.INDEXING_POST_INDEX_COOLDOWN_SECONDS
             if age < cooldown:
                 logger.debug(
-                    "Skipping enqueue for %s/%s — indexed %.0fs ago (cooldown=%ds)",
+                    "Skipping enqueue for %s/%s/%s — indexed %.0fs ago (cooldown=%ds)",
                     source_type,
                     source_id,
+                    language,
                     age,
                     cooldown,
                 )
@@ -554,6 +615,7 @@ class IndexingService:
             document_source_id=doc_source.id if doc_source else None,
             source_type=source_type,
             source_id=source_id,
+            language=language,
             operation=operation,
             priority=priority,
         )
@@ -603,6 +665,13 @@ class IndexingService:
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc)
             job.error_message = None
+            logger.info(
+                "Job %s completed (%s %s/%s)",
+                job.id,
+                job.operation,
+                job.source_type,
+                job.source_id,
+            )
         except Exception as exc:
             logger.exception(
                 "Job %s failed (attempt %d): %s", job.id, job.attempts, exc
@@ -638,9 +707,13 @@ class IndexingService:
         # 1. Fetch full entry from CMS (always — ignore payload content)
         try:
             if job.source_type == "publicacion":
-                cms = await fetch_cms_publicacion(job.source_id, self.settings)
+                cms = await fetch_cms_publicacion(
+                    job.source_id, self.settings, locale=job.language
+                )
             else:
-                cms = await fetch_cms_content(job.source_id, self.settings)
+                cms = await fetch_cms_content(
+                    job.source_id, self.settings, locale=job.language
+                )
         except Exception as exc:
             raise RuntimeError(
                 f"Could not fetch CMS entry {job.source_id}: {exc}"
@@ -648,13 +721,20 @@ class IndexingService:
 
         # Publicacion: delegate to per-content loop and return
         if job.source_type == "publicacion":
-            await self._index_publicacion(job, cms)
+            await self._index_publicacion(job, cms, language=job.language)
             return
 
         # --- content path (unchanged) ---
         sources: list[str] = cms["sources"]
         cms_metadata: dict = cms["metadata"]
         title: str = cms_metadata["titulo"]
+
+        logger.info(
+            "Indexing content %s [%s] — %d source(s)",
+            job.source_id,
+            title,
+            len(sources),
+        )
 
         if not sources:
             raise ValueError(f"No sources found for content {job.source_id}")
@@ -691,6 +771,15 @@ class IndexingService:
                 f"All sources failed to load for content {job.source_id}"
             )
 
+        ok_sources = sum(1 for r in load_results if not isinstance(r, Exception) and r)
+        logger.debug(
+            "Loaded %d/%d source(s) for content %s (%d docs)",
+            ok_sources,
+            len(sources),
+            job.source_id,
+            len(all_docs),
+        )
+
         # 3. Aggregate text for change detection — sort pages so hash is stable
         #    regardless of the order CMS returns sources
         sorted_pages = sorted(
@@ -700,10 +789,13 @@ class IndexingService:
         content_hash = hashlib.sha256(combined_text.encode()).hexdigest()
 
         # 4. Fetch or create DocumentSource
+        # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
+        ds_language = (job.language or "es").split("-")[0]
         ds_result = await self.db.execute(
             select(DocumentSource).where(
                 DocumentSource.source_type == job.source_type,
                 DocumentSource.source_id == job.source_id,
+                DocumentSource.language == ds_language,
             )
         )
         doc_source = ds_result.scalar_one_or_none()
@@ -731,21 +823,26 @@ class IndexingService:
         texts = self._splitter.split_documents(all_docs)
         if not texts:
             raise ValueError(f"Text splitting produced no chunks for {job.source_id}")
+        logger.debug("Split content %s into %d chunk(s)", job.source_id, len(texts))
 
         # 8. Embed and store — returns list of assigned IDs (strings)
         embedding_ids = await self.vector_store.aadd_documents(texts)
+        logger.info(
+            "Embedded and stored %d chunk(s) for content %s",
+            len(texts),
+            job.source_id,
+        )
 
         # 9. Upsert DocumentSource first so doc_source.id is available for chunks
-        language = (doc_source.language if doc_source else "es") or "es"
         if doc_source is None:
             doc_source = DocumentSource(
                 source_type=job.source_type,
                 source_id=job.source_id,
                 source_url=source_url,
                 title=title,
-                language=language,
+                language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
-                metadata_=cms_metadata,
+                metadata_={**cms_metadata, "language": ds_language},
             )
             self.db.add(doc_source)
             await self.db.flush()  # populate doc_source.id
@@ -756,7 +853,7 @@ class IndexingService:
         doc_source.chunk_count = len(texts)
         doc_source.status = "indexed"
         doc_source.last_indexed_at = datetime.now(timezone.utc)
-        doc_source.metadata_ = cms_metadata
+        doc_source.metadata_ = {**cms_metadata, "language": ds_language}
         if active_model:
             doc_source.embedding_model_id = active_model.id
 
@@ -767,7 +864,7 @@ class IndexingService:
         await self._insert_document_chunks(
             source_id=doc_source.id,
             chunks_data=list(zip(embedding_ids, chunk_text_list)),
-            language=language,
+            language=ds_language,
         )
 
         await self.db.flush()
@@ -779,25 +876,12 @@ class IndexingService:
         try:
             summary = await generate_summary(text=combined_text, title=title)
 
-            await self._update_cms_post_index(job.source_id, summary)
+            await self._update_cms_post_index(
+                job.source_id, summary, locale=job.language
+            )
 
             # Propagate summary to DocumentSource metadata
             doc_source.metadata_ = {**(doc_source.metadata_ or {}), "summary": summary}
-
-            # TODO: Need to migrate to new langchain_postgres version that uses a single table for all collections
-            # Propagate summary to documents.langchain_metadata for all chunks (DISABLED FOR NOW)
-            # if embedding_ids:
-            #     await self.db.execute(
-            #         text(
-            #             "UPDATE documents "
-            #             "SET langchain_metadata = langchain_metadata || :patch::jsonb "
-            #             "WHERE langchain_id::text = ANY(:ids)"
-            #         ).bindparams(
-            #             bindparam("ids", type_=ARRAY(String)),
-            #             bindparam("patch"),
-            #         ),
-            #         {"patch": json.dumps({"summary": summary}), "ids": embedding_ids},
-            #     )
 
             await self.db.flush()
             logger.info("Post-index tasks completed for %s", job.source_id)
@@ -808,7 +892,9 @@ class IndexingService:
                 exc,
             )
 
-    async def _index_publicacion(self, job: IndexingQueue, cms: dict) -> None:
+    async def _index_publicacion(
+        self, job: IndexingQueue, cms: dict, language: str = "es"
+    ) -> None:
         """
         Per-content indexing loop for a publicacion job.
 
@@ -818,6 +904,15 @@ class IndexingService:
         """
         pub_metadata = cms["metadata"]
         active_model = await self._get_active_embedding_model()
+        # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
+        ds_language = (language or "es").split("-")[0]
+
+        logger.info(
+            "Indexing publicacion %s [%s] — %d content(s)",
+            job.source_id,
+            pub_metadata["titulo"],
+            len(cms["contents"]),
+        )
 
         total_chunk_count = 0
         total_char_count = 0
@@ -875,6 +970,7 @@ class IndexingService:
                 select(DocumentSource).where(
                     DocumentSource.source_type == "content",
                     DocumentSource.source_id == cid,
+                    DocumentSource.language == ds_language,
                 )
             )
             doc_source = ds_result.scalar_one_or_none()
@@ -902,7 +998,9 @@ class IndexingService:
             # Split
             texts = self._splitter.split_documents(all_docs)
             if not texts:
-                logger.warning("Text splitting produced no chunks for content %s", cid)
+                logger.warning(
+                    "Text splitting produced no chunks for content %s", cid
+                )
                 continue
 
             # Embed and store
@@ -914,7 +1012,6 @@ class IndexingService:
             c_source_url = (
                 f"{self.settings.CMS_URL.rstrip('/')}/api/contents/{cid}"
             )
-            language = (doc_source.language if doc_source else "es") or "es"
 
             if doc_source is None:
                 doc_source = DocumentSource(
@@ -922,9 +1019,9 @@ class IndexingService:
                     source_id=cid,
                     source_url=c_source_url,
                     title=c_title,
-                    language=language,
+                    language=ds_language,
                     embedding_model_id=active_model.id if active_model else None,
-                    metadata_=c_metadata,
+                    metadata_={**c_metadata, "language": ds_language},
                 )
                 self.db.add(doc_source)
                 await self.db.flush()  # populate doc_source.id
@@ -935,7 +1032,7 @@ class IndexingService:
             doc_source.chunk_count = chunk_count
             doc_source.status = "indexed"
             doc_source.last_indexed_at = datetime.now(timezone.utc)
-            doc_source.metadata_ = c_metadata
+            doc_source.metadata_ = {**c_metadata, "language": ds_language}
             if active_model:
                 doc_source.embedding_model_id = active_model.id
 
@@ -946,7 +1043,7 @@ class IndexingService:
             await self._insert_document_chunks(
                 source_id=doc_source.id,
                 chunks_data=list(zip(embedding_ids, chunk_text_list)),
-                language=language,
+                language=ds_language,
             )
 
             total_chunk_count += chunk_count
@@ -959,12 +1056,11 @@ class IndexingService:
             select(DocumentSource).where(
                 DocumentSource.source_type == "publicacion",
                 DocumentSource.source_id == job.source_id,
+                DocumentSource.language == ds_language,
             )
         )
         pub_ds = pub_ds_result.scalar_one_or_none()
-        pub_source_url = (
-            f"{self.settings.CMS_URL.rstrip('/')}/api/publicaciones/{job.source_id}"
-        )
+        pub_source_url = f"{self.settings.CMS_URL.rstrip('/')}/api/publicaciones/{job.source_id}"
 
         if pub_ds is None:
             pub_ds = DocumentSource(
@@ -972,9 +1068,9 @@ class IndexingService:
                 source_id=job.source_id,
                 source_url=pub_source_url,
                 title=pub_metadata["titulo"],
-                language="es",
+                language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
-                metadata_=pub_metadata,
+                metadata_={**pub_metadata, "language": ds_language},
             )
             self.db.add(pub_ds)
             await self.db.flush()
@@ -985,7 +1081,7 @@ class IndexingService:
         pub_ds.content_hash = None  # not used for publicacion
         pub_ds.status = "indexed"
         pub_ds.last_indexed_at = datetime.now(timezone.utc)
-        pub_ds.metadata_ = pub_metadata
+        pub_ds.metadata_ = {**pub_metadata, "language": ds_language}
         if active_model:
             pub_ds.embedding_model_id = active_model.id
 
@@ -998,11 +1094,14 @@ class IndexingService:
         # Post-index: generate summary, update CMS contents
         try:
             all_text = "\n\n".join(all_combined_texts)
-            summary = await generate_summary(text=all_text, title=pub_metadata["titulo"])
+            summary = await generate_summary(
+                text=all_text, title=pub_metadata["titulo"]
+            )
 
             await self._update_cms_post_index(
                 job.source_id,
                 summary,
+                locale=language,
                 content_ids=[c["content_id"] for c in cms["contents"]],
             )
 
@@ -1022,6 +1121,7 @@ class IndexingService:
             select(DocumentSource).where(
                 DocumentSource.source_type == job.source_type,
                 DocumentSource.source_id == job.source_id,
+                DocumentSource.language == (job.language or "es").split("-")[0],
             )
         )
         doc_source = ds_result.scalar_one_or_none()
@@ -1033,13 +1133,22 @@ class IndexingService:
             )
             return
 
-        await self._delete_chunks(doc_source)
+        deleted_count = await self._delete_chunks(doc_source)
+        logger.info(
+            "Deleted chunks for %s/%s (%d chunk(s) removed)",
+            job.source_type,
+            job.source_id,
+            deleted_count,
+        )
         doc_source.status = "archived"
         doc_source.chunk_count = 0
         await self.db.flush()
 
-    async def _delete_chunks(self, doc_source: DocumentSource) -> None:
-        """Remove existing embeddings from PGVector + DocumentChunk shadow rows."""
+    async def _delete_chunks(self, doc_source: DocumentSource) -> int:
+        """Remove existing embeddings from PGVector + DocumentChunk shadow rows.
+
+        Returns the number of chunks deleted.
+        """
         chunk_result = await self.db.execute(
             select(DocumentChunk.id).where(
                 DocumentChunk.document_source_id == doc_source.id
@@ -1054,6 +1163,7 @@ class IndexingService:
                 )
             )
             await self.db.flush()
+        return len(chunk_ids)
 
     async def _insert_document_chunks(
         self,
@@ -1092,6 +1202,7 @@ class IndexingService:
         self,
         source_id: str,
         summary: str,
+        locale: str,
         content_ids: Optional[list[str]] = None,
     ) -> None:
         """
@@ -1099,6 +1210,8 @@ class IndexingService:
 
         For a content source, updates the entry itself.
         For a publicacion source, updates each related content via content_ids.
+        The locale is appended as a query parameter so CMS updates the correct
+        localised version of the entry.
         """
         ids_to_update = content_ids if content_ids else [source_id]
         base = self.settings.CMS_URL.rstrip("/")
@@ -1114,10 +1227,14 @@ class IndexingService:
         }
         async with httpx.AsyncClient(timeout=30) as client:
             for cid in ids_to_update:
-                url = f"{base}/api/contents/{cid}"
+                url = f"{base}/api/contents/{cid}?locale={locale}"
                 r = await client.put(url, headers=headers, json=payload)
                 r.raise_for_status()
-                logger.info("CMS content %s marked as indexed with summary", cid)
+                logger.info(
+                    "CMS content %s [%s] marked as indexed with summary",
+                    cid,
+                    locale,
+                )
 
     async def _get_active_embedding_model(self) -> Optional[EmbeddingModel]:
         if self._active_embedding_model is not None:

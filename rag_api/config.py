@@ -93,9 +93,12 @@ class Settings(BaseSettings):
     # Seconds after indexing during which a new enqueue is silently dropped.
     # Prevents the post-index CMS update (indexed_at/resumen) from triggering
     # an infinite webhook → re-index loop.
-    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(120)
+    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(3600)
     # Dimensions of the active embedding model (text-embedding-3-small = 1536)
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
+
+    # Logging
+    LOG_LEVEL: str = Field("INFO")
 
     # Auth
     OVERRIDE_AUTH_DISABLED: Optional[bool] = Field(default=None)
