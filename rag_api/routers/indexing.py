@@ -83,7 +83,7 @@ async def cms_webhook(
         source_type = "document"
 
     # Only index supported content types ()
-    _SUPPORTED_CMS_MODELS_INDEXABLE = {"content", "publicacion"}
+    _SUPPORTED_CMS_MODELS_INDEXABLE = {"content"}
     if source_type not in _SUPPORTED_CMS_MODELS_INDEXABLE:
         logger.debug("Webhook source_type '%s' not supported — skipping", source_type)
         return {
