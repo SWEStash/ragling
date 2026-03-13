@@ -708,6 +708,8 @@ class IndexingService:
         ):
             logger.info("Skipping unchanged content %s — running post-index update", job.source_id)
             job.document_source_id = doc_source.id
+            doc_source.last_indexed_at = datetime.now(timezone.utc)
+            await self.db.commit()
             try:
                 existing_summary = (doc_source.metadata_ or {}).get("summary", "")
                 await self._update_cms_post_index(
