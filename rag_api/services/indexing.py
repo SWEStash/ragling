@@ -311,7 +311,6 @@ async def fetch_cms_content(
     return {"sources": sources, "metadata": metadata}
 
 
-
 async def _fetch_web_page(url: str) -> list[Document]:
     """
     Fetch an external web page with httpx and extract visible text via BeautifulSoup.
@@ -455,20 +454,20 @@ class IndexingService:
     ) -> Optional[IndexingQueue]:
         """
         Create a new IndexingQueue job. Returns None (without creating a job) when:
-        - a pending job for the same (source_type, source_id, language) already exists, or
+        - a pending|processing job for the same (source_type, source_id, language) already exists, or
         - the source was indexed within the cooldown window (unless skip_cooldown=True).
 
         skip_cooldown should be True for deliberate manual enqueues so the cooldown
         does not block them; leave False (default) for webhook-triggered enqueues to
         prevent the post-index CMS write-back from looping.
         """
-        # Avoid duplicate pending jobs for the same source + locale
+        # Avoid duplicate pending|processing jobs for the same source + locale
         existing = await self.db.execute(
             select(IndexingQueue).where(
                 IndexingQueue.source_type == source_type,
                 IndexingQueue.source_id == source_id,
                 IndexingQueue.language == language,
-                IndexingQueue.status == "pending",
+                IndexingQueue.status.in_(["pending", "processing"]),
             )
         )
         existing_job = existing.scalar_one_or_none()
@@ -706,7 +705,10 @@ class IndexingService:
                 active_model is None or doc_source.embedding_model_id == active_model.id
             )
         ):
-            logger.info("Skipping unchanged content %s — running post-index update", job.source_id)
+            logger.info(
+                "Skipping unchanged content %s — running post-index update",
+                job.source_id,
+            )
             job.document_source_id = doc_source.id
             doc_source.last_indexed_at = datetime.now(timezone.utc)
             await self.db.commit()

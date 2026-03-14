@@ -12,7 +12,7 @@ from rag_api.routers.base import api_router
 settings = get_settings()
 
 logging.basicConfig(
-    level="INFO" if settings.IS_PRODUCTION else "DEBUG",
+    level="INFO" if settings.IS_PRODUCTION else settings.LOG_LEVEL,
     format="%(levelname)-8s %(asctime)s [%(name)s]: %(message)s",
 )
 
@@ -76,6 +76,6 @@ if __name__ == "__main__":
         "__main__:app",
         host="0.0.0.0",
         port=settings.API_PORT,
-        log_level="info" if settings.IS_PRODUCTION else "debug",
+        log_level="info" if settings.IS_PRODUCTION else settings.LOG_LEVEL,
         reload=True,
     )

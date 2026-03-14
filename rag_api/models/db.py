@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -340,7 +341,12 @@ class Feedback(Base):
     """
 
     __tablename__ = "feedback"
-    __table_args__ = (Index("ix_feedback_thread_id", "thread_id"),)
+    __table_args__ = (
+        Index("ix_feedback_thread_id", "thread_id"),
+        CheckConstraint(
+            "feedback_scope IN ('message', 'conversation')", name="ck_feedback_scope"
+        ),
+    )
 
     id: Mapped[uuid4] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
@@ -350,7 +356,10 @@ class Feedback(Base):
     trace_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     score: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 0=down, 1=up
     comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    langfuse_score_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ext_score_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    feedback_scope: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="message"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

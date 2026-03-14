@@ -68,10 +68,10 @@ class Settings(BaseSettings):
     # AI_SERVICE_CHAT_MODEL_VERSION: str
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
     # AI_SERVICE_EMBEDDING_API_VERSION: str
-    # Langfuse config
-    LANGFUSE_PUBLIC_KEY: str
-    LANGFUSE_SECRET_KEY: str
-    LANGFUSE_HOST: str
+    # Langfuse config (all optional — NullBackend is used when unset)
+    LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
+    LANGFUSE_SECRET_KEY: Optional[str] = Field(None)
+    LANGFUSE_HOST: Optional[str] = Field(None)
     # CMS config
     CMS_URL: str
     CMS_API_TOKEN: str

@@ -524,6 +524,47 @@ class TestFeedbackPersistence:
 
         assert feedback.trace_id == "trace-12345"
 
+    async def test_feedback_scope_defaults_to_message(self, db_session):
+        """feedback_scope defaults to 'message' when not explicitly set."""
+        feedback = Feedback(
+            message_id="msg-scope-01",
+            thread_id="thread-scope",
+            score=1,
+        )
+        db_session.add(feedback)
+        await db_session.flush()
+        await db_session.refresh(feedback)
+
+        assert feedback.feedback_scope == "message"
+
+    async def test_feedback_scope_conversation(self, db_session):
+        """feedback_scope='conversation' is persisted correctly."""
+        feedback = Feedback(
+            message_id="msg-scope-02",
+            thread_id="thread-scope",
+            score=0,
+            feedback_scope="conversation",
+        )
+        db_session.add(feedback)
+        await db_session.flush()
+        await db_session.refresh(feedback)
+
+        assert feedback.feedback_scope == "conversation"
+
+    async def test_feedback_ext_score_id_persists(self, db_session):
+        """ext_score_id is stored and retrievable."""
+        feedback = Feedback(
+            message_id="msg-ext-01",
+            thread_id="thread-ext",
+            score=1,
+            ext_score_id="score-abc-123",
+        )
+        db_session.add(feedback)
+        await db_session.flush()
+        await db_session.refresh(feedback)
+
+        assert feedback.ext_score_id == "score-abc-123"
+
     async def test_feedback_router_create_and_idempotent_update(self, db_session):
         """
         Calling the feedback router endpoint twice with the same message_id

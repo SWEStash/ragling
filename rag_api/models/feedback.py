@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, field_validator
@@ -16,6 +16,7 @@ class FeedbackInput(BaseModel):
     trace_id: Optional[str] = None
     score: int  # 0 = thumbs down, 1 = thumbs up
     comment: Optional[str] = None
+    feedback_scope: Literal["message", "conversation"] = "message"
 
     @field_validator("score")
     @classmethod
@@ -31,6 +32,7 @@ class FeedbackResponse(BaseModel):
     thread_id: str
     score: int
     comment: Optional[str]
+    feedback_scope: str
     created_at: datetime
 
     model_config = {"from_attributes": True}
