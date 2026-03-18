@@ -99,12 +99,14 @@ async def lifespan(app: FastAPI):
     app.state.assistant = RAGAssistant(
         vector_store=vector_store,
         chat_model=chat_model,
+        db_session_factory=AsyncSessionDB,
         checkpointer=checkpointer,
         store=store,
         callback_handler=CallbackHandler(),
         score_threshold=settings.RAG_THRESHOLD_SCORE,
         assistant_name=settings.RAG_ASSISTANT_NAME,
-        db_session_factory=AsyncSessionDB,
+        bm25_min_score=settings.RAG_BM25_MIN_SCORE,
+        final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
         generate_prompt_name=settings.RAG_GENERATE_PROMPT_NAME,
     )

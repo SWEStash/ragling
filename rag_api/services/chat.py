@@ -1,22 +1,56 @@
+import re
 from typing import Annotated, Optional
 from uuid import uuid4
 
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import tool
 from langchain_core.vectorstores import VectorStore
 from langchain_openai.chat_models.base import BaseChatModel
 from langfuse import Langfuse
+from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.prebuilt.tool_node import ToolNode, tools_condition
 from langgraph.store.base import BaseStore
+from langgraph.types import Send
+from nltk.stem import SnowballStemmer
 from pydantic import AnyUrl
+from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from rag_api.models.chat import RetrievalTrace, ScoredDocument
+
+# Stemmer for Python-side BM25 tokenization (Stage 2).
+# NOTE: websearch_to_tsquery('spanish', ...) applies PostgreSQL's Spanish FTS config
+# to preprocess the query in Stage 1 (DB filter). However, Stage 2 BM25 operates on
+# raw page_content strings and the raw query — PostgreSQL's preprocessing never touches
+# these. Without a matching Python stemmer, a document retrieved by FTS via a stemmed
+# match (e.g. query "cortar" → FTS finds "cortando") would receive a BM25 score of 0
+# because "cortar" ≠ "cortando" as raw tokens. Using the same Snowball Spanish stemmer
+# that PostgreSQL's 'spanish' config uses ensures consistent token forms across both stages.
+# SnowballStemmer requires no corpus download.
+_es_stemmer = SnowballStemmer("spanish")
+
+
+def _tokenize_spanish(text: str) -> list[str]:
+    """
+    Tokenize raw text for BM25 scoring (Stage 2 of _bm25_search).
+
+    Applies the same preprocessing as PostgreSQL's Spanish FTS config:
+    lowercase, word-boundary split, Snowball stem. This ensures token forms
+    are consistent between the corpus (raw page_content) and the query, so
+    BM25 can correctly measure term frequency across morphological variants.
+
+    Stopword removal is intentionally skipped — stopwords appear in nearly all
+    documents and receive naturally low IDF weight in BM25.
+    """
+    tokens = re.findall(r"\b\w+\b", text.lower())
+    return [_es_stemmer.stem(t) for t in tokens]
+
 
 # ---------------------------------------------------------------------------
 # Fallback system prompt for the generate node.
@@ -30,10 +64,14 @@ _GENERATE_SYSTEM_PROMPT = (
     "You are a helpful assistant for question-answering tasks. "
     "Use the following pieces of retrieved context to answer the question. "
     "If you don't know the answer, just say that you don't know and ask them  "
-    "if they wish to rephrase the question or ask another one. "
+    "if they wish to paraphrase the question or ask another one. "
     "If you need more context, ask for it."
     "\n\n{{context}}"
 )
+
+# ---------------------------------------------------------------------------
+# Helper functions for the RAGAssistant graph
+# ---------------------------------------------------------------------------
 
 
 def _sanitize_messages(messages: list) -> list:
@@ -67,11 +105,26 @@ def _sanitize_messages(messages: list) -> list:
     return result
 
 
+# ----------------------------------------------------------------------------
+# Reducers for assistant state management
+# ----------------------------------------------------------------------------
+
+
 def _merge_context_dicts(
     existing: dict[str, list[Document]], new: dict[str, list[Document]]
 ) -> dict[str, list[Document]]:
     """Merge per-turn context dicts, preserving all message-keyed entries."""
     return {**existing, **new}
+
+
+def _list_add(existing: list | None, new: list | None) -> list:
+    """Reducer: handles None initial state, accumulates across turns (used for traces)."""
+    return (existing or []) + (new or [])
+
+
+def _last_value(existing, new):
+    """Reducer: always replaces with the new value (used for per-turn accumulators)."""
+    return new
 
 
 # ---------------------------------------------------------------------------
@@ -92,18 +145,26 @@ class RAGAssistant:
         # Maps each AI message ID to the documents retrieved for that turn.
         # The reducer merges entries across turns without losing history.
         context_index: Annotated[dict[str, list[Document]], _merge_context_dicts]
+        # Per-turn accumulators written by dense/sparse nodes; replaced each turn.
+        _dense_results: Annotated[list[tuple[Document, float]], _last_value]
+        _sparse_results: Annotated[list[tuple[Document, float]], _last_value]
+        # Persistent retrieval trace accumulating across all conversation turns.
+        retrieval_traces: Annotated[list[RetrievalTrace], _list_add]
 
     def __init__(
         self,
         vector_store: VectorStore,
         chat_model: BaseChatModel,
+        db_session_factory: async_sessionmaker,
         checkpointer: Optional[BaseCheckpointSaver] = None,
         store: Optional[BaseStore] = None,
         callback_handler=None,
         score_threshold: float = 0.5,
         assistant_name: str = "Asistente",
-        db_session_factory: Optional[async_sessionmaker] = None,
         retrieval_k: int = 10,
+        bm25_candidate_multiplier: int = 5,
+        bm25_min_score: float = 0.0,
+        final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
         generate_prompt_name: str = "rag-generate",
     ):
@@ -113,23 +174,29 @@ class RAGAssistant:
         Args:
             vector_store (VectorStore): The vector store for document retrieval.
             chat_model (BaseChatModel): The chat model for generating responses.
-            callback_handler (Optional[CallbackHandler], optional): The callback handler for tracing. Defaults to None.
-            score_threshold (float, optional): The score threshold for document retrieval. Defaults to 0.5.
+            db_session_factory (async_sessionmaker): Async session factory for BM25 queries. Always required — hybrid search always runs.
+            callback_handler (optional): The callback handler for tracing. Defaults to None.
+            score_threshold (float, optional): The score threshold for dense retrieval. Defaults to 0.5.
             assistant_name (str, optional): The assistant's name used in the system prompt. Defaults to "Asistente".
-            db_session_factory (Optional[async_sessionmaker], optional): Async session factory for BM25 queries. When provided, hybrid search is enabled.
             retrieval_k (int, optional): Number of candidates to fetch from each retriever before fusion. Defaults to 10.
-            langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. When provided, the generate node fetches the prompt by name from Langfuse, enabling versioning and evaluation. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
+            bm25_candidate_multiplier (int, optional): Controls the broadening factor for BM25 candidate retrieval. Defaults to 5.
+            bm25_min_score (float, optional): Minimum BM25 score for sparse results to participate in RRF. Defaults to 0.0 (no filter).
+            final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
+            langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
             generate_prompt_name (str, optional): Name of the Langfuse text prompt used by the generate node. Defaults to "rag-generate".
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
+        self.db_session_factory = db_session_factory
         self.checkpointer = checkpointer if checkpointer is not None else MemorySaver()
         self.store = store
         self.callback_handler = callback_handler
         self.score_threshold = score_threshold
         self.assistant_name = assistant_name
-        self.db_session_factory = db_session_factory
         self.retrieval_k = retrieval_k
+        self.bm25_candidate_multiplier = bm25_candidate_multiplier
+        self.bm25_min_score = bm25_min_score
+        self.final_k = final_k
         self.langfuse_client = langfuse_client
         self.generate_prompt_name = generate_prompt_name
         self.graph = self._create_assistant()
@@ -137,6 +204,14 @@ class RAGAssistant:
     def _create_assistant(self):
         """
         Create the assistant's state graph.
+
+        Graph topology:
+            query_or_respond
+              → [no tool_calls] → END
+              → [tool_calls]   → route_to_retrieval (fan-out via Send)
+                                     ├─ dense_retrieve
+                                     └─ sparse_retrieve
+                                     (fan-in) rank_filter → generate → END
 
         Returns:
             CompiledStateGraph: The compiled state graph of the assistant.
@@ -146,42 +221,17 @@ class RAGAssistant:
         async def retrieve(query: str):
             """
             Retrieve documents from the database based on the query.
-            Uses hybrid BM25 + vector search with Reciprocal Rank Fusion when a
-            db_session_factory is available, otherwise falls back to vector-only search.
+            Uses hybrid BM25 + vector search with Reciprocal Rank Fusion.
 
             Args:
                 query (str): The query string.
-
-            Returns:
-                tuple: Serialized documents and the list of retrieved documents.
             """
-            vector_results = (
-                await self.vector_store.asimilarity_search_with_relevance_scores(
-                    query, k=self.retrieval_k, score_threshold=self.score_threshold
-                )
-            )
-
-            if self.db_session_factory is not None:
-                bm25_results = await self._bm25_search(query, k=self.retrieval_k)
-                retrieved_docs = self._rrf_fusion(vector_results, bm25_results)
-            else:
-                retrieved_docs = [doc for doc, _ in vector_results]
-
-            serialized = "\n\n".join(
-                (f"Source: {doc.metadata}\nContent: {doc.page_content}")
-                for doc in retrieved_docs
-            )
-            return serialized, retrieved_docs
+            # Schema-only — execution is intercepted by route_to_retrieval.
+            return "", []  # pragma: no cover
 
         async def query_or_respond(state: RAGAssistant.State):
             """
             Generate tool call for retrieval or respond if there is enough context.
-
-            Args:
-                state (RAGAssistant.State): The current state of the assistant.
-
-            Returns:
-                dict: The response messages.
             """
             llm_with_tools = self.chat_model.bind_tools([retrieve])
             response = await llm_with_tools.ainvoke(
@@ -193,6 +243,80 @@ class RAGAssistant:
                 + _sanitize_messages(state["messages"])
             )
             return {"messages": [response]}
+
+        async def dense_retrieve(state: RAGAssistant.State):
+            """Run dense (vector) search and store scored results in state."""
+            query = state["messages"][-1].tool_calls[0]["args"]["query"]
+            results = await self.vector_store.asimilarity_search_with_relevance_scores(
+                query, k=self.retrieval_k, score_threshold=self.score_threshold
+            )
+            return {"_dense_results": results}
+
+        async def sparse_retrieve(state: RAGAssistant.State):
+            """Run sparse (BM25) search, apply min-score filter, store in state."""
+            query = state["messages"][-1].tool_calls[0]["args"]["query"]
+            raw = await self._bm25_search(query, k=self.retrieval_k)
+            filtered = [
+                (doc, score) for doc, score in raw if score >= self.bm25_min_score
+            ]
+            return {"_sparse_results": filtered}
+
+        async def rank_filter(state: RAGAssistant.State):
+            """Fuse dense + sparse results with RRF, emit ToolMessage and RetrievalTrace."""
+            last_tool_call = state["messages"][-1].tool_calls[0]
+            query = last_tool_call["args"]["query"]
+            tool_call_id = last_tool_call["id"]
+            dense = state.get("_dense_results") or []
+            sparse = state.get("_sparse_results") or []
+
+            fused: list[tuple[Document, float]] = self._rrf_fusion(
+                dense, sparse, top_k=self.final_k
+            )
+            docs = [doc for doc, _ in fused]
+
+            serialized = "\n\n".join(
+                f"Source: {doc.metadata}\nContent: {doc.page_content}" for doc in docs
+            )
+            tool_message = ToolMessage(
+                content=serialized, tool_call_id=tool_call_id, artifact=docs
+            )
+
+            trace = RetrievalTrace(
+                query=query,
+                dense_results=[
+                    ScoredDocument(
+                        doc_id=d.id,
+                        page_content=d.page_content,
+                        metadata=d.metadata,
+                        score=s,
+                    )
+                    for d, s in dense
+                ],
+                sparse_results=[
+                    ScoredDocument(
+                        doc_id=d.id,
+                        page_content=d.page_content,
+                        metadata=d.metadata,
+                        score=s,
+                    )
+                    for d, s in sparse
+                ],
+                fused_results=[
+                    ScoredDocument(
+                        doc_id=d.id,
+                        page_content=d.page_content,
+                        metadata=d.metadata,
+                        score=s,
+                    )
+                    for d, s in fused
+                ],
+            )
+            return {
+                "messages": [tool_message],
+                "retrieval_traces": [trace],
+                "_dense_results": [],
+                "_sparse_results": [],
+            }
 
         async def generate(state: MessagesState, config: RunnableConfig):
             """
@@ -266,39 +390,63 @@ class RAGAssistant:
                 context.extend(tool_message.artifact)
             return {"messages": [response], "context_index": {response.id: context}}
 
+        def route_to_retrieval(state: RAGAssistant.State):
+            """Fan out to dense and sparse retrieval nodes when a tool call is present."""
+            last = state["messages"][-1]
+            if last.type == "ai" and getattr(last, "tool_calls", None):
+                return [Send("dense_retrieve", state), Send("sparse_retrieve", state)]
+            return END
+
         # Graph building
         graph_builder = StateGraph(RAGAssistant.State)
         graph_builder.add_node(query_or_respond)
-        tools_node = ToolNode([retrieve], name="retriever_tools")
-        graph_builder.add_node(tools_node)
+        graph_builder.add_node(dense_retrieve)
+        graph_builder.add_node(sparse_retrieve)
+        graph_builder.add_node(rank_filter)
         graph_builder.add_node(generate)
 
         graph_builder.set_entry_point("query_or_respond")
 
-        graph_builder.add_conditional_edges(
-            "query_or_respond",
-            tools_condition,
-            {END: END, "tools": "retriever_tools"},
-        )
-        graph_builder.add_edge("retriever_tools", "generate")
+        graph_builder.add_conditional_edges("query_or_respond", route_to_retrieval)
+        graph_builder.add_edge("dense_retrieve", "rank_filter")
+        graph_builder.add_edge("sparse_retrieve", "rank_filter")
+        graph_builder.add_edge("rank_filter", "generate")
         graph_builder.add_edge("generate", END)
 
         return graph_builder.compile(checkpointer=self.checkpointer, store=self.store)
 
-    async def _bm25_search(self, query: str, k: int) -> list[Document]:
+    async def _bm25_search(self, query: str, k: int) -> list[tuple[Document, float]]:
         """
-        Full-text search against the document_chunks shadow table using PostgreSQL tsvector.
+        Two-stage approximate BM25 search.
 
-        Joins the v2 documents table to reconstruct Document objects so the result
-        format is identical to vector search output.
+        Stage 1 — Candidate retrieval (PostgreSQL FTS):
+            Uses websearch_to_tsquery with OR logic so documents matching ANY query
+            term are included as candidates. The 'spanish' FTS config applies the
+            same Snowball stemmer used when building content_tsv, ensuring stemmed
+            query forms match stemmed document tokens. Fetches k * bm25_candidate_multiplier
+            candidates to give BM25 a broad pool to rerank.
+
+        Stage 2 — BM25 reranking (Python):
+            Applies Okapi BM25 over the candidate set. Tokenization uses the same
+            Snowball Spanish stemmer as PostgreSQL so token forms are consistent.
+            NOTE: IDF is approximated over this candidate set, not the full corpus.
+            This is acceptable at the expected corpus scale of hundreds–low thousands
+            of chunks. For true corpus-wide BM25, a dedicated search engine or the
+            ParadeDB pg_search extension would be required.
 
         Args:
             query (str): The user query.
-            k (int): Maximum number of results to return.
+            k (int): Maximum number of results to return after reranking.
 
         Returns:
-            list[Document]: Documents ordered by BM25 rank (descending).
+            list[tuple[Document, float]]: Top-k BM25-reranked (document, score) pairs.
         """
+        # Stage 1: build an OR tsquery so partial matches are included.
+        # websearch_to_tsquery handles special characters safely and applies
+        # the 'spanish' FTS config (lowercasing + Snowball stem) to each word.
+        words = query.strip().split()
+        or_query = " OR ".join(words)  # e.g. "árboles modelo" → "árboles OR modelo"
+
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,
@@ -306,29 +454,50 @@ class RAGAssistant:
                 d.langchain_metadata  AS metadata
             FROM {self.vector_store.get_table_name()} d
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
-            WHERE dc.content_tsv @@ plainto_tsquery('spanish', :query)
-            ORDER BY ts_rank_cd(dc.content_tsv, plainto_tsquery('spanish', :query)) DESC
-            LIMIT :k
+            WHERE dc.content_tsv @@ websearch_to_tsquery('spanish', :or_query)
+            LIMIT :candidates
         """)
+
         async with self.db_session_factory() as session:
             result = await session.execute(
                 sql,
-                {"query": query, "k": k},
+                {
+                    "or_query": or_query,
+                    "candidates": k * self.bm25_candidate_multiplier,
+                },
             )
             rows = result.fetchall()
+
+        if not rows:
+            return []
+
+        # Stage 2: BM25 reranking over the candidate set.
+        # Tokenize corpus and query with the same Snowball stemmer used by PostgreSQL
+        # so token forms are consistent across both sides.
+        tokenized_corpus = [_tokenize_spanish(row.page_content) for row in rows]
+        bm25 = BM25Okapi(tokenized_corpus)
+        scores = bm25.get_scores(_tokenize_spanish(query))
+
+        scored = sorted(zip(rows, scores), key=lambda x: x[1], reverse=True)
         return [
-            Document(
-                page_content=row.page_content, metadata=row.metadata or {}, id=row.id
+            (
+                Document(
+                    page_content=row.page_content,
+                    metadata=row.metadata or {},
+                    id=row.id,
+                ),
+                float(score),
             )
-            for row in rows
+            for row, score in scored[:k]
         ]
 
     @staticmethod
     def _rrf_fusion(
         vector_results: list[tuple[Document, float]],
-        bm25_results: list[Document],
+        bm25_results: list[tuple[Document, float]],
         rrf_k: int = 60,
-    ) -> list[Document]:
+        top_k: int | None = None,
+    ) -> list[tuple[Document, float]]:
         """
         Merge two ranked document lists using Reciprocal Rank Fusion (RRF).
 
@@ -337,11 +506,13 @@ class RAGAssistant:
 
         Args:
             vector_results: Ranked (Document, similarity_score) pairs from vector search.
-            bm25_results: Ranked Documents from BM25 search.
+            bm25_results: Ranked (Document, bm25_score) pairs from BM25 search.
             rrf_k (int): RRF smoothing constant (default 60).
+            top_k (int | None): Cap on returned documents. None returns all.
 
         Returns:
-            list[Document]: Deduplicated, fused-score-sorted documents.
+            list[tuple[Document, float]]: Deduplicated (document, rrf_score) pairs,
+                sorted descending by RRF score, capped at top_k.
         """
         docs_by_id: dict[str, Document] = {}
         rrf_scores: dict[str, float] = {}
@@ -351,14 +522,16 @@ class RAGAssistant:
             docs_by_id[doc_id] = doc
             rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + 1.0 / (rrf_k + rank + 1)
 
-        for rank, doc in enumerate(bm25_results):
+        for rank, (doc, _) in enumerate(bm25_results):
             doc_id = doc.id or f"b_{rank}"
             if doc_id not in docs_by_id:
                 docs_by_id[doc_id] = doc
             rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + 1.0 / (rrf_k + rank + 1)
 
         sorted_ids = sorted(rrf_scores, key=rrf_scores.__getitem__, reverse=True)
-        return [docs_by_id[doc_id] for doc_id in sorted_ids]
+        return [(docs_by_id[doc_id], rrf_scores[doc_id]) for doc_id in sorted_ids][
+            :top_k
+        ]
 
     async def invoke(self, message: str, config: RunnableConfig | None = None):
         """
@@ -521,6 +694,7 @@ class ChatSession:
                 # "user_id": 1234,
             }
         }
+        self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
             self.graph_config["callbacks"] = [self.assistant.callback_handler]
             self.graph_config["metadata"] = {
@@ -606,7 +780,9 @@ class ChatSession:
         Returns:
             list[AnyUrl]: The list of document sources.
         """
-        context = await self.assistant.get_context(self.graph_config, message_id=message_id)
+        context = await self.assistant.get_context(
+            self.graph_config, message_id=message_id
+        )
         return list(set([doc.metadata["source"] for doc in context]))
 
     def reset(self):

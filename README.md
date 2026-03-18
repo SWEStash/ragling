@@ -67,6 +67,9 @@ Edit `.env` with the real values:
 | `POSTGRES_DB` | Database name |
 | `BACKEND_CORS_ORIGINS` | JSON list of allowed CORS origins |
 | `API_PORT` | API port (default: `8000`) |
+| `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
+| `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.0`, no filter) |
+| `RAG_FINAL_K` | Max documents passed to the LLM after RRF fusion (default: `5`) |
 | `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
 | `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
 | `TRUSTED_SERVICE_KEY` | Static service key for the Trusted service (generate with `openssl rand -hex 32`) |
@@ -357,7 +360,9 @@ Download the installer from [UB Mannheim Tesseract](https://github.com/UB-Mannhe
 ```bash
 ENV="production"          # Hides OpenAPI docs
 BACKEND_CORS_ORIGINS='["https://your-domain.com"]'
-RAG_THRESHOLD_SCORE=0.5   # Relevance threshold for retrieval
+RAG_THRESHOLD_SCORE=0.5   # Cosine similarity threshold for dense retrieval
+RAG_BM25_MIN_SCORE=0.0    # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
+RAG_FINAL_K=5             # Max documents passed to the LLM after RRF fusion
 ```
 
 ### Start without auto-reload

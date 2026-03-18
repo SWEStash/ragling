@@ -44,12 +44,12 @@ class LangfuseBackend:
         comment: Optional[str],
         idempotency_key: str,
     ) -> Optional[str]:
-        self._lf.score(
+        self._lf.create_score(
             trace_id=trace_id,
             name="user-feedback",
             value=float(score),
             comment=comment,
-            id=idempotency_key,
+            score_id=idempotency_key,
         )
         self._lf.flush()
         return idempotency_key

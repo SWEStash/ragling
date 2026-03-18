@@ -78,12 +78,13 @@ def _setup_direct_answer(mock_chat_model, content="Hello"):
 
 
 @pytest.fixture
-def rag_assistant(mock_vector_store, mock_chat_model):
+def rag_assistant(mock_vector_store, mock_chat_model, mock_db_session_factory):
     from rag_api.services.chat import RAGAssistant
 
     return RAGAssistant(
         vector_store=mock_vector_store,
         chat_model=mock_chat_model,
+        db_session_factory=mock_db_session_factory,
         callback_handler=None,
         score_threshold=0.3,
     )
@@ -141,7 +142,14 @@ class TestSanitizeMessages:
         ai_msg = AIMessage(
             content="",
             id="ai-tc-1",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_1", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q"},
+                    "id": "call_1",
+                    "type": "tool_call",
+                }
+            ],
         )
         tool_msg = ToolMessage(content="docs", tool_call_id="call_1", id="tm-1")
         result = self.sanitize([ai_msg, tool_msg])
@@ -153,8 +161,18 @@ class TestSanitizeMessages:
             content="",
             id="ai-tc-2",
             tool_calls=[
-                {"name": "retrieve", "args": {"query": "q1"}, "id": "call_A", "type": "tool_call"},
-                {"name": "retrieve", "args": {"query": "q2"}, "id": "call_B", "type": "tool_call"},
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q1"},
+                    "id": "call_A",
+                    "type": "tool_call",
+                },
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q2"},
+                    "id": "call_B",
+                    "type": "tool_call",
+                },
             ],
         )
         tm_a = ToolMessage(content="docs_a", tool_call_id="call_A", id="tm-a")
@@ -168,9 +186,18 @@ class TestSanitizeMessages:
         ai_tc = AIMessage(
             content="",
             id="ai-tc-3",
-            tool_calls=[{"name": "retrieve", "args": {"query": "networks"}, "id": "call_X", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "networks"},
+                    "id": "call_X",
+                    "type": "tool_call",
+                }
+            ],
         )
-        tool_resp = ToolMessage(content="Kernel...", tool_call_id="call_X", id="tm-x")
+        tool_resp = ToolMessage(
+            content="Kernel...", tool_call_id="call_X", id="tm-x"
+        )
         ai_final = AIMessage(content="Hay kernel.", id="ai-final-3")
         msgs = [human, ai_tc, tool_resp, ai_final]
         assert self.sanitize(msgs) == msgs
@@ -184,7 +211,14 @@ class TestSanitizeMessages:
         ai_msg = AIMessage(
             content="",
             id="ai-orphan-1",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_orphan", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q"},
+                    "id": "call_orphan",
+                    "type": "tool_call",
+                }
+            ],
         )
         result = self.sanitize([ai_msg])
         assert result == []
@@ -194,7 +228,14 @@ class TestSanitizeMessages:
         ai_orphan = AIMessage(
             content="",
             id="ai-orphan-2",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_orph2", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q"},
+                    "id": "call_orph2",
+                    "type": "tool_call",
+                }
+            ],
         )
         human_follow = HumanMessage(content="next question")
         result = self.sanitize([ai_orphan, human_follow])
@@ -207,11 +248,23 @@ class TestSanitizeMessages:
             content="",
             id="ai-partial",
             tool_calls=[
-                {"name": "retrieve", "args": {"query": "q1"}, "id": "call_P1", "type": "tool_call"},
-                {"name": "retrieve", "args": {"query": "q2"}, "id": "call_P2", "type": "tool_call"},
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q1"},
+                    "id": "call_P1",
+                    "type": "tool_call",
+                },
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q2"},
+                    "id": "call_P2",
+                    "type": "tool_call",
+                },
             ],
         )
-        partial_tool = ToolMessage(content="only one", tool_call_id="call_P1", id="tm-p1")
+        partial_tool = ToolMessage(
+            content="only one", tool_call_id="call_P1", id="tm-p1"
+        )
         # call_P2 has no ToolMessage response
         result = self.sanitize([ai_msg, partial_tool])
         assert result == []
@@ -224,7 +277,14 @@ class TestSanitizeMessages:
         ai_orphan = AIMessage(
             content="",
             id="ai-orphan-mid",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q"}, "id": "call_mid", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q"},
+                    "id": "call_mid",
+                    "type": "tool_call",
+                }
+            ],
         )
         human3 = HumanMessage(content="third question")
         result = self.sanitize([human1, ai_direct, human2, ai_orphan, human3])
@@ -240,7 +300,14 @@ class TestSanitizeMessages:
         ai_tc1 = AIMessage(
             content="",
             id="ai-tc-ok",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q1"}, "id": "call_ok", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q1"},
+                    "id": "call_ok",
+                    "type": "tool_call",
+                }
+            ],
         )
         tm1 = ToolMessage(content="docs_ok", tool_call_id="call_ok", id="tm-ok")
         ai_final1 = AIMessage(content="Answer 1.", id="ai-ok-final")
@@ -249,7 +316,14 @@ class TestSanitizeMessages:
         ai_tc2 = AIMessage(
             content="",
             id="ai-tc-bad",
-            tool_calls=[{"name": "retrieve", "args": {"query": "q2"}, "id": "call_bad", "type": "tool_call"}],
+            tool_calls=[
+                {
+                    "name": "retrieve",
+                    "args": {"query": "q2"},
+                    "id": "call_bad",
+                    "type": "tool_call",
+                }
+            ],
         )
         # No ToolMessage for call_bad
 
@@ -412,17 +486,38 @@ class TestGeneratePrompt:
         assert len(human_msgs) == 2
 
     async def test_context_from_empty_retrieval_is_empty_string(
-        self, rag_assistant, mock_chat_model, mock_vector_store
+        self, mock_vector_store, mock_chat_model
     ):
-        """When retrieval returns no docs, the context portion of the system
-        message should be empty (no placeholder text injected)."""
+        """When both dense and sparse retrieval return no docs, the context
+        portion of the system message should be empty (no placeholder injected)."""
+        from unittest.mock import AsyncMock, MagicMock
+
+        from rag_api.services.chat import RAGAssistant
+
         mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
             return_value=[]
+        )
+        # Empty BM25 factory
+        mock_result = MagicMock()
+        mock_result.fetchall.return_value = []
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_cm = AsyncMock()
+        mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_cm.__aexit__ = AsyncMock(return_value=False)
+        empty_factory = MagicMock()
+        empty_factory.return_value = mock_cm
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            db_session_factory=empty_factory,
+            score_threshold=0.3,
         )
         _setup_retrieval_path(mock_chat_model, final_answer="I do not know.")
         config = {"configurable": {"thread_id": "gen-empty-ctx"}}
 
-        await rag_assistant.invoke("Quantum physics?", config=config)
+        await assistant.invoke("Quantum physics?", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
         # The system message should end with the instructions + two newlines
@@ -520,7 +615,11 @@ class TestResponseObjectValidation:
     def test_valid_response(self):
         import time
 
-        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+        from rag_api.models.chat import (
+            AssistantOutputItem,
+            OutputItemText,
+            ResponseObject,
+        )
 
         output_item = AssistantOutputItem(
             id="msg-123",
@@ -543,9 +642,15 @@ class TestResponseObjectValidation:
     def test_empty_sources_is_valid(self):
         import time
 
-        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+        from rag_api.models.chat import (
+            AssistantOutputItem,
+            OutputItemText,
+            ResponseObject,
+        )
 
-        output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="No context")])
+        output_item = AssistantOutputItem(
+            id="m", content=[OutputItemText(text="No context")]
+        )
         resp = ResponseObject(
             id="m",
             created_at=int(time.time()),
@@ -559,7 +664,11 @@ class TestResponseObjectValidation:
     def test_multiple_sources(self):
         import time
 
-        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+        from rag_api.models.chat import (
+            AssistantOutputItem,
+            OutputItemText,
+            ResponseObject,
+        )
 
         urls = [
             "https://example.com/a",
@@ -568,8 +677,12 @@ class TestResponseObjectValidation:
         ]
         output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
         resp = ResponseObject(
-            id="m", created_at=int(time.time()), output=[output_item],
-            output_text="r", conversation_id="t", sources=urls,
+            id="m",
+            created_at=int(time.time()),
+            output=[output_item],
+            output_text="r",
+            conversation_id="t",
+            sources=urls,
         )
         assert len(resp.sources) == 3
 
@@ -578,7 +691,11 @@ class TestResponseObjectValidation:
 
         from pydantic import ValidationError
 
-        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+        from rag_api.models.chat import (
+            AssistantOutputItem,
+            OutputItemText,
+            ResponseObject,
+        )
 
         output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
         with pytest.raises(ValidationError):
@@ -594,12 +711,20 @@ class TestResponseObjectValidation:
     def test_trace_id_optional(self):
         import time
 
-        from rag_api.models.chat import AssistantOutputItem, OutputItemText, ResponseObject
+        from rag_api.models.chat import (
+            AssistantOutputItem,
+            OutputItemText,
+            ResponseObject,
+        )
 
         output_item = AssistantOutputItem(id="m", content=[OutputItemText(text="r")])
         resp = ResponseObject(
-            id="m", created_at=int(time.time()), output=[output_item],
-            output_text="r", conversation_id="t", sources=[],
+            id="m",
+            created_at=int(time.time()),
+            output=[output_item],
+            output_text="r",
+            conversation_id="t",
+            sources=[],
         )
         assert resp.trace_id is None
 
@@ -757,28 +882,34 @@ class TestRAGAssistantConfig:
     def test_score_threshold_stored(self, rag_assistant):
         assert rag_assistant.score_threshold == 0.3
 
-    def test_custom_score_threshold(self, mock_vector_store, mock_chat_model):
+    def test_custom_score_threshold(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             callback_handler=None,
             score_threshold=0.8,
         )
         assert assistant.score_threshold == 0.8
 
-    def test_default_score_threshold(self, mock_vector_store, mock_chat_model):
+    def test_default_score_threshold(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
         )
         assert assistant.score_threshold == 0.5
 
     async def test_score_threshold_forwarded_to_vector_store(
-        self, mock_vector_store, mock_chat_model
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
     ):
         """The configured threshold must be forwarded to every search call."""
         from rag_api.services.chat import RAGAssistant
@@ -786,6 +917,7 @@ class TestRAGAssistantConfig:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             score_threshold=0.75,
         )
         _setup_retrieval_path(mock_chat_model)
@@ -798,12 +930,15 @@ class TestRAGAssistantConfig:
         )
         assert kwargs["score_threshold"] == 0.75
 
-    def test_callback_handler_none_by_default(self, mock_vector_store, mock_chat_model):
+    def test_callback_handler_none_by_default(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
         )
         assert assistant.callback_handler is None
 
@@ -1003,7 +1138,11 @@ class TestLangfusePromptManagement:
 
     @pytest.fixture
     def rag_with_langfuse(
-        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_db_session_factory,
+        mock_langfuse_client,
     ):
         """RAGAssistant with a mock Langfuse client wired in."""
         from rag_api.services.chat import RAGAssistant
@@ -1011,6 +1150,7 @@ class TestLangfusePromptManagement:
         return RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=mock_langfuse_client,
             generate_prompt_name="rag-generate",
@@ -1021,45 +1161,61 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     def test_langfuse_client_stored(
-        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_db_session_factory,
+        mock_langfuse_client,
     ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             langfuse_client=mock_langfuse_client,
         )
         assert assistant.langfuse_client is mock_langfuse_client
 
     def test_generate_prompt_name_stored(
-        self, mock_vector_store, mock_chat_model, mock_langfuse_client
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_db_session_factory,
+        mock_langfuse_client,
     ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             langfuse_client=mock_langfuse_client,
             generate_prompt_name="my-custom-prompt",
         )
         assert assistant.generate_prompt_name == "my-custom-prompt"
 
-    def test_default_generate_prompt_name(self, mock_vector_store, mock_chat_model):
+    def test_default_generate_prompt_name(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
         )
         assert assistant.generate_prompt_name == "rag-generate"
 
-    def test_langfuse_client_none_by_default(self, mock_vector_store, mock_chat_model):
+    def test_langfuse_client_none_by_default(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
         )
         assert assistant.langfuse_client is None
 
@@ -1182,7 +1338,7 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     async def test_fallback_on_get_prompt_exception(
-        self, mock_vector_store, mock_chat_model
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
     ):
         """If get_prompt() raises, the fallback prompt is used silently."""
         from rag_api.services.chat import RAGAssistant
@@ -1195,6 +1351,7 @@ class TestLangfusePromptManagement:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=failing_client,
         )
@@ -1227,7 +1384,7 @@ class TestLangfusePromptManagement:
         assert sys_content.startswith(template_prefix)
 
     async def test_fallback_on_compile_exception(
-        self, mock_vector_store, mock_chat_model
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
     ):
         """If compile() raises after a successful get_prompt(), fallback is used."""
         from rag_api.services.chat import RAGAssistant
@@ -1240,6 +1397,7 @@ class TestLangfusePromptManagement:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=broken_client,
         )

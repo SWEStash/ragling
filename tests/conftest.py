@@ -60,6 +60,61 @@ def _set_test_env(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
+@pytest.fixture
+def fake_settings():
+    """
+    Factory fixture: returns a Settings instance merging _TEST_ENV with caller-supplied overrides.
+
+    Usage::
+
+        def test_something(fake_settings):
+            s = fake_settings(ENV="production")
+    """
+    from rag_api.config import Settings
+
+    def _factory(**overrides):
+        return Settings(**{**_TEST_ENV, **overrides})
+
+    return _factory
+
+
+@pytest.fixture
+def make_conversation():
+    """
+    Factory fixture for Conversation-like mock objects.
+
+    Usage::
+
+        def test_something(make_conversation):
+            conv = make_conversation(user_id=some_uuid, is_archived=True)
+    """
+    from unittest.mock import MagicMock
+    from uuid import uuid4 as _uuid4
+
+    def _factory(
+        user_id=None, is_archived=False, created_at=None, title="Test", metadata=None
+    ):
+        conv = MagicMock()
+        conv.id = _uuid4()
+        conv.user_id = user_id or _uuid4()
+        conv.is_archived = is_archived
+        conv.created_at = created_at
+        conv.title = title
+        conv.metadata_ = metadata
+        return conv
+
+    return _factory
+
+
+@pytest.fixture
+def caplog_debug(caplog):
+    """caplog fixture pre-configured at DEBUG level for service log tests."""
+    import logging
+
+    with caplog.at_level(logging.DEBUG):
+        yield caplog
+
+
 # ---------------------------------------------------------------------------
 # Sample data fixtures
 # ---------------------------------------------------------------------------
@@ -157,7 +212,9 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
 def mock_vector_store(sample_documents_with_scores):
     """Mock PGVectorStore that returns sample documents."""
     store = MagicMock()
-    store.get_table_name = MagicMock(return_value="rag_documents")  # required by RAGAssistant._bm25_search
+    store.get_table_name = MagicMock(
+        return_value="rag_documents"
+    )  # required by RAGAssistant._bm25_search
     store.asimilarity_search_with_relevance_scores = AsyncMock(
         return_value=sample_documents_with_scores
     )
@@ -222,10 +279,14 @@ def mock_embedding_model():
     """Mock OpenAI embedding model."""
     model = AsyncMock()
     model.aembed_documents = AsyncMock(
-        side_effect=lambda texts: [[0.1] * 1536 for _ in texts]  # text-embedding-3-small dimensions
+        side_effect=lambda texts: [
+            [0.1] * 1536 for _ in texts
+        ]  # text-embedding-3-small dimensions
     )
     model.aembed_query = AsyncMock(return_value=[0.1] * 1536)
-    model.embed_documents = MagicMock(side_effect=lambda texts: [[0.1] * 1536 for _ in texts])
+    model.embed_documents = MagicMock(
+        side_effect=lambda texts: [[0.1] * 1536 for _ in texts]
+    )
     model.embed_query = MagicMock(return_value=[0.1] * 1536)
     # v2 PGVectorStore checks for embed_query_inline; set to None to use aembed_documents()
     model.embed_query_inline = None
@@ -591,7 +652,9 @@ async def test_vector_store(pg_engine_v2, pg_clean_tables, mock_embedding_model)
     """
     from langchain_postgres import PGVectorStore
 
-    return await PGVectorStore.create(pg_engine_v2, mock_embedding_model, "rag_documents")
+    return await PGVectorStore.create(
+        pg_engine_v2, mock_embedding_model, "rag_documents"
+    )
 
 
 @pytest.fixture

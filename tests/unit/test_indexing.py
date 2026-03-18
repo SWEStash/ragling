@@ -160,44 +160,115 @@ class TestExtractYoutubeId:
 
 
 class TestFetchYoutubeTranscript:
+    """
+    Production code uses YouTubeTranscriptApi().list(vid_id) then calls
+    find_manually_created_transcript / find_generated_transcript on the result.
+    Mocks must reflect this instance-based API.
+    """
+
+    def _make_transcript_list(self, es_manual=None, es_auto=None, en_manual=None, en_auto=None):
+        """Build a mock transcript_list where each finder raises or returns."""
+        from youtube_transcript_api import NoTranscriptFound
+
+        _not_found = NoTranscriptFound("abc123", [], None)
+
+        def _make_finder(result):
+            if isinstance(result, Exception) or result is _not_found:
+                return MagicMock(side_effect=_not_found)
+            mock_t = MagicMock()
+            mock_t.fetch.return_value = [{"text": result, "start": 0.0}]
+            return MagicMock(return_value=mock_t)
+
+        tl = MagicMock()
+        tl.find_manually_created_transcript = _make_finder(es_manual)
+        tl.find_generated_transcript = MagicMock(
+            side_effect=[
+                _not_found if es_auto is None else MagicMock(
+                    **{"fetch.return_value": [{"text": es_auto, "start": 0.0}]}
+                ),
+                _not_found if en_auto is None else MagicMock(
+                    **{"fetch.return_value": [{"text": en_auto, "start": 0.0}]}
+                ),
+            ]
+        )
+        tl.find_manually_created_transcript = MagicMock(
+            side_effect=[
+                _not_found if es_manual is None else MagicMock(
+                    **{"fetch.return_value": [{"text": es_manual, "start": 0.0}]}
+                ),
+                _not_found if en_manual is None else MagicMock(
+                    **{"fetch.return_value": [{"text": en_manual, "start": 0.0}]}
+                ),
+            ]
+        )
+        return tl
+
     async def test_prefers_spanish_transcript(self):
         from rag_api.services.indexing import _fetch_youtube_transcript
 
-        transcript_data = [{"text": "Hello world", "start": 0.0, "duration": 2.0}]
-        with patch("rag_api.services.indexing.YouTubeTranscriptApi") as mock_api:
-            mock_api.get_transcript.return_value = transcript_data
-            with patch("rag_api.services.indexing.TextFormatter") as mock_fmt:
-                mock_fmt.return_value.format_transcript.return_value = "Hello world"
-                result = await _fetch_youtube_transcript("https://youtu.be/abc123")
+        mock_transcript = MagicMock()
+        mock_transcript.fetch.return_value = [{"text": "Hello world", "start": 0.0}]
 
-        mock_api.get_transcript.assert_called_once_with("abc123", languages=["es"])
+        mock_tl = MagicMock()
+        mock_tl.find_manually_created_transcript.return_value = mock_transcript
+
+        mock_api_instance = MagicMock()
+        mock_api_instance.list.return_value = mock_tl
+
+        with (
+            patch(
+                "rag_api.services.indexing.YouTubeTranscriptApi",
+                return_value=mock_api_instance,
+            ),
+            patch("rag_api.services.indexing.TextFormatter") as mock_fmt,
+        ):
+            mock_fmt.return_value.format_transcript.return_value = "Hello world"
+            result = await _fetch_youtube_transcript("https://youtu.be/abc123")
+
+        mock_api_instance.list.assert_called_once_with("abc123")
+        mock_tl.find_manually_created_transcript.assert_called_once_with(["es"])
         assert result == "Hello world"
 
     async def test_falls_back_when_no_spanish_transcript(self):
         from rag_api.services.indexing import _fetch_youtube_transcript
         from youtube_transcript_api import NoTranscriptFound
 
-        transcript_data = [{"text": "Hello world", "start": 0.0, "duration": 2.0}]
+        _not_found = NoTranscriptFound("abc123", [], None)
 
-        def _side_effect(*args, **kwargs):
-            if kwargs.get("languages"):
-                raise NoTranscriptFound("abc123", ["es"], None)
-            return transcript_data
+        mock_en_transcript = MagicMock()
+        mock_en_transcript.fetch.return_value = [{"text": "Hello world", "start": 0.0}]
 
-        with patch("rag_api.services.indexing.YouTubeTranscriptApi") as mock_api:
-            mock_api.get_transcript.side_effect = _side_effect
-            with patch("rag_api.services.indexing.TextFormatter") as mock_fmt:
-                mock_fmt.return_value.format_transcript.return_value = "Hello world"
-                result = await _fetch_youtube_transcript("https://youtu.be/abc123")
+        mock_tl = MagicMock()
+        # es manual → not found, en manual → found
+        mock_tl.find_manually_created_transcript.side_effect = [_not_found, mock_en_transcript]
+        # es auto → not found (called before en manual)
+        mock_tl.find_generated_transcript.side_effect = _not_found
+
+        mock_api_instance = MagicMock()
+        mock_api_instance.list.return_value = mock_tl
+
+        with (
+            patch(
+                "rag_api.services.indexing.YouTubeTranscriptApi",
+                return_value=mock_api_instance,
+            ),
+            patch("rag_api.services.indexing.TextFormatter") as mock_fmt,
+        ):
+            mock_fmt.return_value.format_transcript.return_value = "Hello world"
+            result = await _fetch_youtube_transcript("https://youtu.be/abc123")
 
         assert result == "Hello world"
-        assert mock_api.get_transcript.call_count == 2
 
     async def test_propagates_unexpected_errors(self):
         from rag_api.services.indexing import _fetch_youtube_transcript
 
-        with patch("rag_api.services.indexing.YouTubeTranscriptApi") as mock_api:
-            mock_api.get_transcript.side_effect = ConnectionError("network failure")
+        mock_api_instance = MagicMock()
+        mock_api_instance.list.side_effect = ConnectionError("network failure")
+
+        with patch(
+            "rag_api.services.indexing.YouTubeTranscriptApi",
+            return_value=mock_api_instance,
+        ):
             with pytest.raises(ConnectionError):
                 await _fetch_youtube_transcript("https://youtu.be/abc123")
 
@@ -816,14 +887,21 @@ class TestEnqueueDocument:
         """If a DocumentSource already exists, its id is linked to the new job."""
         existing_source_id = uuid4()
 
+        # The mock must return a DocumentSource-like object (not a raw UUID)
+        # so that the cooldown check (doc_source.status == "indexed") doesn't crash.
+        mock_ds = MagicMock()
+        mock_ds.id = existing_source_id
+        mock_ds.status = "pending"          # not "indexed" → cooldown skipped
+        mock_ds.last_indexed_at = None
+
         db = _make_mock_db()
         # First execute (check pending job): None
-        # Second execute (find DocumentSource): returns source id
+        # Second execute (find DocumentSource): returns DocumentSource mock
         no_job = MagicMock()
         no_job.scalar_one_or_none.return_value = None
 
         existing_ds = MagicMock()
-        existing_ds.scalar_one_or_none.return_value = existing_source_id
+        existing_ds.scalar_one_or_none.return_value = mock_ds
 
         db.execute.side_effect = [no_job, existing_ds]
 
@@ -1353,10 +1431,15 @@ class TestProcessJob:
         svc._handle_delete.assert_called_once_with(job)
 
     async def test_failed_job_below_max_attempts_goes_pending_with_backoff(self):
-        svc = _make_indexing_service()
+        # db.get must return the real job so job.attempts/max_attempts are ints,
+        # not MagicMock (which would break the >= comparison after rollback).
+        db = _make_mock_db()
+        svc = _make_indexing_service(db=db)
         svc._handle_index = AsyncMock(side_effect=RuntimeError("indexing failed"))
 
         job = _make_job(operation="index", attempts=1, max_attempts=3)
+        db.get = AsyncMock(return_value=job)
+
         before = datetime.now(timezone.utc)
         await svc.process_job(job)
 
@@ -1365,10 +1448,13 @@ class TestProcessJob:
         assert job.scheduled_at > before
 
     async def test_failed_job_at_max_attempts_goes_failed(self):
-        svc = _make_indexing_service()
+        db = _make_mock_db()
+        svc = _make_indexing_service(db=db)
         svc._handle_index = AsyncMock(side_effect=RuntimeError("unrecoverable"))
 
         job = _make_job(operation="index", attempts=3, max_attempts=3)
+        db.get = AsyncMock(return_value=job)
+
         await svc.process_job(job)
 
         assert job.status == "failed"
@@ -1380,6 +1466,8 @@ class TestProcessJob:
         svc._handle_index = AsyncMock(side_effect=RuntimeError("crash"))
 
         job = _make_job(operation="index", attempts=3, max_attempts=3)
+        db.get = AsyncMock(return_value=job)
+
         await svc.process_job(job)
 
         db.commit.assert_called_once()
@@ -1540,3 +1628,455 @@ class TestMultiLocale:
 
         called_url = mock_client.get.call_args[0][0]
         assert "locale=" not in called_url
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# NEW: Cooldown & dedup
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestEnqueueCooldownAndDedup:
+    """Verify that enqueue_document respects the cooldown and dedup logic."""
+
+    def _no_job_result(self):
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = None
+        return r
+
+    def _job_result(self, job):
+        r = MagicMock()
+        r.scalar_one_or_none.return_value = job
+        return r
+
+    def _make_doc_source(self, last_indexed_at, status="indexed"):
+        from rag_api.models.db import DocumentSource
+
+        ds = MagicMock(spec=DocumentSource)
+        ds.id = uuid4()
+        ds.status = status
+        ds.last_indexed_at = last_indexed_at
+        return ds
+
+    async def test_enqueue_skips_when_pending_job_exists(self):
+        from rag_api.models.db import IndexingQueue
+
+        existing = MagicMock(spec=IndexingQueue)
+        existing.id = uuid4()
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(existing)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1")
+
+        assert result is existing
+        db.add.assert_not_called()
+
+    async def test_enqueue_skips_when_processing_job_exists(self):
+        from rag_api.models.db import IndexingQueue
+
+        processing = MagicMock(spec=IndexingQueue)
+        processing.id = uuid4()
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(processing)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-2", operation="reindex")
+
+        assert result is processing
+        db.add.assert_not_called()
+
+    async def test_enqueue_skips_within_cooldown_window(self):
+        from datetime import timedelta
+
+        # Indexed 60 seconds ago — well within 3600s default cooldown
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        ds = self._make_doc_source(last_indexed_at=recent)
+
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._job_result(ds)]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-3")
+
+        assert result is None
+        db.add.assert_not_called()
+
+    async def test_enqueue_proceeds_after_cooldown_expires(self):
+        from datetime import timedelta
+
+        # Indexed 2 hours ago — past the 3600s cooldown
+        old = datetime.now(timezone.utc) - timedelta(hours=2)
+        ds = self._make_doc_source(last_indexed_at=old)
+
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._job_result(ds)]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-4")
+
+        assert result is not None
+        db.add.assert_called_once()
+
+    async def test_enqueue_skip_cooldown_flag_ignores_window(self):
+        from datetime import timedelta
+
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        ds = self._make_doc_source(last_indexed_at=recent)
+
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._job_result(ds)]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-5", skip_cooldown=True)
+
+        assert result is not None
+        db.add.assert_called_once()
+
+    async def test_enqueue_delete_operation_ignores_cooldown(self):
+        from datetime import timedelta
+
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        ds = self._make_doc_source(last_indexed_at=recent)
+
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._job_result(ds)]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-6", operation="delete")
+
+        assert result is not None
+        db.add.assert_called_once()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# NEW: Hash-based change detection in _handle_index
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def _make_cms_response(sources=None, titulo="Test Title", document_id="doc-001"):
+    """Build a minimal fetch_cms_content return dict."""
+    return {
+        "sources": sources or ["http://example.com/content.pdf"],
+        "metadata": {
+            "documentId": document_id,
+            "titulo": titulo,
+            "autores": [],
+            "etiquetas": [],
+            "fecha": None,
+        },
+    }
+
+
+def _make_docs_with_content(content="test content"):
+    from langchain_core.documents import Document
+
+    return [Document(page_content=content, metadata={"source": "http://example.com"})]
+
+
+class TestHashBasedChangeDetection:
+    def _make_doc_source_with_hash(self, content_hash, model_id=None, status="indexed"):
+        from rag_api.models.db import DocumentSource
+
+        ds = MagicMock(spec=DocumentSource)
+        ds.id = uuid4()
+        ds.content_hash = content_hash
+        ds.status = status
+        ds.embedding_model_id = model_id
+        ds.metadata_ = {}
+        ds.last_indexed_at = None
+        return ds
+
+    def _make_active_model(self, model_id=None):
+        from rag_api.models.db import EmbeddingModel
+
+        m = MagicMock(spec=EmbeddingModel)
+        m.id = model_id or uuid4()
+        return m
+
+    def _compute_hash(self, content):
+        return hashlib.sha256(content.encode()).hexdigest()
+
+    async def test_skips_reindex_when_content_hash_unchanged(self):
+        content = "unchanged content"
+        content_hash = self._compute_hash(content)
+        model_id = uuid4()
+
+        ds = self._make_doc_source_with_hash(content_hash, model_id=model_id)
+        active_model = self._make_active_model(model_id=model_id)
+
+        docs = _make_docs_with_content(content)
+        cms = _make_cms_response()
+
+        db = _make_mock_db()
+        no_result = MagicMock()
+        no_result.scalar_one_or_none.return_value = ds
+        active_result = MagicMock()
+        active_result.scalar_one_or_none.return_value = active_model
+        db.execute.side_effect = [no_result, active_result]
+
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(return_value=docs),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        ):
+            job = _make_job(operation="index")
+            job.document_source_id = ds.id
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_not_called()
+
+    async def test_reindexes_when_content_hash_changed(self):
+        old_content = "old content"
+        new_content = "completely new content"
+        old_hash = self._compute_hash(old_content)
+        model_id = uuid4()
+
+        ds = self._make_doc_source_with_hash(old_hash, model_id=model_id)
+        active_model = self._make_active_model(model_id=model_id)
+
+        docs = _make_docs_with_content(new_content)
+        cms = _make_cms_response()
+
+        db = _make_mock_db()
+        ds_result = MagicMock()
+        ds_result.scalar_one_or_none.return_value = ds
+        active_result = MagicMock()
+        active_result.scalar_one_or_none.return_value = active_model
+        chunk_result = MagicMock()
+        chunk_result.scalars.return_value.all.return_value = []
+        # 4 execute calls: select DS, select EmbeddingModel, select chunks, insert chunks
+        insert_result = MagicMock()
+        db.execute.side_effect = [ds_result, active_result, chunk_result, insert_result]
+
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(return_value=docs),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        ):
+            job = _make_job(operation="reindex")
+            job.document_source_id = ds.id
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_called_once()
+
+    async def test_reindexes_when_embedding_model_changed(self):
+        content = "same content"
+        content_hash = self._compute_hash(content)
+        old_model_id = uuid4()
+        new_model_id = uuid4()
+
+        # doc_source has old model_id but same hash
+        ds = self._make_doc_source_with_hash(content_hash, model_id=old_model_id)
+        active_model = self._make_active_model(model_id=new_model_id)
+
+        docs = _make_docs_with_content(content)
+        cms = _make_cms_response()
+
+        db = _make_mock_db()
+        ds_result = MagicMock()
+        ds_result.scalar_one_or_none.return_value = ds
+        active_result = MagicMock()
+        active_result.scalar_one_or_none.return_value = active_model
+        chunk_result = MagicMock()
+        chunk_result.scalars.return_value.all.return_value = []
+        # 4 execute calls: select DS, select EmbeddingModel, select chunks, insert chunks
+        insert_result = MagicMock()
+        db.execute.side_effect = [ds_result, active_result, chunk_result, insert_result]
+
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(return_value=docs),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        ):
+            job = _make_job(operation="reindex")
+            job.document_source_id = ds.id
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_called_once()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# NEW: _update_cms_post_index
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestUpdateCmsPostIndex:
+    async def test_puts_correct_payload_to_cms(self):
+        settings = _make_settings()
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.put = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        svc = _make_indexing_service(settings=settings)
+
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
+            await svc._update_cms_post_index("source-1", "test summary", "es")
+
+        called_url = mock_client.put.call_args[0][0]
+        assert "source-1" in called_url
+        assert "locale=es" in called_url
+
+        body = mock_client.put.call_args[1]["json"]
+        assert "indexed_at" in body["data"]
+        assert "resumen" in body["data"]
+        assert body["data"]["resumen"] == "test summary"
+
+    async def test_raises_on_http_error(self):
+        import httpx
+
+        settings = _make_settings()
+        mock_response = MagicMock()
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "404", request=MagicMock(), response=MagicMock()
+        )
+
+        mock_client = AsyncMock()
+        mock_client.put = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        svc = _make_indexing_service(settings=settings)
+
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
+            with pytest.raises(httpx.HTTPStatusError):
+                await svc._update_cms_post_index("source-err", "s", "es")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# NEW: Exponential backoff in process_job
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestExponentialBackoff:
+    def _make_failing_job(self, attempts, max_attempts=3, operation="index"):
+        from rag_api.models.db import IndexingQueue
+
+        job = MagicMock(spec=IndexingQueue)
+        job.id = uuid4()
+        job.attempts = attempts
+        job.max_attempts = max_attempts
+        job.operation = operation
+        job.source_type = "content"
+        job.source_id = "doc-backoff"
+        return job
+
+    async def test_first_failure_schedules_5_minutes_later(self):
+        from datetime import timedelta
+
+        job = self._make_failing_job(attempts=1)
+        refetched_job = self._make_failing_job(attempts=1)
+
+        db = _make_mock_db()
+        db.get = AsyncMock(return_value=refetched_job)
+        db.rollback = AsyncMock()
+
+        svc = _make_indexing_service(db=db)
+
+        with patch.object(
+            svc, "_handle_index", AsyncMock(side_effect=RuntimeError("fail"))
+        ):
+            before = datetime.now(timezone.utc)
+            await svc.process_job(job)
+            after = datetime.now(timezone.utc)
+
+        assert refetched_job.status == "pending"
+        expected_min = before + timedelta(minutes=5**1) - timedelta(seconds=2)
+        expected_max = after + timedelta(minutes=5**1) + timedelta(seconds=2)
+        assert expected_min <= refetched_job.scheduled_at <= expected_max
+
+    async def test_second_failure_schedules_25_minutes_later(self):
+        from datetime import timedelta
+
+        job = self._make_failing_job(attempts=2)
+        refetched_job = self._make_failing_job(attempts=2)
+
+        db = _make_mock_db()
+        db.get = AsyncMock(return_value=refetched_job)
+        db.rollback = AsyncMock()
+
+        svc = _make_indexing_service(db=db)
+
+        with patch.object(
+            svc, "_handle_index", AsyncMock(side_effect=RuntimeError("fail"))
+        ):
+            before = datetime.now(timezone.utc)
+            await svc.process_job(job)
+            after = datetime.now(timezone.utc)
+
+        assert refetched_job.status == "pending"
+        expected_min = before + timedelta(minutes=5**2) - timedelta(seconds=2)
+        expected_max = after + timedelta(minutes=5**2) + timedelta(seconds=2)
+        assert expected_min <= refetched_job.scheduled_at <= expected_max
+
+    async def test_exceeds_max_attempts_sets_failed_status(self):
+        job = self._make_failing_job(attempts=3, max_attempts=3)
+        refetched_job = self._make_failing_job(attempts=3, max_attempts=3)
+
+        db = _make_mock_db()
+        db.get = AsyncMock(return_value=refetched_job)
+        db.rollback = AsyncMock()
+
+        svc = _make_indexing_service(db=db)
+
+        with patch.object(
+            svc, "_handle_index", AsyncMock(side_effect=RuntimeError("fail"))
+        ):
+            await svc.process_job(job)
+
+        assert refetched_job.status == "failed"

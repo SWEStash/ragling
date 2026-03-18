@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     # Name of the Langfuse text prompt used by the generate node.
     # Create this prompt in the Langfuse UI with a {{context}} variable.
     RAG_GENERATE_PROMPT_NAME: str = Field("rag-generate")
+    # Minimum BM25 score for sparse results to participate in RRF.
+    # BM25 scores are unnormalized; 0.0 means no filtering (conservative default).
+    RAG_BM25_MIN_SCORE: float = Field(0.0)
+    # Max documents passed to LLM after RRF fusion. Prevents context bloat.
+    RAG_FINAL_K: int = Field(5)
 
     # Indexing pipeline
     INDEXING_CHUNK_SIZE: int = Field(1000)
