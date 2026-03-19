@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import tool
 from langchain_core.vectorstores import VectorStore
@@ -354,15 +355,8 @@ class RAGAssistant:
                         self.generate_prompt_name,
                         cache_ttl_seconds=300,
                     )
-                    system_message_content = lf_prompt.compile(context=docs_content)
                 except Exception:
-                    system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
-                        "{{context}}", docs_content
-                    )
-            else:
-                system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
-                    "{{context}}", docs_content
-                )
+                    pass
 
             conversation_messages = [
                 message
@@ -370,21 +364,38 @@ class RAGAssistant:
                 if message.type in ("human", "system")
                 or (message.type == "ai" and not message.tool_calls)
             ]
-            prompt = [SystemMessage(system_message_content)] + conversation_messages
 
-            # Merge langfuse_prompt into the run config so the callback handler
-            # can link this LLM call to the fetched prompt version.
-            invoke_config = config
+            response = None
             if lf_prompt is not None:
-                invoke_config = {
-                    **config,
-                    "metadata": {
-                        **(config.get("metadata") or {}),
-                        "langfuse_prompt": lf_prompt,
-                    },
-                }
-
-            response = await self.chat_model.ainvoke(prompt, config=invoke_config)
+                try:
+                    # Build a ChatPromptTemplate with langfuse_prompt in its metadata
+                    # so the Langfuse callback handler can link this generation to the
+                    # fetched prompt version (the handler reads from template metadata,
+                    # not from the LLM invocation config).
+                    langchain_template = ChatPromptTemplate(
+                        messages=[
+                            ("system", lf_prompt.get_langchain_prompt()),
+                            MessagesPlaceholder("conversation"),
+                        ],
+                        metadata={"langfuse_prompt": lf_prompt},
+                    )
+                    # Invoke the template first so the callback handler emits the
+                    # prompt-link event, then call the LLM with the formatted messages.
+                    formatted = await langchain_template.ainvoke(
+                        {"context": docs_content, "conversation": conversation_messages},
+                        config=config,
+                    )
+                    response = await self.chat_model.ainvoke(
+                        formatted.to_messages(), config=config
+                    )
+                except Exception:
+                    pass
+            if response is None:
+                system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
+                    "{{context}}", docs_content
+                )
+                prompt = [SystemMessage(system_message_content)] + conversation_messages
+                response = await self.chat_model.ainvoke(prompt, config=config)
             context = []
             for tool_message in tool_messages:
                 context.extend(tool_message.artifact)
@@ -696,44 +707,61 @@ class ChatSession:
         }
         self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
-            self.graph_config["callbacks"] = [self.assistant.callback_handler]
             self.graph_config["metadata"] = {
                 "langfuse_session_id": self.thread_id,
             }
 
-    async def ask(self, message: str) -> tuple[AIMessage, list[AnyUrl], str]:
+    async def ask(
+        self, message: str, run_id: Optional[str] = None
+    ) -> tuple[AIMessage, list[AnyUrl], str]:
         """
         Asynchronously ask a question and get a response.
 
         Args:
             message (str): The input message to be processed.
+            run_id (Optional[str], optional): An optional run ID. Defaults to None.
 
         Returns:
-            tuple: The response message, list of document sources, and run_id (Langfuse trace_id).
+            tuple: The response message, list of document sources, and Langfuse trace ID.
         """
-        run_id = uuid4()
+        if run_id is None:
+            run_id = uuid4()
         config = {**self.graph_config, "run_id": run_id}
+        if self.assistant.callback_handler is not None:
+            handler = LangfuseCallbackHandler()
+            self._langfuse_handler = handler
+            config["callbacks"] = [handler]
         response = await self.assistant.invoke(message, config=config)
         last_message = response["messages"][-1]
-        context_index = response.get("context_index", {})
-        documents = context_index.get(last_message.id, [])
-        return (
-            last_message,
-            list(set([doc.metadata["source"] for doc in documents])),
-            str(run_id),
-        )
+        documents = response.get("context_index", {}).get(last_message.id, [])
+        sources = list(set(doc.metadata["source"] for doc in documents))
+        trace_id = self._langfuse_handler.last_trace_id if self._langfuse_handler else None
+        return (last_message, sources, trace_id)
 
-    async def stream_chunks(self, message: str):
+    async def stream_chunks(self, message: str, run_id: Optional[str] = None):
         """
         Yield raw LLM chunks for a message, managing run_id and graph config internally.
+
+        Args:
+            message (str): The input message to be processed.
+            run_id (Optional[str], optional): An optional run ID. Defaults to None.
 
         Yields:
             tuple: (AIMessageChunk, metadata) pairs from the LangGraph stream.
         """
-        run_id = uuid4()
+        if run_id is None:
+            run_id = uuid4()
         config = {**self.graph_config, "run_id": run_id}
+        if self.assistant.callback_handler is not None:
+            handler = LangfuseCallbackHandler()
+            self._langfuse_handler = handler
+            config["callbacks"] = [handler]
         async for chunk, metadata in self.assistant.stream(message, config=config):
             yield chunk, metadata
+
+    def get_last_trace_id(self) -> str | None:
+        """Return the Langfuse trace ID from the most recent ask() or stream_chunks() call."""
+        return self._langfuse_handler.last_trace_id if self._langfuse_handler else None
 
     async def get_message(self, message_id: Optional[str] = None) -> AIMessage:
         """
@@ -783,7 +811,7 @@ class ChatSession:
         context = await self.assistant.get_context(
             self.graph_config, message_id=message_id
         )
-        return list(set([doc.metadata["source"] for doc in context]))
+        return list(set(doc.metadata["source"] for doc in context))
 
     def reset(self):
         """

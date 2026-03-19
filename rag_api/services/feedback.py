@@ -2,11 +2,45 @@ import logging
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB
 from rag_api.models.db import Feedback
+from rag_api.models.feedback import FeedbackInput
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# DB operations
+# ---------------------------------------------------------------------------
+
+
+async def upsert_feedback(db: AsyncSession, body: FeedbackInput) -> Feedback:
+    result = await db.execute(select(Feedback).where(Feedback.message_id == body.message_id))
+    feedback = result.scalar_one_or_none()
+
+    if feedback is None:
+        feedback = Feedback(
+            message_id=body.message_id,
+            thread_id=body.thread_id,
+            trace_id=body.trace_id,
+            score=body.score,
+            comment=body.comment,
+            feedback_scope=body.feedback_scope,
+        )
+        db.add(feedback)
+    else:
+        feedback.score = body.score
+        feedback.comment = body.comment
+        feedback.trace_id = body.trace_id
+        feedback.feedback_scope = body.feedback_scope
+
+    await db.commit()
+    await db.refresh(feedback)
+    return feedback
 
 
 # ---------------------------------------------------------------------------

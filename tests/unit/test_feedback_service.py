@@ -284,3 +284,103 @@ class TestPostObservabilityScore:
             await post_observability_score(feedback_id, "trace-err", 1, None)
 
         assert any("Failed to post score" in r.message for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# TestUpsertFeedback
+# ---------------------------------------------------------------------------
+
+
+def _make_feedback_input(**overrides):
+    from rag_api.models.feedback import FeedbackInput
+
+    kwargs = dict(
+        message_id="msg-1",
+        thread_id="thread-1",
+        trace_id="trace-1",
+        score=1,
+        comment="good",
+        feedback_scope="message",
+    )
+    kwargs.update(overrides)
+    return FeedbackInput(**kwargs)
+
+
+class TestUpsertFeedback:
+    def _make_session(self, existing_feedback=None):
+        mock_session = AsyncMock()
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = existing_feedback
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.add = MagicMock()
+        mock_session.commit = AsyncMock()
+        mock_session.refresh = AsyncMock()
+        return mock_session
+
+    async def test_creates_feedback_when_not_found(self):
+        from rag_api.services.feedback import upsert_feedback
+
+        body = _make_feedback_input()
+        mock_session = self._make_session(existing_feedback=None)
+
+        with patch("rag_api.services.feedback.select"):
+            result = await upsert_feedback(mock_session, body)
+
+        mock_session.add.assert_called_once()
+        added_feedback = mock_session.add.call_args[0][0]
+        assert added_feedback.message_id == body.message_id
+        assert added_feedback.thread_id == body.thread_id
+        assert added_feedback.trace_id == body.trace_id
+        assert added_feedback.score == body.score
+        assert added_feedback.comment == body.comment
+        assert added_feedback.feedback_scope == body.feedback_scope
+
+    async def test_updates_existing_feedback_fields(self):
+        from rag_api.models.db import Feedback
+        from rag_api.services.feedback import upsert_feedback
+
+        existing = Feedback(
+            message_id="msg-1",
+            thread_id="thread-1",
+            trace_id="old-trace",
+            score=0,
+            comment="old comment",
+            feedback_scope="message",
+        )
+        body = _make_feedback_input(score=1, comment="updated", trace_id="new-trace", feedback_scope="conversation")
+        mock_session = self._make_session(existing_feedback=existing)
+
+        with patch("rag_api.services.feedback.select"):
+            await upsert_feedback(mock_session, body)
+
+        assert existing.score == 1
+        assert existing.comment == "updated"
+        assert existing.trace_id == "new-trace"
+        assert existing.feedback_scope == "conversation"
+        mock_session.add.assert_not_called()
+
+    async def test_commits_and_refreshes_on_create(self):
+        from rag_api.services.feedback import upsert_feedback
+
+        body = _make_feedback_input()
+        mock_session = self._make_session(existing_feedback=None)
+
+        with patch("rag_api.services.feedback.select"):
+            await upsert_feedback(mock_session, body)
+
+        mock_session.commit.assert_called_once()
+        mock_session.refresh.assert_called_once()
+
+    async def test_commits_and_refreshes_on_update(self):
+        from rag_api.models.db import Feedback
+        from rag_api.services.feedback import upsert_feedback
+
+        existing = Feedback(message_id="msg-1", thread_id="t", score=0, comment=None, feedback_scope="message")
+        body = _make_feedback_input()
+        mock_session = self._make_session(existing_feedback=existing)
+
+        with patch("rag_api.services.feedback.select"):
+            await upsert_feedback(mock_session, body)
+
+        mock_session.commit.assert_called_once()
+        mock_session.refresh.assert_called_once()

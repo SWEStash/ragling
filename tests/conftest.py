@@ -326,6 +326,14 @@ def mock_langfuse_client():
         )
 
     mock_prompt.compile.side_effect = _compile
+    mock_prompt.get_langchain_prompt.return_value = (
+        "You are an assistant for question-answering tasks. "
+        "Use the following pieces of retrieved context to answer the question. "
+        "If you don't know the answer, just say that you don't know and ask them  "
+        "if they wish to rephrase the question or ask another one. "
+        "If you need more context, ask for it."
+        "\n\n{context}"
+    )
 
     client = MagicMock()
     client.get_prompt = MagicMock(return_value=mock_prompt)

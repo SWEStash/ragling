@@ -1,7 +1,7 @@
 import json
 import time
 from typing import AsyncGenerator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -100,7 +100,10 @@ async def _stream_v2_events(
     )
 
     # --- events 3: response.text.delta (one per LLM chunk) ---
-    async for message_chunk, _metadata in chat_session.stream_chunks(message):
+    run_id = uuid4()
+    async for message_chunk, _metadata in chat_session.stream_chunks(
+        message, run_id=run_id
+    ):
         if message_chunk.content and message_chunk.type == "AIMessageChunk":
             if item_id == "":
                 item_id = message_chunk.id
@@ -126,17 +129,15 @@ async def _stream_v2_events(
     )
 
     # --- event 5: response.done ---
-    context = await chat_session.assistant.get_context(
-        chat_session.graph_config, message_id=item_id
-    )
-    sources = list(set(doc.metadata["source"] for doc in context))
+    sources = await chat_session.get_sources(message_id=item_id)
+    trace_id = chat_session.get_last_trace_id()
 
     response_obj = _build_response_object(
         chat_session=chat_session,
         message_id=item_id,
         text=accumulated_text,
         sources=sources,
-        trace_id=None,
+        trace_id=trace_id,
     )
     yield _sse_event(
         "response.done",
@@ -167,7 +168,10 @@ async def create_response_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),
 ):
-    aimessage, sources, trace_id = await chat_session.ask(body.input_text)
+    run_id = uuid4()
+    aimessage, sources, trace_id = await chat_session.ask(
+        body.input_text, run_id=run_id
+    )
     return _build_response_object(
         chat_session=chat_session,
         message_id=aimessage.id,

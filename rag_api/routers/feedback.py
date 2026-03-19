@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from rag_api.dependencies import get_async_db, get_current_user
 from rag_api.models.db import Feedback, User
 from rag_api.models.feedback import FeedbackInput, FeedbackResponse
-from rag_api.services.feedback import post_observability_score
+from rag_api.services.feedback import post_observability_score, upsert_feedback
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -30,39 +30,15 @@ async def create_feedback(
     Idempotent: posting the same message_id again updates score and comment.
     If trace_id is provided, the score is forwarded to Langfuse asynchronously.
     """
-    result = await db.execute(
-        select(Feedback).where(Feedback.message_id == body.message_id)
-    )
-    feedback = result.scalar_one_or_none()
-
-    if feedback is None:
-        feedback = Feedback(
-            message_id=body.message_id,
-            thread_id=body.thread_id,
-            trace_id=body.trace_id,
-            score=body.score,
-            comment=body.comment,
-            feedback_scope=body.feedback_scope,
-        )
-        db.add(feedback)
-    else:
-        feedback.score = body.score
-        feedback.comment = body.comment
-        feedback.trace_id = body.trace_id
-        feedback.feedback_scope = body.feedback_scope
-
-    await db.commit()
-    await db.refresh(feedback)
-
-    if body.trace_id:
+    feedback = await upsert_feedback(db, body)
+    if feedback.trace_id:
         background_tasks.add_task(
             post_observability_score,
             feedback_id=feedback.id,
-            trace_id=body.trace_id,
-            score=body.score,
-            comment=body.comment,
+            trace_id=feedback.trace_id,
+            score=feedback.score,
+            comment=feedback.comment,
         )
-
     return feedback
 
 

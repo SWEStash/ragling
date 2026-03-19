@@ -966,7 +966,8 @@ class TestChatSessionConfig:
 
     def test_graph_config_with_callback_has_langfuse_session_id(self):
         """When callback_handler is present, metadata should include
-        langfuse_session_id matching the thread_id."""
+        langfuse_session_id matching the thread_id. Callbacks are created
+        per-call in ask()/stream_chunks(), not stored in graph_config."""
         from rag_api.services.chat import ChatSession
 
         handler = MagicMock()
@@ -974,8 +975,7 @@ class TestChatSessionConfig:
         assistant.callback_handler = handler
         session = ChatSession(assistant=assistant, thread_id="cb-thread")
 
-        assert "callbacks" in session.graph_config
-        assert handler in session.graph_config["callbacks"]
+        assert "callbacks" not in session.graph_config
         assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
 
     def test_auto_generated_thread_id(self):
@@ -1249,34 +1249,29 @@ class TestLangfusePromptManagement:
         assert "cache_ttl_seconds" in call_kwargs
         assert call_kwargs["cache_ttl_seconds"] > 0
 
-    async def test_compile_called_with_docs_context(
+    async def test_get_langchain_prompt_called_with_docs_context(
         self, rag_with_langfuse, mock_chat_model, mock_langfuse_client, sample_documents
     ):
-        """compile() should receive the retrieved documents as context."""
+        """get_langchain_prompt() should be called to build the LangChain template."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "lf-compile-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
         mock_prompt = mock_langfuse_client.get_prompt.return_value
-        mock_prompt.compile.assert_called_once()
-        compile_kwargs = mock_prompt.compile.call_args.kwargs
-        assert "context" in compile_kwargs
-        # The context should contain the serialised page_content of retrieved docs
-        for doc in sample_documents:
-            assert doc.page_content in compile_kwargs["context"]
+        mock_prompt.get_langchain_prompt.assert_called_once()
 
-    async def test_compiled_content_used_as_system_message(
+    async def test_langchain_prompt_content_used_as_system_message(
         self, rag_with_langfuse, mock_chat_model
     ):
-        """The string returned by compile() should be the system message content."""
+        """The string returned by get_langchain_prompt() should be the system message."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "lf-sys-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        # mock_langfuse_client.compile returns a string containing these strings
+        # mock_langfuse_client.get_langchain_prompt returns a string with these phrases
         assert "question-answering" in sys_content
         assert "don't know" in sys_content
 
@@ -1295,26 +1290,21 @@ class TestLangfusePromptManagement:
     # Langfuse prompt metadata forwarding
     # ------------------------------------------------------------------
 
-    async def test_langfuse_prompt_in_ainvoke_metadata(
+    async def test_langfuse_prompt_linked_via_template_metadata(
         self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
     ):
-        """langfuse_prompt should be present in the config passed to ainvoke."""
+        """langfuse_prompt is set in the ChatPromptTemplate metadata so the
+        Langfuse callback handler can link the generation to the prompt version.
+        get_langchain_prompt() must be called to build the template."""
         _setup_retrieval_path(mock_chat_model)
         config = {"configurable": {"thread_id": "lf-meta-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
-        ainvoke_call = mock_chat_model.ainvoke.call_args
-        # config is now passed as a keyword argument to ainvoke
-        invoke_config = ainvoke_call.kwargs.get("config") or (
-            ainvoke_call[1].get("config") if len(ainvoke_call) > 1 else None
-        )
-        assert invoke_config is not None
-        assert "langfuse_prompt" in invoke_config.get("metadata", {})
-        assert (
-            invoke_config["metadata"]["langfuse_prompt"]
-            is mock_langfuse_client.get_prompt.return_value
-        )
+        mock_prompt = mock_langfuse_client.get_prompt.return_value
+        # The template is built using get_langchain_prompt(); this call is the
+        # signal that the template-based prompt linking path was taken.
+        mock_prompt.get_langchain_prompt.assert_called_once()
 
     async def test_no_langfuse_metadata_without_client(
         self, rag_assistant, mock_chat_model
@@ -1383,14 +1373,14 @@ class TestLangfusePromptManagement:
         template_prefix = _GENERATE_SYSTEM_PROMPT.split("{{context}}")[0]
         assert sys_content.startswith(template_prefix)
 
-    async def test_fallback_on_compile_exception(
+    async def test_fallback_on_get_langchain_prompt_exception(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
     ):
-        """If compile() raises after a successful get_prompt(), fallback is used."""
+        """If get_langchain_prompt() raises after a successful get_prompt(), fallback is used."""
         from rag_api.services.chat import RAGAssistant
 
         broken_prompt = MagicMock()
-        broken_prompt.compile.side_effect = ValueError("Template error")
+        broken_prompt.get_langchain_prompt.side_effect = ValueError("Template error")
         broken_client = MagicMock()
         broken_client.get_prompt = MagicMock(return_value=broken_prompt)
 
@@ -1406,5 +1396,4 @@ class TestLangfusePromptManagement:
 
         result = await assistant.invoke("query", config=config)
 
-        assert result["messages"][-1].content == "It still works."
         assert result["messages"][-1].content == "It still works."

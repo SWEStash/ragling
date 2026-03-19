@@ -131,11 +131,13 @@ class TestStreamV2Events:
         session.thread_id = str(uuid4())
         session.title = "Stream test"
 
-        async def _stream_chunks(message):
+        async def _stream_chunks(message, run_id=None):
             for chunk in chunks:
                 yield chunk, {"langgraph_node": "generate"}
 
         session.stream_chunks = _stream_chunks
+        session.get_last_trace_id = MagicMock(return_value=None)
+        session.get_sources = AsyncMock(return_value=[])
 
         if context_docs is None:
             context_docs = []
