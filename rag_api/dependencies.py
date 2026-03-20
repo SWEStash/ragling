@@ -23,7 +23,7 @@ from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
 from rag_api.services.ai import chat_model, embedding_model, generate_title
 from rag_api.services.auth import validate_api_key, validate_internal_jwt
-from rag_api.services.chat import ChatSession, RAGAssistant
+from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 
 # ---------------------------------------------------------------------------
@@ -77,7 +77,7 @@ async def lifespan(app: FastAPI):
     )
     await pool.open()
 
-    checkpointer = AsyncPostgresSaver(pool)
+    checkpointer = AsyncPostgresSaver(pool, serde=CHECKPOINT_SERDE)
     await (
         checkpointer.setup()
     )  # Crea tablas: checkpoints, checkpoint_blobs, checkpoint_writes
@@ -90,11 +90,16 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionDB() as session:
         await seed_active_embedding_model(session, settings)
 
-    langfuse_client = Langfuse(
-        public_key=settings.LANGFUSE_PUBLIC_KEY,
-        secret_key=settings.LANGFUSE_SECRET_KEY,
-        host=settings.LANGFUSE_HOST,
-    )
+    if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
+        langfuse_client = Langfuse(
+            public_key=settings.LANGFUSE_PUBLIC_KEY,
+            secret_key=settings.LANGFUSE_SECRET_KEY,
+            host=settings.LANGFUSE_HOST,
+        )
+        callback_handler = CallbackHandler()
+    else:
+        langfuse_client = None
+        callback_handler = None
 
     app.state.assistant = RAGAssistant(
         vector_store=vector_store,
@@ -102,9 +107,10 @@ async def lifespan(app: FastAPI):
         db_session_factory=AsyncSessionDB,
         checkpointer=checkpointer,
         store=store,
-        callback_handler=CallbackHandler(),
+        callback_handler=callback_handler,
         score_threshold=settings.RAG_THRESHOLD_SCORE,
         assistant_name=settings.RAG_ASSISTANT_NAME,
+        retrieval_k=settings.RAG_RETRIEVAL_K,
         bm25_min_score=settings.RAG_BM25_MIN_SCORE,
         final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
@@ -129,6 +135,9 @@ async def lifespan(app: FastAPI):
         await worker_task
     except asyncio.CancelledError:
         pass
+
+    if langfuse_client is not None:
+        langfuse_client.shutdown()
 
     await pool.close()
 

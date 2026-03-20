@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from typing import List, Optional, Union
 
@@ -59,6 +60,19 @@ class Settings(BaseSettings):
     # Name of the collection used by langchain_postgres to store vectors.
     VECTORSTORE_COLLECTION_NAME: str = Field("rag_documents")
 
+    @field_validator("VECTORSTORE_COLLECTION_NAME")
+    def validate_collection_name(cls, v: str) -> str:
+        # Allowlist for vector store table names used also in BM25 raw SQL.
+        # Validates that the name is a safe SQL identifier before use in FROM clause.
+        # _SAFE_TABLE_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+        # if not self._SAFE_TABLE_NAME_RE.match(table_name):
+        #    raise ValueError(f"Unsafe vector store table name: {table_name!r}")
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", v):
+            raise ValueError(
+                f"Invalid VECTORSTORE_COLLECTION_NAME: {v!r}. Must be a valid SQL identifier."
+            )
+        return v
+
     # AI service config
     AI_SERVICE_API_KEY: str
     AI_SERVICE_ENDPOINT: str
@@ -90,10 +104,12 @@ class Settings(BaseSettings):
     RAG_BM25_MIN_SCORE: float = Field(0.0)
     # Max documents passed to LLM after RRF fusion. Prevents context bloat.
     RAG_FINAL_K: int = Field(5)
+    # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.
+    RAG_RETRIEVAL_K: int = Field(10)
 
     # Indexing pipeline
-    INDEXING_CHUNK_SIZE: int = Field(1000)
-    INDEXING_CHUNK_OVERLAP: int = Field(200)
+    INDEXING_CHUNK_SIZE: int = Field(512)
+    INDEXING_CHUNK_OVERLAP: int = Field(50)
     INDEXING_WORKER_POLL_INTERVAL: float = Field(5.0)
     # Seconds after indexing during which a new enqueue is silently dropped.
     # Prevents the post-index CMS update (indexed_at/resumen) from triggering
@@ -101,6 +117,8 @@ class Settings(BaseSettings):
     INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(3600)
     # Dimensions of the active embedding model (text-embedding-3-small = 1536)
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
+    # Minimum total characters for loaded content to be considered non-thin
+    INDEXING_MIN_CONTENT_CHARS: int = Field(200)
 
     # Logging
     LOG_LEVEL: str = Field("INFO")

@@ -11,10 +11,11 @@ from langchain_core.vectorstores import VectorStore
 from langchain_openai.chat_models.base import BaseChatModel
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
+from langfuse.types import TraceContext
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, MessagesState, StateGraph
-from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Send
 from nltk.stem import SnowballStemmer
@@ -132,6 +133,13 @@ def _last_value(existing, new):
 # RAG Assistant and ChatSession classes - LangGraph
 # ---------------------------------------------------------------------------
 
+CHECKPOINT_SERDE = JsonPlusSerializer(
+    allowed_msgpack_modules=[
+        ("rag_api.models.chat", "RetrievalTrace"),
+        ("rag_api.models.chat", "ScoredDocument"),
+    ]
+)
+
 
 class RAGAssistant:
     """
@@ -189,7 +197,11 @@ class RAGAssistant:
         self.vector_store = vector_store
         self.chat_model = chat_model
         self.db_session_factory = db_session_factory
-        self.checkpointer = checkpointer if checkpointer is not None else MemorySaver()
+        self.checkpointer = (
+            checkpointer
+            if checkpointer is not None
+            else MemorySaver(serde=CHECKPOINT_SERDE)
+        )
         self.store = store
         self.callback_handler = callback_handler
         self.score_threshold = score_threshold
@@ -346,7 +358,7 @@ class RAGAssistant:
                     break
             tool_messages = recent_tool_messages[::-1]
 
-            docs_content = "\n\n".join(doc.content for doc in tool_messages)
+            docs_content = "\n\n".join(tm.content for tm in tool_messages)
 
             lf_prompt = None
             if self.langfuse_client is not None:
@@ -382,7 +394,10 @@ class RAGAssistant:
                     # Invoke the template first so the callback handler emits the
                     # prompt-link event, then call the LLM with the formatted messages.
                     formatted = await langchain_template.ainvoke(
-                        {"context": docs_content, "conversation": conversation_messages},
+                        {
+                            "context": docs_content,
+                            "conversation": conversation_messages,
+                        },
                         config=config,
                     )
                     response = await self.chat_model.ainvoke(
@@ -675,7 +690,7 @@ class ChatSession:
 
     def __init__(
         self,
-        assistant: CompiledStateGraph,
+        assistant: "RAGAssistant",
         thread_id: str = None,
         title: Optional[str] = None,
         is_new: bool = False,
@@ -684,7 +699,7 @@ class ChatSession:
         Initialize the ChatSession.
 
         Args:
-            assistant (CompiledStateGraph): The compiled state graph of the assistant.
+            assistant (RAGAssistant): The RAG assistant instance.
             thread_id (str, optional): The thread ID for the session. Defaults to None.
             title (str, optional): The conversation title. Defaults to None.
             is_new (bool, optional): True when the conversation was just created. Defaults to False.
@@ -728,14 +743,24 @@ class ChatSession:
             run_id = uuid4()
         config = {**self.graph_config, "run_id": run_id}
         if self.assistant.callback_handler is not None:
-            handler = LangfuseCallbackHandler()
+            handler = LangfuseCallbackHandler(
+                trace_context=TraceContext(session_id=self.thread_id)
+            )
             self._langfuse_handler = handler
             config["callbacks"] = [handler]
         response = await self.assistant.invoke(message, config=config)
         last_message = response["messages"][-1]
         documents = response.get("context_index", {}).get(last_message.id, [])
-        sources = list(set(doc.metadata["source"] for doc in documents))
-        trace_id = self._langfuse_handler.last_trace_id if self._langfuse_handler else None
+        sources = list(
+            set(
+                doc.metadata.get("source", "")
+                for doc in documents
+                if doc.metadata.get("source")
+            )
+        )
+        trace_id = (
+            self._langfuse_handler.last_trace_id if self._langfuse_handler else None
+        )
         return (last_message, sources, trace_id)
 
     async def stream_chunks(self, message: str, run_id: Optional[str] = None):
@@ -753,7 +778,9 @@ class ChatSession:
             run_id = uuid4()
         config = {**self.graph_config, "run_id": run_id}
         if self.assistant.callback_handler is not None:
-            handler = LangfuseCallbackHandler()
+            handler = LangfuseCallbackHandler(
+                trace_context=TraceContext(session_id=self.thread_id)
+            )
             self._langfuse_handler = handler
             config["callbacks"] = [handler]
         async for chunk, metadata in self.assistant.stream(message, config=config):
@@ -793,7 +820,13 @@ class ChatSession:
         """
         context_index = await self.assistant.get_context_index(self.graph_config)
         return {
-            msg_id: list(set(doc.metadata["source"] for doc in docs))
+            msg_id: list(
+                set(
+                    doc.metadata.get("source", "")
+                    for doc in docs
+                    if doc.metadata.get("source")
+                )
+            )
             for msg_id, docs in context_index.items()
         }
 
@@ -811,7 +844,13 @@ class ChatSession:
         context = await self.assistant.get_context(
             self.graph_config, message_id=message_id
         )
-        return list(set(doc.metadata["source"] for doc in context))
+        return list(
+            set(
+                doc.metadata.get("source", "")
+                for doc in context
+                if doc.metadata.get("source")
+            )
+        )
 
     def reset(self):
         """

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
@@ -124,11 +125,15 @@ async def post_observability_score(
     settings = get_settings()
     try:
         backend = get_observability_backend(settings)
-        ext_id = backend.post_score(
-            trace_id=trace_id,
-            score=score,
-            comment=comment,
-            idempotency_key=str(feedback_id),
+        loop = asyncio.get_event_loop()
+        ext_id = await loop.run_in_executor(
+            None,
+            lambda: backend.post_score(
+                trace_id=trace_id,
+                score=score,
+                comment=comment,
+                idempotency_key=str(feedback_id),
+            ),
         )
 
         if ext_id is not None:

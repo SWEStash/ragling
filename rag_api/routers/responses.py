@@ -101,22 +101,29 @@ async def _stream_v2_events(
 
     # --- events 3: response.text.delta (one per LLM chunk) ---
     run_id = uuid4()
-    async for message_chunk, _metadata in chat_session.stream_chunks(
-        message, run_id=run_id
-    ):
-        if message_chunk.content and message_chunk.type == "AIMessageChunk":
-            if item_id == "":
-                item_id = message_chunk.id
-            chunk_text = message_chunk.content
-            accumulated_text += chunk_text
-            yield _sse_event(
-                "response.text.delta",
-                {
-                    "type": "response.text.delta",
-                    "item_id": item_id,
-                    "delta": chunk_text,
-                },
-            )
+    try:
+        async for message_chunk, _metadata in chat_session.stream_chunks(
+            message, run_id=run_id
+        ):
+            if message_chunk.content and message_chunk.type == "AIMessageChunk":
+                if item_id == "":
+                    item_id = message_chunk.id
+                chunk_text = message_chunk.content
+                accumulated_text += chunk_text
+                yield _sse_event(
+                    "response.text.delta",
+                    {
+                        "type": "response.text.delta",
+                        "item_id": item_id,
+                        "delta": chunk_text,
+                    },
+                )
+    except Exception as exc:
+        yield _sse_event(
+            "response.error",
+            {"type": "response.error", "error": str(exc)},
+        )
+        return
 
     # --- event 4: response.text.done ---
     yield _sse_event(

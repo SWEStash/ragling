@@ -101,6 +101,21 @@ _SUPPORTED_EXTENSIONS = {
     *_IMAGE_EXTENSIONS,
 }
 _COMPRESSED_EXTENSIONS = {".zip", ".rar"}
+# Extensions for which BS fallbacks are meaningless
+_BINARY_DOCUMENT_EXTENSIONS = {
+    ".pdf",
+    ".docx",
+    ".pptx",
+    ".xlsx",
+    ".txt",
+    ".md",
+    *_IMAGE_EXTENSIONS,
+}
+
+
+def _is_thin(docs: list[Document], min_chars: int) -> bool:
+    """Return True if docs is empty or total chars < min_chars."""
+    return sum(len(d.page_content) for d in docs) < min_chars
 
 
 def _extract_youtube_id(url: str) -> str | None:
@@ -177,7 +192,7 @@ async def _load_with_docling(
         text = result.document.export_to_markdown()
         if not text.strip():
             return []
-        return [Document(page_content=text, metadata={"source": str(path_or_url)})]
+        return [Document(page_content=text, metadata={"source_url": str(path_or_url)})]
 
     return await loop.run_in_executor(None, _load)
 
@@ -233,7 +248,7 @@ async def _load_compressed(url: str, token: str) -> list[Document]:
                     str(p), enable_ocr=p.suffix.lower() in _IMAGE_EXTENSIONS
                 )
                 for d in loaded:
-                    d.metadata["source"] = url  # attribute to archive URL
+                    d.metadata["source_url"] = url  # attribute to archive URL
                 docs.extend(loaded)
             except Exception as e:
                 logger.warning("Could not load %s from archive: %s", p.name, e)
@@ -335,7 +350,7 @@ async def _fetch_web_page(url: str) -> list[Document]:
     if not text.strip():
         raise RuntimeError(f"No text content extractable from {url}")
 
-    return [Document(page_content=text, metadata={"source": url})]
+    return [Document(page_content=text, metadata={"source_url": url})]
 
 
 async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
@@ -355,7 +370,7 @@ async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
             str(tmp_path), enable_ocr=suffix in _IMAGE_EXTENSIONS
         )
         for d in docs:
-            d.metadata["source"] = url
+            d.metadata["source_url"] = url
         return docs
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -367,7 +382,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
         logger.debug("Loading source [youtube]: %s", url)
         try:
             text = await _fetch_youtube_transcript(url)
-            return [Document(page_content=text, metadata={"source": url})]
+            return [Document(page_content=text, metadata={"source_url": url})]
         except Exception as exc:
             raise RuntimeError(f"YouTube transcript failed for {url}: {exc}") from exc
 
@@ -387,34 +402,44 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
             ) from exc
 
     logger.debug("Loading source [url]: %s", url)
-    # External URL — try Docling first; fall back to plain HTTP extraction for web pages
-    # (Docling works well for PDFs/DOCX but may return empty content or fail on HTML pages)
+    is_web_eligible = ext not in _BINARY_DOCUMENT_EXTENSIONS
+    min_chars = settings.INDEXING_MIN_CONTENT_CHARS
+
+    # Tier 1: Docling
     docling_exc: Exception | None = None
+    docs: list[Document] = []
     try:
         docs = await _load_with_docling(url, enable_ocr=ext in _IMAGE_EXTENSIONS)
-        if docs:
-            return docs
-        # Docling loaded the URL but extracted nothing — treat as soft failure
-        docling_exc = RuntimeError(f"Docling returned no content for {url}")
-        logger.info(
-            "Docling returned no content for %s — falling back to web extraction", url
-        )
     except Exception as exc:
         docling_exc = exc
-
-    # Only fall back to web-page extraction when the URL has no recognised document
-    # extension (e.g. plain HTML page, unknown extension, no extension at all).
-    if ext not in _SUPPORTED_EXTENSIONS:
-        try:
-            return await _fetch_web_page(url)
-        except Exception as web_exc:
+        if not is_web_eligible:
+            raise RuntimeError(f"DoclingLoader failed for {url}: {exc}") from exc
+        logger.info("Docling failed for %s (%s) — trying BeautifulSoup", url, exc)
+    else:
+        if docs and not _is_thin(docs, min_chars):
+            return docs
+        if not is_web_eligible:
             raise RuntimeError(
-                f"Failed to load {url}: Docling=({docling_exc}), HTTP=({web_exc})"
-            ) from docling_exc
+                f"Docling returned insufficient content for {url} "
+                f"({sum(len(d.page_content) for d in docs)} chars)"
+            )
+        char_count = sum(len(d.page_content) for d in docs)
+        logger.info(
+            "Docling returned %s for %s (%d chars) — trying BeautifulSoup",
+            "thin content" if docs else "no content",
+            url,
+            char_count,
+        )
+        docling_exc = RuntimeError(f"Docling returned thin/no content for {url}")
 
-    raise RuntimeError(
-        f"DoclingLoader failed for {url}: {docling_exc}"
-    ) from docling_exc
+    # Tier 2: BeautifulSoup (web-eligible only)
+    try:
+        bs_docs = await _fetch_web_page(url)
+    except Exception as bs_exc:
+        raise RuntimeError(
+            f"Failed to load {url}: Docling=({docling_exc}), BeautifulSoup=({bs_exc})"
+        ) from docling_exc
+    return bs_docs
 
 
 # ---------------------------------------------------------------------------
@@ -433,10 +458,10 @@ class IndexingService:
         self.vector_store = vector_store
         self.settings = settings
         self._active_embedding_model: Optional[EmbeddingModel] = None
-        self._splitter = RecursiveCharacterTextSplitter(
+        self._splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+            encoding_name="cl100k_base",
             chunk_size=settings.INDEXING_CHUNK_SIZE,
             chunk_overlap=settings.INDEXING_CHUNK_OVERLAP,
-            separators=["\n\n", "\n", ". ", " ", ""],
         )
 
     # ------------------------------------------------------------------
@@ -603,11 +628,18 @@ class IndexingService:
         Index or re-index a content:
         1. Fetch full entry from CMS (always — payload content is ignored)
         2. Load all sources (YouTube transcripts, files via Docling, compressed archives)
-        3. Skip if content unchanged (hash match)
-        4. Delete old chunks from PGVector + document_chunks
-        5. Split → embed → store in PGVector
-        6. Write document_chunks shadow rows with to_tsvector()
-        7. Upsert document_sources row
+        3. Aggregate text for change detection — sort pages so hash is stable regardless of the order CMS returns sources
+        4. Fetch or create DocumentSource
+        5. Skip re-indexing if unchanged, but still run post-index CMS update
+        6. Delete old chunks if re-indexing
+        7. Split — preserves per-doc metadata (including source URL) per chunk
+        8. Generate per-source summaries in parallel (non-fatal)
+        9. Generate overall summary (non-fatal)
+        10. Build contextualized documents with summary prefix for embedding
+        11. Embed contextualized chunks
+        12. Upsert document source
+        13. Write document_chunks shadow rows using original (non-prefixed) text
+        14. Post-index: update CMS and propagate overall summary to metadata
         """
         # 1. Fetch full entry from CMS (always — ignore payload content)
         try:
@@ -650,7 +682,7 @@ class IndexingService:
             for d in result:
                 d.metadata.update(
                     {
-                        "source": d.metadata.get("source", src_url),
+                        "source_url": d.metadata.get("source_url", src_url),
                         "documentId": cms_metadata["documentId"],
                         "source_type": job.source_type,
                         "title": title,
@@ -727,27 +759,99 @@ class IndexingService:
         if doc_source is not None:
             await self._delete_chunks(doc_source)
 
-        # 7. Split — preserves per-doc metadata (including source URL) per chunk
-        source_url = f"{self.settings.CMS_URL.rstrip('/')}/api/{job.source_type}/{job.source_id}"
+        # 7. Split — preserves per-doc metadata (including source URL) per chunk.
+        # `cms_source_url` here is the CMS content URL, stored only in DocumentSource
+        # (DB record). It is NOT injected into chunk metadata; each chunk's metadata
+        # carries its own "source_url" inherited from the loader (see step 8 / step 10).
+        cms_source_url = f"{self.settings.CMS_URL.rstrip('/')}/api/{job.source_type}/{job.source_id}"
         texts = self._splitter.split_documents(all_docs)
         if not texts:
             raise ValueError(f"Text splitting produced no chunks for {job.source_id}")
         logger.debug("Split content %s into %d chunk(s)", job.source_id, len(texts))
 
-        # 8. Embed and store — returns list of assigned IDs (strings)
-        embedding_ids = await self.vector_store.aadd_documents(texts)
+        # 8. Generate per-source summaries in parallel (non-fatal).
+        # "source_url" in chunk/doc metadata is the *individual source URL*, set by each
+        # loader — not the content URL stored in `source_url` above:
+        #   - CMS files  → _load_cms_file sets it to the CMS upload URL
+        #   - External URLs → Docling / BeautifulSoup set it to the external URL
+        #   - ZIP archives  → all files extracted from the archive share source_url = zip_url
+        # Grouping all_docs by this key gives one summary per source, not per content.
+        _MAX_SUMMARY_TOKENS = 16000
+        unique_sources = list(
+            dict.fromkeys(d.metadata.get("source_url", "") for d in all_docs)
+        )
+        source_texts: dict[str, str] = {}
+        for d in all_docs:
+            src = d.metadata.get("source_url", "")
+            source_texts[src] = source_texts.get(src, "") + "\n\n" + d.page_content
+
+        async def _summarize_source(src: str) -> tuple[str, str]:
+            raw = source_texts[src]
+            tokens = _tokenizer.encode(raw)
+            text_input = (
+                _tokenizer.decode(tokens[:_MAX_SUMMARY_TOKENS])
+                if len(tokens) > _MAX_SUMMARY_TOKENS
+                else raw
+            )
+            summary = await generate_summary(text=text_input, title=title)
+            return src, summary
+
+        summary_results = await asyncio.gather(
+            *[_summarize_source(src) for src in unique_sources],
+            return_exceptions=True,
+        )
+        source_summaries: dict[str, str] = {}
+        for src, result in zip(unique_sources, summary_results):
+            if isinstance(result, Exception):
+                logger.warning(
+                    "Summary generation failed for source %s: %s", src, result
+                )
+            else:
+                source_summaries[src] = result[1]
+
+        # 9. Generate overall summary from concatenated per-source summaries (cheap)
+        overall_summary = ""
+        try:
+            if source_summaries:
+                combined_summaries = "\n\n".join(source_summaries.values())
+                overall_summary = await generate_summary(
+                    text=combined_summaries, title=title
+                )
+        except Exception as exc:
+            logger.warning(
+                "Overall summary generation failed for %s: %s", job.source_id, exc
+            )
+
+        # 10. Build contextualized documents with per-source summary prefix for embedding.
+        # split_documents propagates each parent doc's metadata (including "source_url")
+        # to its chunks, so `doc.metadata["source_url"]` here is the same source URL used
+        # as the key in source_summaries — the lookup correctly maps chunk → source summary.
+        contextualized_texts = [
+            Document(
+                page_content=(
+                    f"[Resumen: {source_summaries[src]}]\n\n{doc.page_content}"
+                    if (src := doc.metadata.get("source_url", "")) in source_summaries
+                    else doc.page_content
+                ),
+                metadata=doc.metadata,
+            )
+            for doc in texts
+        ]
+
+        # 11. Embed and store contextualized documents — returns list of assigned IDs (strings)
+        embedding_ids = await self.vector_store.aadd_documents(contextualized_texts)
         logger.info(
             "Embedded and stored %d chunk(s) for content %s",
             len(texts),
             job.source_id,
         )
 
-        # 9. Upsert DocumentSource first so doc_source.id is available for chunks
+        # 12. Upsert DocumentSource first so doc_source.id is available for chunks
         if doc_source is None:
             doc_source = DocumentSource(
                 source_type=job.source_type,
                 source_id=job.source_id,
-                source_url=source_url,
+                source_url=cms_source_url,
                 title=title,
                 language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
@@ -768,7 +872,8 @@ class IndexingService:
 
         job.document_source_id = doc_source.id
 
-        # 10. Write document_chunks shadow rows with the correct document_source_id
+        # 13. Write document_chunks shadow rows using original (non-prefixed) text
+        #     so BM25 full-text search operates on clean keyword content
         chunk_text_list = [d.page_content for d in texts]
         await self._insert_document_chunks(
             source_id=doc_source.id,
@@ -781,16 +886,17 @@ class IndexingService:
         # Commit indexing data before CMS PUT so the cooldown check works
         await self.db.commit()
 
-        # 11. Post-index: generate summary, update CMS, propagate to metadata
+        # 14. Post-index: update CMS and propagate overall summary to metadata
         try:
-            summary = await generate_summary(text=combined_text, title=title)
-
             await self._update_cms_post_index(
-                job.source_id, summary, locale=job.language
+                job.source_id, overall_summary, locale=job.language
             )
 
             # Propagate summary to DocumentSource metadata
-            doc_source.metadata_ = {**(doc_source.metadata_ or {}), "summary": summary}
+            doc_source.metadata_ = {
+                **(doc_source.metadata_ or {}),
+                "summary": overall_summary,
+            }
 
             await self.db.flush()
             logger.info("Post-index tasks completed for %s", job.source_id)

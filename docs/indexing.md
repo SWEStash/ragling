@@ -1,0 +1,186 @@
+# Developer Guide: Indexing Pipeline
+
+## 1. Overview
+
+The indexing pipeline ingests content from CMS into a dual-store retrieval system:
+**pgvector** for dense (embedding-based) search, and a **BM25 shadow table** for sparse
+(keyword-based) search. Both stores are populated from the same chunking run, allowing
+the RAG query pipeline (see `docs/rag_architecture.md`) to run hybrid retrieval.
+
+The pipeline is driven by a persistent job queue. CMS sends a webhook whenever content
+changes; the webhook enqueues a job; a background worker claims and processes it. Each
+processed document becomes a `DocumentSource` row with many `DocumentChunk` shadow rows.
+
+---
+
+## 2. Data Model
+
+Four tables form the indexing domain (`rag_api/models/db.py`):
+
+| Table | Purpose |
+|-------|---------|
+| `EmbeddingModel` | Catalog of embedding model deployments. A partial-unique index enforces at most one active model (`is_active = True`). |
+| `DocumentSource` | One row per `(source_type, source_id, language)`. Holds the SHA-256 content hash used for change detection and a `metadata_` JSONB column containing the document summary written back from CMS. |
+| `DocumentChunk` | Shadow row per chunk. `id` matches the `langchain_id` in the pgvector table. `content_tsv` is a pre-computed `TSVECTOR` used for BM25 candidate retrieval. |
+| `IndexingQueue` | Job queue with a status machine: `pending → processing → completed/failed`. Supports exponential backoff and a cooldown guard. |
+
+**Key relationships:**
+
+- `DocumentSource → DocumentChunk` (CASCADE DELETE): deleting a source removes all its chunks.
+- `EmbeddingModel → DocumentSource`: each source records which embedding model was used; a mismatch triggers re-embedding on next index.
+- `DocumentChunk.id` is a logical reference to the pgvector table — **no foreign key** — so that `PGVectorStore` can manage its own schema independently.
+
+---
+
+## 3. Entry Points
+
+| Trigger | Path | `skip_cooldown` |
+|---------|------|-----------------|
+| CMS webhook | `POST /v1/indexing/enqueue` → `IndexingService.enqueue_document()` | `False` |
+| Manual re-index | same endpoint, explicit operator call | `True` |
+
+The **cooldown guard** (default 3600 s, `INDEXING_POST_INDEX_COOLDOWN_SECONDS`) silently
+drops webhook-triggered re-enqueues that arrive within the window after a successful index.
+This prevents an infinite loop: the pipeline writes `indexed_at`/`resumen` back to CMS
+after indexing, which would otherwise fire another webhook → re-index cycle.
+
+`skip_cooldown=True` bypasses the guard so deliberate manual triggers are never silently
+dropped.
+
+---
+
+## 4. Worker Loop (`IndexingService.run_worker`)
+
+The worker is started as a background `asyncio` task during app lifespan
+(`rag_api/main.py`). It runs continuously:
+
+1. **Claim** the next `pending` job with `SELECT … FOR UPDATE SKIP LOCKED` — atomically
+   marks it as `processing`. Safe for future multi-worker deployments.
+2. **Dispatch** to `_handle_index` (or `_handle_delete`).
+3. **On success**: mark `completed`.
+4. **On failure**: roll back the aborted transaction, then write the error and either:
+   - Mark `failed` if `attempts >= max_attempts`, or
+   - Re-schedule `pending` with **exponential backoff**: `5^attempts` minutes
+     (5 min, 25 min, 125 min, …).
+5. **When queue drains**: call `vector_store.areindex()` to rebuild IVFFlat centroids so
+   newly added embeddings are well-clustered for ANN search.
+6. **Sleep** for `INDEXING_WORKER_POLL_INTERVAL` (default 5.0 s) when idle.
+
+Each job runs inside its own database session (created inside the loop) to avoid
+long-lived transactions.
+
+---
+
+## 5. Source Loading — Two-Tier Chain
+
+`_load_source(url, settings)` routes each source URL to the appropriate loader:
+
+| Condition | Handler | Notes |
+|-----------|---------|-------|
+| YouTube URL (youtu.be / youtube.com) | `_fetch_youtube_transcript` | Priority order: manual ES → auto ES → manual EN → auto EN |
+| `.zip` / `.rar` extension | `_load_compressed` | Extracts archive, loads each supported file with Docling, attributes all docs to the archive URL |
+| URL starts with `CMS_URL` | `_load_cms_file` | Downloads with `Bearer` token, then passes to Docling |
+| Everything else (external URL) | Two-tier fallback | See below |
+
+**Two-tier fallback for external URLs:**
+
+1. **Docling** (primary) — handles PDF, DOCX, PPTX, XLSX, HTML, images (with OCR via
+   Tesseract). Exports to Markdown.
+2. **BeautifulSoup** (fallback, web-eligible only) — fires when Docling returns thin or
+   no content (`< INDEXING_MIN_CONTENT_CHARS` total chars). Strips `script/style/nav/
+   header/footer` before extraction.
+
+**Binary document types** (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.txt`, `.md`, images)
+never fall back to BeautifulSoup — they raise immediately if Docling fails, because those
+loaders cannot parse binary formats.
+
+---
+
+## 6. `_handle_index` Step-by-Step
+
+All steps run inside a single database session. Steps 1–13 are transactional; the commit
+after step 13 starts the cooldown window.
+
+| Step | What happens | Why |
+|------|-------------|-----|
+| 1 | Fetch full entry from CMS (always — ignore webhook payload content) | Webhook payload may be partial; canonical data lives in CMS |
+| 2 | Load all sources in parallel (`asyncio.gather`, `return_exceptions=True`) | Partial failure: one bad source doesn't abort the rest |
+| 3 | Compute SHA-256 of sorted `page_content` strings | Sort is order-stable regardless of CMS `sources` ordering |
+| 4 | Fetch or create `DocumentSource` | Upsert pattern — safe for first-time and re-index |
+| 5 | Skip-unchanged path (hash + status + model match) | Avoids redundant re-embedding; still runs post-index CMS update |
+| 6 | Delete old chunks (`_delete_chunks`) | Cascade: `adelete` from pgvector + `DELETE` from `document_chunks` |
+| 7 | Split with `RecursiveCharacterTextSplitter.from_tiktoken_encoder` | Token-based splits (cl100k_base, 512 tokens, 50 overlap) — see §7 |
+| 8 | Generate per-source summaries in parallel | Each source summarized independently; failures are non-fatal (no prefix for that source) |
+| 9 | Generate overall summary from concatenated per-source summaries | Input is small (N × ≤500 chars) vs. full raw content (≤16k tokens) |
+| 10 | Build `contextualized_texts` — new `Document`s with `[Resumen: …]\n\n{chunk}` prefix | Contextual chunking — see §7 |
+| 11 | `aadd_documents(contextualized_texts)` → returns `embedding_ids` | Prefix-enhanced vectors stored in pgvector |
+| 12 | Upsert `DocumentSource` (title, hash, char_count, chunk_count, status, metadata_) | — |
+| 13 | `_insert_document_chunks` with **original** `texts` (no prefix) | BM25 operates on clean keyword content — summary prefix would bias TF-IDF scores |
+| *(flush + commit)* | Cooldown window begins here | CMS write-back fires after this point |
+| 14 | `_update_cms_post_index` (try/except, non-fatal) + propagate `overall_summary` to `metadata_` | Non-fatal: indexing is already committed even if CMS is unreachable |
+
+---
+
+## 7. Chunking Design
+
+### Token-based splitting
+
+The embedding model (`text-embedding-3-small`) has an 8191-token context window.
+Character-based splits produce chunks of wildly varying token counts (code vs. prose).
+Token-based splits using `cl100k_base` — the same encoder as the embedding model —
+guarantee consistent context-window usage per chunk.
+
+**512 tokens / 50 overlap** is a widely-validated retrieval sweet spot. 50 tokens of
+overlap preserve sentence continuity across boundaries without inflating storage.
+
+### Contextual prefix (contextual chunking)
+
+Chunks lose document-level context when split: a chunk about "the second phase" gives the
+embedding model no signal about whether the document is about optimization, evaluation, or
+something else.
+
+The pipeline prepends a source summary before embedding:
+
+```
+[Resumen: <source summary>]
+
+<original chunk text>
+```
+
+Each vector encodes both what the chunk says *and* what the document is about. The prefix
+is embedded in the vector only — it is **not** stored in `DocumentChunk.content_tsv` and
+**not** sent to the BM25 pipeline, so keyword search operates on clean text.
+
+---
+
+## 8. BM25 Shadow Table Design
+
+`DocumentChunk` stores a `content_tsv TSVECTOR` column precomputed at insert time:
+
+```python
+func.to_tsvector('spanish', content)
+```
+
+- **Spanish Snowball stemmer**: applied at indexing time. "red", "redes", and
+  "redndo" all stem to the same form — the same stemmer is applied to queries at
+  search time via `websearch_to_tsquery('spanish', …)`.
+- **GIN index** on `content_tsv`: enables fast `@@` operator queries for FTS candidate
+  retrieval without a full table scan.
+- **No `content` column**: the original text lives only in the pgvector table
+  (`langchain_id`). The shadow table stores only the tsvector and the chunk metadata
+  needed for BM25 reranking (see `docs/rag_architecture.md` §5 for the two-stage search).
+
+---
+
+## 9. Config Reference
+
+All settings are in `rag_api/config.py` (`Settings` class):
+
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `INDEXING_CHUNK_SIZE` | `512` | Token count per chunk |
+| `INDEXING_CHUNK_OVERLAP` | `50` | Overlap tokens between adjacent chunks |
+| `INDEXING_MIN_CONTENT_CHARS` | `200` | Threshold below which content is "thin" and triggers the BeautifulSoup fallback |
+| `INDEXING_WORKER_POLL_INTERVAL` | `5.0` | Worker loop sleep when queue is empty (seconds) |
+| `INDEXING_POST_INDEX_COOLDOWN_SECONDS` | `3600` | Drop webhook re-enqueues within this window after a successful index |
+| `AI_SERVICE_EMBEDDING_DIMENSIONS` | `1536` | Dimensions of the active embedding model (`text-embedding-3-small`) |
