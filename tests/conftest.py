@@ -25,45 +25,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-# ---------------------------------------------------------------------------
-# Environment – set test defaults BEFORE any rag_api import can trigger
-# get_settings().  Fixtures that need the real app must use these or
-# override them.
-# ---------------------------------------------------------------------------
-
-_TEST_ENV = {
-    "AI_SERVICE_API_KEY": "test-key",
-    "AI_SERVICE_ENDPOINT": "https://test.openai.azure.com/",
-    "AI_SERVICE_CHAT_DEPLOYMENT_NAME": "gpt-4o-mini",
-    "AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME": "text-embedding-3-small",
-    "LANGFUSE_PUBLIC_KEY": "test-public-key",
-    "LANGFUSE_SECRET_KEY": "test-secret-key",
-    "LANGFUSE_HOST": "http://localhost:3000",
-    "CMS_URL": "http://localhost:1400",
-    "CMS_API_TOKEN": "test-token",
-    "POSTGRES_HOST": "localhost",
-    "POSTGRES_PORT": "5432",
-    "POSTGRES_USER": "postgres",
-    "POSTGRES_PASSWORD": "postgres",
-    "POSTGRES_DB": "rag_unit_test",
-    "API_PORT": "8000",
-    "RAG_THRESHOLD_SCORE": "0.3",
-    "RAG_ASSISTANT_NAME": "Asistente",
-    "ENV": "testing",
-}
-
-
-@pytest.fixture(autouse=True)
-def _set_test_env(monkeypatch):
-    """Inject test environment variables for every test."""
-    for key, value in _TEST_ENV.items():
-        monkeypatch.setenv(key, value)
-
 
 @pytest.fixture
 def fake_settings():
     """
-    Factory fixture: returns a Settings instance merging _TEST_ENV with caller-supplied overrides.
+    Factory fixture: returns a Settings instance with caller-supplied overrides.
+    Base values come from the environment's .env file.
 
     Usage::
 
@@ -73,7 +40,7 @@ def fake_settings():
     from rag_api.config import Settings
 
     def _factory(**overrides):
-        return Settings(**{**_TEST_ENV, **overrides})
+        return Settings(**overrides)
 
     return _factory
 
@@ -181,10 +148,10 @@ def sample_ai_message() -> AIMessage:
 
 @pytest.fixture
 def settings():
-    """Settings instance populated with test environment values."""
+    """Settings instance loaded from the environment's .env file."""
     from rag_api.config import Settings
 
-    return Settings(**_TEST_ENV)
+    return Settings()
 
 
 @pytest.fixture
@@ -484,12 +451,12 @@ async def async_client(
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
         patch("rag_api.database.async_sessionmaker", return_value=MagicMock()),
-        patch("rag_api.database.PGVector", return_value=mock_vector_store),
+        patch("rag_api.database.PGEngine", MagicMock()),
         # Patch lifespan dependencies at their source modules so reloads pick them up
         patch("psycopg_pool.AsyncConnectionPool"),
         patch("langgraph.checkpoint.postgres.aio.AsyncPostgresSaver") as mock_saver_cls,
         patch("langgraph.store.postgres.aio.AsyncPostgresStore") as mock_store_cls,
-        patch("langfuse.callback.CallbackHandler", return_value=mock_langfuse_handler),
+        patch("langfuse.langchain.CallbackHandler", return_value=mock_langfuse_handler),
         patch("rag_api.config.get_settings") as mock_settings,
     ):
         mock_saver_cls.return_value.setup = AsyncMock()
@@ -497,7 +464,7 @@ async def async_client(
 
         from rag_api.config import Settings
 
-        mock_settings.return_value = Settings(**_TEST_ENV)
+        mock_settings.return_value = Settings()
 
         import importlib
 
@@ -535,19 +502,16 @@ async def async_client(
 # Database fixtures (for integration tests with real pgvector)
 #
 # These fixtures require a running PostgreSQL instance with pgvector.
-# Configure via POSTGRES_TEST_* env vars (separate from production).
+# The DB URL is read from Settings().DATABASE_URI (one DB per environment).
 # Mark tests with @pytest.mark.integration to use them.
 # ---------------------------------------------------------------------------
 
 
 def _test_db_url() -> str:
-    """Build the test database URL from environment variables."""
-    host = os.getenv("POSTGRES_TEST_HOST", "localhost")
-    port = os.getenv("POSTGRES_TEST_PORT", "5432")
-    user = os.getenv("POSTGRES_TEST_USER", "postgres")
-    password = os.getenv("POSTGRES_TEST_PASSWORD", "postgres")
-    db = os.getenv("POSTGRES_TEST_DB", "rag_api_test")
-    return f"postgresql+psycopg://{user}:{password}@{host}:{port}/{db}"
+    """Use the DATABASE_URI from Settings — one DB per environment."""
+    from rag_api.config import Settings
+
+    return str(Settings().DATABASE_URI)
 
 
 @pytest.fixture(scope="session")
@@ -614,17 +578,23 @@ async def pg_async_session(pg_async_engine):
 @pytest.fixture(scope="session")
 def create_custom_schema(pg_sync_engine):
     """
-    Create all custom ORM tables (users, conversations, embedding_models,
-    document_sources, document_chunks, indexing_queue, feedback) once per
-    test session and drop them on teardown.
-
-    Must be requested explicitly by integration tests that need these tables.
+    Guard fixture: asserts all custom ORM tables exist (created by Alembic).
+    Never creates or drops tables.
     """
+    from sqlalchemy import inspect as sa_inspect
+
     from rag_api.models.db import Base
 
-    Base.metadata.create_all(pg_sync_engine)
+    existing = set(sa_inspect(pg_sync_engine).get_table_names())
+    required = set(Base.metadata.tables.keys())
+    missing = required - existing
+    if missing:
+        pytest.fail(
+            f"Required tables missing: {sorted(missing)}. "
+            f"Run: alembic upgrade head"
+        )
     yield
-    Base.metadata.drop_all(pg_sync_engine)
+    # No teardown — tests must never alter the schema.
 
 
 @pytest.fixture(scope="session")
@@ -638,25 +608,33 @@ def pg_engine_v2(pg_async_engine):
 @pytest.fixture
 def pg_clean_tables(pg_sync_engine):
     """
-    Truncate the rag_documents vector store table before and after a test.
-    Used by tests that cannot rely on transaction rollback (PGVectorStore
-    manages its own connections).
+    Tracks langchain_ids inserted during a test and DELETEs them in teardown.
+    Tests (or fixtures) call pg_clean_tables(*ids) to register IDs for cleanup.
+    No TRUNCATE — only the registered rows are removed.
     """
-    with pg_sync_engine.connect() as conn:
-        conn.execute(text("TRUNCATE rag_documents"))
-        conn.commit()
-    yield
-    with pg_sync_engine.connect() as conn:
-        conn.execute(text("TRUNCATE rag_documents"))
-        conn.commit()
+    ids_to_clean: list[str] = []
+
+    def register(*ids: str):
+        ids_to_clean.extend(ids)
+
+    yield register
+
+    if ids_to_clean:
+        with pg_sync_engine.connect() as conn:
+            for doc_id in ids_to_clean:
+                conn.execute(
+                    text("DELETE FROM rag_documents WHERE langchain_id::text = :id"),
+                    {"id": doc_id},
+                )
+            conn.commit()
 
 
 @pytest.fixture
-async def test_vector_store(pg_engine_v2, pg_clean_tables, mock_embedding_model):
+async def test_vector_store(pg_engine_v2, mock_embedding_model):
     """
     A real PGVectorStore connected to the test database (v2 API).
-    Rows are truncated before and after each test via pg_clean_tables.
     Uses the mock embedding model to avoid OpenAI calls.
+    Callers are responsible for registering inserted IDs with pg_clean_tables.
     """
     from langchain_postgres import PGVectorStore
 

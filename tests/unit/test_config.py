@@ -9,35 +9,12 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-# Minimal required fields to instantiate Settings without a real .env file.
-# Mirrors _TEST_ENV from conftest.py (copied here so this file is self-contained).
-_TEST_ENV = {
-    "AI_SERVICE_API_KEY": "test-key",
-    "AI_SERVICE_ENDPOINT": "https://test.openai.azure.com/",
-    "AI_SERVICE_CHAT_DEPLOYMENT_NAME": "gpt-4o-mini",
-    "AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME": "text-embedding-3-small",
-    "LANGFUSE_PUBLIC_KEY": "test-public-key",
-    "LANGFUSE_SECRET_KEY": "test-secret-key",
-    "LANGFUSE_HOST": "http://localhost:3000",
-    "CMS_URL": "http://localhost:1400",
-    "CMS_API_TOKEN": "test-token",
-    "POSTGRES_HOST": "localhost",
-    "POSTGRES_PORT": "5432",
-    "POSTGRES_USER": "postgres",
-    "POSTGRES_PASSWORD": "postgres",
-    "POSTGRES_DB": "rag_unit_test",
-    "API_PORT": "8000",
-    "RAG_THRESHOLD_SCORE": "0.3",
-    "RAG_ASSISTANT_NAME": "Asistente",
-    "ENV": "testing",
-}
-
 
 def fake_settings(**overrides):
-    """Return a Settings instance merging _TEST_ENV with the given overrides."""
+    """Return a Settings instance with explicit overrides; base values come from .env."""
     from rag_api.config import Settings
 
-    return Settings(**{**_TEST_ENV, **overrides})
+    return Settings(**overrides)
 
 
 class TestCORSOriginsValidator:
@@ -93,11 +70,11 @@ class TestComputedFields:
         assert s.AUTH_DISABLED is expected
 
     def test_database_uri_format(self):
-        s = fake_settings()
+        s = fake_settings(POSTGRES_DB="mydb", POSTGRES_HOST="localhost")
         uri = str(s.DATABASE_URI)
         assert uri.startswith("postgresql+psycopg://")
         assert "localhost" in uri
-        assert "rag_unit_test" in uri
+        assert "mydb" in uri
 
     def test_pg_conninfo_format(self):
         s = fake_settings()
@@ -112,6 +89,23 @@ class TestComputedFields:
         s = fake_settings(POSTGRES_PASSWORD="p@ss#word")
         uri = str(s.DATABASE_URI)
         assert "localhost" in uri
+
+
+class TestMinContentChars:
+    def test_is_positive(self):
+        assert fake_settings().INDEXING_MIN_CONTENT_CHARS > 0
+
+
+class TestIndexingChunkSettings:
+    def test_chunk_size_is_positive(self):
+        assert fake_settings().INDEXING_CHUNK_SIZE > 0
+
+    def test_chunk_overlap_is_non_negative(self):
+        assert fake_settings().INDEXING_CHUNK_OVERLAP >= 0
+
+    def test_chunk_overlap_is_less_than_chunk_size(self):
+        s = fake_settings()
+        assert s.INDEXING_CHUNK_OVERLAP < s.INDEXING_CHUNK_SIZE
 
 
 class TestGetSettingsCache:

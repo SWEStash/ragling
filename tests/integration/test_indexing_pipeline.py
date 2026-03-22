@@ -59,6 +59,8 @@ def _make_mock_vector_store():
     store = AsyncMock()
     store.aadd_documents = AsyncMock(return_value=[str(uuid4())])
     store.adelete = AsyncMock()
+    # get_table_name is sync — MagicMock avoids coroutine leaking into ORM attributes
+    store.get_table_name = MagicMock(return_value="test_embeddings")
     return store
 
 
@@ -144,6 +146,8 @@ class TestOcrFlagPropagationInHandleIndex:
         mock_response.content = b"\xff\xd8\xff fake jpeg"
         mock_client = AsyncMock()
         mock_client.get = AsyncMock(return_value=mock_response)
+        # put is used by _update_cms_post_index — sync raise_for_status avoids coroutine leak
+        mock_client.put = AsyncMock(return_value=mock_response)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
@@ -190,6 +194,7 @@ class TestOcrFlagPropagationInHandleIndex:
         mock_response.content = b"%PDF-1.4 content"
         mock_client = AsyncMock()
         mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.put = AsyncMock(return_value=mock_response)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
@@ -238,6 +243,9 @@ class TestOcrFlagPropagationInHandleIndex:
             mock_response.content = content
             return mock_response
 
+        # Shared response for put (used by _update_cms_post_index)
+        put_response = _make_http_response(b"")
+
         # Two HTTP GET calls, one per source URL
         mock_client = AsyncMock()
         mock_client.get = AsyncMock(
@@ -246,6 +254,7 @@ class TestOcrFlagPropagationInHandleIndex:
                 _make_http_response(b"\x89PNG fake"),  # PNG
             ]
         )
+        mock_client.put = AsyncMock(return_value=put_response)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
@@ -288,56 +297,67 @@ class TestOcrFlagPropagationInHandleIndex:
 
 class TestOcrConverterConfiguration:
     """
-    Verify the DocumentConverter + PipelineOptions + TesseractOcrOptions
+    Verify that DocumentConverter + PdfPipelineOptions + TesseractCliOcrOptions
     are wired correctly when _load_with_docling is called with enable_ocr=True.
+
+    _load_with_docling uses DocumentConverter directly (no DoclingLoader).
+    Imports happen inside a nested _load() function, so patches target the
+    docling package directly.
     """
 
     async def test_converter_is_created_with_tesseract_options(self):
         from rag_api.services.indexing import _load_with_docling
 
-        mock_pipeline = MagicMock()
+        mock_result = MagicMock()
+        mock_result.document.export_to_markdown.return_value = "OCR text"
+        mock_converter_cls = MagicMock()
+        mock_converter_cls.return_value.convert.return_value = mock_result
         mock_tesseract_cls = MagicMock(return_value=MagicMock())
-        mock_converter_cls = MagicMock(return_value=MagicMock())
 
         with (
-            patch("rag_api.services.indexing.DoclingLoader") as mock_loader_cls,
             patch(
-                "docling.datamodel.pipeline_options.PipelineOptions",
-                return_value=mock_pipeline,
+                "docling.document_converter.DocumentConverter",
+                mock_converter_cls,
             ),
             patch(
-                "docling.datamodel.pipeline_options.TesseractOcrOptions",
+                "docling.datamodel.pipeline_options.TesseractCliOcrOptions",
                 mock_tesseract_cls,
             ),
-            patch("docling.document_converter.DocumentConverter", mock_converter_cls),
         ):
-            mock_loader_cls.return_value.load.return_value = []
             await _load_with_docling("/tmp/scan.tiff", enable_ocr=True)
 
-        # OCR flag set on pipeline
-        assert mock_pipeline.do_ocr is True
+        # Converter instantiated with format_options containing OCR pipeline
+        mock_converter_cls.assert_called_once()
+        call_kwargs = mock_converter_cls.call_args[1]
+        assert "format_options" in call_kwargs
         # Tesseract configured with spa + eng
         mock_tesseract_cls.assert_called_once_with(lang=["spa", "eng"])
-        # Converter instantiated (receives the pipeline)
-        mock_converter_cls.assert_called_once()
-        # DoclingLoader received the converter
-        loader_call_kwargs = mock_loader_cls.call_args[1]
-        assert "converter" in loader_call_kwargs
 
-    async def test_no_converter_instantiated_when_ocr_disabled(self):
-        """When enable_ocr=False, DocumentConverter is never imported or called."""
+    async def test_ocr_disabled_does_not_set_tesseract_options(self):
+        """When enable_ocr=False, TesseractCliOcrOptions is never instantiated."""
         from rag_api.services.indexing import _load_with_docling
 
+        mock_result = MagicMock()
+        mock_result.document.export_to_markdown.return_value = "Non-OCR text"
         mock_converter_cls = MagicMock()
+        mock_converter_cls.return_value.convert.return_value = mock_result
+        mock_tesseract_cls = MagicMock(return_value=MagicMock())
 
         with (
-            patch("rag_api.services.indexing.DoclingLoader") as mock_loader_cls,
-            patch("docling.document_converter.DocumentConverter", mock_converter_cls),
+            patch(
+                "docling.document_converter.DocumentConverter",
+                mock_converter_cls,
+            ),
+            patch(
+                "docling.datamodel.pipeline_options.TesseractCliOcrOptions",
+                mock_tesseract_cls,
+            ),
         ):
-            mock_loader_cls.return_value.load.return_value = []
             await _load_with_docling("/tmp/document.docx", enable_ocr=False)
 
-        mock_converter_cls.assert_not_called()
+        # Converter is always created, but TesseractCliOcrOptions should not be called
+        mock_converter_cls.assert_called_once()
+        mock_tesseract_cls.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -480,8 +500,9 @@ class TestFullJobLifecycleWithImageSource:
                 AsyncMock(return_value=[_make_doc()]),
             ),
             # Post-index summary generation uses the LLM — skip it
-            patch.object(
-                svc, "generate_summary", AsyncMock(return_value="Summary generated.")
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="Summary generated."),
             ),
             patch.object(svc, "_update_cms_post_index", AsyncMock()),
         ):
@@ -522,7 +543,10 @@ class TestFullJobLifecycleWithImageSource:
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=[_make_doc()]),
             ),
-            patch.object(svc, "generate_summary", AsyncMock(return_value="")),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value=""),
+            ),
             patch.object(svc, "_update_cms_post_index", AsyncMock()),
         ):
             await svc._handle_index(job)
@@ -538,7 +562,7 @@ class TestFullJobLifecycleWithImageSource:
 class TestRealSampleFiles:
     """
     Feed actual generated file bytes through the service's loading helpers.
-    DB and pgvector are mocked; Docling runs for real on TXT/HTML/ZIP inner files.
+    DB and pgvector are mocked; Docling runs for real on TXT/HTML/ZIP/PPTX/DOCX inner files.
     PNG test mocks _load_with_docling to verify the enable_ocr=True flag.
     """
 
@@ -615,6 +639,36 @@ class TestRealSampleFiles:
             f"Got: {all_text[:300]!r}"
         )
 
+    async def test_pptx_file_loads_with_content(self):
+        """neural_architectures_small.pptx → ≥1 Document via Docling."""
+        from rag_api.services.indexing import _load_with_docling
+        from tests.samples.content import neural_architectures
+
+        pptx_path = str(_SAMPLES_DIR / "neural_architectures_small.pptx")
+        docs = await _load_with_docling(pptx_path)
+
+        assert len(docs) >= 1, "Expected at least one Document from neural_architectures_small.pptx"
+        all_text = " ".join(d.page_content for d in docs)
+        assert any(phrase in all_text for phrase in neural_architectures.BM25_ANCHOR_PHRASES), (
+            f"Expected one of {neural_architectures.BM25_ANCHOR_PHRASES} in extracted PPTX text. "
+            f"Got: {all_text[:300]!r}"
+        )
+
+    async def test_docx_file_loads_with_content(self):
+        """model_evaluation_small.docx → ≥1 Document via Docling."""
+        from rag_api.services.indexing import _load_with_docling
+        from tests.samples.content import model_evaluation
+
+        docx_path = str(_SAMPLES_DIR / "model_evaluation_small.docx")
+        docs = await _load_with_docling(docx_path)
+
+        assert len(docs) >= 1, "Expected at least one Document from model_evaluation_small.docx"
+        all_text = " ".join(d.page_content for d in docs)
+        assert any(phrase in all_text for phrase in model_evaluation.BM25_ANCHOR_PHRASES), (
+            f"Expected one of {model_evaluation.BM25_ANCHOR_PHRASES} in extracted DOCX text. "
+            f"Got: {all_text[:300]!r}"
+        )
+
     @pytest.mark.slow
     async def test_png_ocr_enabled_flag_set(self):
         """bias_variance_small.png → _load_with_docling is called with enable_ocr=True."""
@@ -624,7 +678,8 @@ class TestRealSampleFiles:
 
         async def _mock_load_with_docling(path_or_url, enable_ocr: bool = False):
             ocr_flags.append(enable_ocr)
-            return [_make_doc("texto extraído de imagen PNG")]
+            # Content must exceed INDEXING_MIN_CONTENT_CHARS (200) to pass _is_thin check
+            return [_make_doc("Texto extraído de imagen PNG con content suficiente. " * 10)]
 
         mock_response = MagicMock()
         mock_response.raise_for_status = MagicMock()
@@ -654,6 +709,11 @@ class TestRealSampleFiles:
                 "rag_api.services.indexing._load_with_docling",
                 side_effect=_mock_load_with_docling,
             ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value=""),
+            ),
+            patch.object(svc, "_update_cms_post_index", AsyncMock()),
         ):
             await svc._handle_index(job)
 
@@ -675,7 +735,11 @@ class TestMultiLocaleIndexing:
     async def test_two_locales_same_source_id_produce_separate_document_sources(self):
         from rag_api.models.db import DocumentSource
 
-        docs = [Document(page_content="Test text.", metadata={"source": "http://example.com/doc.pdf"})]
+        # Content must exceed INDEXING_MIN_CONTENT_CHARS (200) to pass _is_thin check
+        docs = [Document(
+            page_content="Texto de prueba para indexación multilingüe. " * 10,
+            metadata={"source": "http://example.com/doc.pdf"},
+        )]
 
         added_objects = []
 
@@ -716,6 +780,11 @@ class TestMultiLocaleIndexing:
                     "rag_api.services.indexing.httpx.AsyncClient",
                     return_value=mock_client,
                 ),
+                patch(
+                    "rag_api.services.indexing.generate_summary",
+                    AsyncMock(return_value=""),
+                ),
+                patch.object(svc, "_update_cms_post_index", AsyncMock()),
             ):
                 await svc._handle_index(job)
 

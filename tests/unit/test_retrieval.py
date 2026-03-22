@@ -16,11 +16,11 @@ Tests cover:
 All external services (Azure OpenAI, PostgreSQL) are mocked.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 pytestmark = pytest.mark.unit
 
@@ -39,7 +39,9 @@ class TestRAGAssistantRetrieve:
     """
 
     @pytest.fixture
-    def rag_assistant(self, mock_vector_store, mock_chat_model, mock_db_session_factory):
+    def rag_assistant(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
         """Build a real RAGAssistant with mocked vector store and chat model."""
         from rag_api.services.chat import RAGAssistant
 
@@ -260,7 +262,7 @@ class TestRRFFusion:
         assert len(result) == 5
 
     def test_shared_doc_ranks_above_exclusive_docs(self):
-        """A doc at rank-0 in both lists gets 2× the score of any rank-0-only doc."""
+        """A doc at rank-0 in both lists gets 2x the score of any rank-0-only doc."""
         from rag_api.services.chat import RAGAssistant
 
         vector = [self._vp("shared"), self._vp("v-only")]
@@ -302,7 +304,7 @@ class TestRRFFusion:
         from rag_api.services.chat import RAGAssistant
 
         vector = [(Document(page_content="a", metadata={}), 0.9)]  # id=None
-        bm25 = [(Document(page_content="b", metadata={}), 0.5)]   # id=None
+        bm25 = [(Document(page_content="b", metadata={}), 0.5)]  # id=None
         result = RAGAssistant._rrf_fusion(vector, bm25)
         assert len(result) == 2
 
@@ -571,8 +573,8 @@ class TestHybridRetrieve:
         context = await rag_hybrid.get_context(config)
         assert len(context) >= len(sample_documents)
 
-    def test_default_retrieval_k_is_ten(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    def test_default_retrieval_k_from_settings(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory, settings
     ):
         from rag_api.services.chat import RAGAssistant
 
@@ -582,7 +584,7 @@ class TestHybridRetrieve:
             db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
         )
-        assert assistant.retrieval_k == 10
+        assert assistant.retrieval_k == settings.RAG_RETRIEVAL_K
 
     def test_custom_retrieval_k_is_stored(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
@@ -672,9 +674,7 @@ class TestRankFilterNode:
         mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
         mock_chat_model.ainvoke = AsyncMock(return_value=final)
 
-    async def test_rank_filter_produces_tool_message(
-        self, rag_hybrid, mock_chat_model
-    ):
+    async def test_rank_filter_produces_tool_message(self, rag_hybrid, mock_chat_model):
         """After retrieval, state.messages contains a ToolMessage from rank_filter."""
         self._setup_retrieval(mock_chat_model)
         config = {"configurable": {"thread_id": "rf-tool-msg-1"}}
@@ -695,9 +695,7 @@ class TestRankFilterNode:
         assert isinstance(tool_msg.artifact, list)
         assert all(isinstance(d, Document) for d in tool_msg.artifact)
 
-    async def test_rank_filter_emits_retrieval_trace(
-        self, rag_hybrid, mock_chat_model
-    ):
+    async def test_rank_filter_emits_retrieval_trace(self, rag_hybrid, mock_chat_model):
         """rank_filter adds one RetrievalTrace to state.retrieval_traces per turn."""
         from rag_api.models.chat import RetrievalTrace
 

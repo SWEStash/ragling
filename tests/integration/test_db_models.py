@@ -26,6 +26,7 @@ from rag_api.models.db import (
     Feedback,
     IndexingQueue,
     DocumentSource,
+    User,
 )
 
 pytestmark = pytest.mark.integration
@@ -68,14 +69,51 @@ def _make_indexing_service(db, settings=None):
 async def db_session(pg_async_engine, create_custom_schema):
     """
     Per-test async DB session with SAVEPOINT rollback.
-    Depends on create_custom_schema so all custom tables exist before use.
+
+    Replaces session.commit() with session.flush() and session.rollback()
+    with begin_nested() so that code under test (e.g. get_chat_session,
+    IndexingService.process_job) which calls ``await db.commit()`` or
+    ``await db.rollback()`` does not break the outer transaction — allowing
+    the SAVEPOINT rollback at teardown to clean up all test data.
     """
     factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
     async with factory() as session:
-        async with session.begin():
-            nested = await session.begin_nested()
+        conn = await session.connection()
+        await conn.begin_nested()  # outer SAVEPOINT — rolled back at teardown
+
+        # Redirect commit → flush so the SAVEPOINT stays open.
+        _real_commit = session.commit
+        _real_rollback = session.rollback
+
+        async def _safe_rollback():
+            """Rollback the current nested savepoint and start a fresh one."""
+            nested_txn = session.get_nested_transaction()
+            if nested_txn is not None:
+                await nested_txn.rollback()
+            await session.begin_nested()
+
+        session.commit = session.flush
+        session.rollback = _safe_rollback
+        try:
             yield session
-            await nested.rollback()
+        finally:
+            session.commit = _real_commit
+            session.rollback = _real_rollback
+            # Roll back the outer SAVEPOINT to discard all test data.
+            await conn.rollback()
+
+
+@pytest.fixture
+async def db_user(db_session):
+    """Insert a real User row and return a mock-like object with .id and .external_id."""
+    user = User(external_id=f"test-user-{uuid4().hex[:8]}")
+    db_session.add(user)
+    await db_session.flush()
+    await db_session.refresh(user)
+    mock_user = MagicMock()
+    mock_user.id = user.id
+    mock_user.external_id = user.external_id
+    return mock_user
 
 
 # ---------------------------------------------------------------------------
@@ -145,15 +183,13 @@ class TestConversationCRUD:
 class TestGetChatSessionDependency:
     """Test the get_chat_session FastAPI dependency against a real DB."""
 
-    async def test_creates_conversation_when_no_conversation_id(self, db_session):
+    async def test_creates_conversation_when_no_conversation_id(self, db_session, db_user):
         """Without conversation_id, get_chat_session creates a new Conversation row."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
 
         mock_assistant = MagicMock()
         mock_assistant.callback_handler = None
-        mock_user = MagicMock()
-        mock_user.id = uuid4()
         body = CreateResponseRequest(input="Hello")
 
         with patch("rag_api.dependencies.generate_title", new=AsyncMock(return_value="Test Title")):
@@ -161,7 +197,7 @@ class TestGetChatSessionDependency:
                 body=body,
                 assistant=mock_assistant,
                 db=db_session,
-                current_user=mock_user,
+                current_user=db_user,
             )
 
         # A Conversation row should exist with session.thread_id as its UUID
@@ -173,28 +209,26 @@ class TestGetChatSessionDependency:
         conv = result.scalar_one_or_none()
         assert conv is not None
 
-    async def test_returns_session_for_existing_conversation_id(self, db_session):
+    async def test_returns_session_for_existing_conversation_id(self, db_session, db_user):
         """With a valid conversation_id, get_chat_session loads the existing Conversation."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
 
-        # Pre-create a Conversation
-        conv = Conversation()
+        # Pre-create a Conversation owned by db_user
+        conv = Conversation(user_id=db_user.id)
         db_session.add(conv)
         await db_session.flush()
         await db_session.refresh(conv)
 
         mock_assistant = MagicMock()
         mock_assistant.callback_handler = None
-        mock_user = MagicMock()
-        mock_user.id = uuid4()
         body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         session = await get_chat_session(
             body=body,
             assistant=mock_assistant,
             db=db_session,
-            current_user=mock_user,
+            current_user=db_user,
         )
 
         assert session.thread_id == str(conv.id)
@@ -244,12 +278,12 @@ class TestGetChatSessionDependency:
 
         assert exc_info.value.status_code == 404
 
-    async def test_updates_last_message_at_for_existing_conversation(self, db_session):
+    async def test_updates_last_message_at_for_existing_conversation(self, db_session, db_user):
         """Loading an existing conversation updates its last_message_at timestamp."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
 
-        conv = Conversation()
+        conv = Conversation(user_id=db_user.id)
         db_session.add(conv)
         await db_session.flush()
         await db_session.refresh(conv)
@@ -258,15 +292,13 @@ class TestGetChatSessionDependency:
 
         mock_assistant = MagicMock()
         mock_assistant.callback_handler = None
-        mock_user = MagicMock()
-        mock_user.id = uuid4()
         body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         await get_chat_session(
             body=body,
             assistant=mock_assistant,
             db=db_session,
-            current_user=mock_user,
+            current_user=db_user,
         )
 
         await db_session.refresh(conv)
@@ -422,6 +454,13 @@ class TestIndexingQueueIntegration:
         db_session.add(job)
         await db_session.flush()
 
+        # Release the current nested savepoint so the job row survives
+        # the db.rollback() that process_job calls on error.
+        nested = db_session.get_nested_transaction()
+        if nested is not None:
+            await nested.commit()
+        await db_session.begin_nested()
+
         await svc.process_job(job)
 
         result = await db_session.execute(
@@ -436,15 +475,20 @@ class TestIndexingQueueIntegration:
         If a DocumentSource already exists for the same (type, id), the new job
         should have document_source_id pre-filled.
         """
-        # First seed an EmbeddingModel (required FK for DocumentSource)
-        model = EmbeddingModel(
-            provider="azure_openai",
-            model_name="text-embedding-3-small",
-            dimensions=1536,
-            is_active=True,
+        # Use existing active EmbeddingModel or create one if missing.
+        result = await db_session.execute(
+            select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
         )
-        db_session.add(model)
-        await db_session.flush()
+        model = result.scalar_one_or_none()
+        if model is None:
+            model = EmbeddingModel(
+                provider="azure_openai",
+                model_name="text-embedding-3-small",
+                dimensions=1536,
+                is_active=True,
+            )
+            db_session.add(model)
+            await db_session.flush()
 
         doc_source = DocumentSource(
             source_type="contents",
@@ -620,33 +664,47 @@ class TestDocumentChunkFTS:
     FTS layer for DocumentChunk — exercises content_tsv population and
     Spanish-language ts_rank queries in pure SQL (no indexing service, no Docling).
 
-    Uses its own db_session fixture that does NOT depend on create_custom_schema
-    (which would drop production tables on teardown). Tables must already exist.
+    Depends on create_custom_schema so the document_chunks table exists on a fresh
+    test DB. SAVEPOINT rollback keeps each test isolated without manual cleanup.
     """
 
     @pytest.fixture
-    async def db_session(self, pg_async_engine):
-        """Per-test async session with SAVEPOINT rollback; no schema modification."""
+    async def db_session(self, pg_async_engine, create_custom_schema):
+        """Per-test async session with SAVEPOINT rollback; tables created by create_custom_schema."""
         factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
         async with factory() as session:
-            async with session.begin():
-                nested = await session.begin_nested()
+            conn = await session.connection()
+            await conn.begin_nested()
+            _real_commit = session.commit
+            session.commit = session.flush
+            try:
                 yield session
-                await nested.rollback()
+            finally:
+                session.commit = _real_commit
+                await conn.rollback()
 
     @staticmethod
     async def _make_doc_source(db_session) -> DocumentSource:
-        """Create a DocumentSource using the existing active EmbeddingModel.
+        """Create a DocumentSource for FTS tests.
 
-        Does NOT insert a new EmbeddingModel — the dev DB has exactly one active
-        model (uq_embedding_models_one_active partial unique index) and we must
-        not violate or replace it.  The SAVEPOINT rollback ensures the inserted
-        DocumentSource (and DocumentChunks) are rolled back after each test.
+        Inserts a fresh EmbeddingModel with is_active=True when none exists (fresh
+        test DB). The SAVEPOINT rollback undoes the insert after each test, so the
+        partial unique index uq_embedding_models_one_active is not permanently
+        violated across tests.
         """
         result = await db_session.execute(
             select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
         )
-        model = result.scalar_one()
+        model = result.scalar_one_or_none()
+        if model is None:
+            model = EmbeddingModel(
+                provider="test",
+                model_name="test-embedding-3-small",
+                dimensions=1536,
+                is_active=True,
+            )
+            db_session.add(model)
+            await db_session.flush()
 
         source = DocumentSource(
             source_type="contents",

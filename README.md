@@ -279,30 +279,19 @@ With `ENV="development"` and `AUTH_DISABLED=True` all authentication checks are 
 
 ### Test markers
 
-| Marker | Description | External services required |
+| Marker | Description | Preconditions |
 |---|---|---|
 | `unit` | Unit tests with all services mocked | None |
-| `integration` | Graph and LangGraph integration flows | None (mocks) |
-| `e2e` | End-to-end tests against a live server | API + DB + LLM |
-| `evaluation` | RAG quality evaluation with metrics (RAGAS, ROUGE, BERTScore) | LLM service |
+| `integration` | Real DB operations (pgvector, BM25, indexing) | PostgreSQL + pgvector |
+| `e2e` | Full pipeline against real services | PostgreSQL + pgvector + LLM credentials + seeded DB |
+| `evaluation` | Ragas quality metrics against a seeded eval DB | PostgreSQL + pgvector + LLM credentials + seeded DB + generated dataset |
+| `slow` | Performance benchmarks and concurrency tests | PostgreSQL + pgvector |
 
-### Commands
+### General commands
 
 ```bash
 # All tests
 uv run pytest
-
-# Unit tests only (no external services, fastest)
-uv run pytest -m unit
-
-# Integration tests
-uv run pytest -m integration
-
-# RAG quality evaluation
-uv run pytest -m evaluation
-
-# End-to-end tests (requires a running server and database)
-uv run pytest -m e2e
 
 # Without coverage report (faster)
 uv run pytest --no-cov -q
@@ -312,9 +301,120 @@ uv run pytest tests/unit/test_generation.py
 
 # A specific test
 uv run pytest tests/unit/test_generation.py::TestChatSessionResponseParsing::test_ask_returns_ai_message_and_sources
+
+# Skip slow tests (performance benchmarks, concurrency)
+uv run pytest -m "not slow"
 ```
 
 The HTML coverage report is generated at `htmlcov/index.html`.
+
+### Unit tests
+
+No external services required. All DB, LLM, and HTTP calls are mocked.
+
+```bash
+uv run pytest -m unit
+```
+
+### Integration tests
+
+Integration tests run against a real PostgreSQL database with pgvector. The LLM and external HTTP calls are mocked — only the database layer is real.
+
+**Preconditions:**
+
+1. PostgreSQL with pgvector running and accessible at the `POSTGRES_*` env vars in `.env`
+2. The pgvector extension enabled (`CREATE EXTENSION IF NOT EXISTS vector` — handled automatically by test fixtures)
+
+```bash
+uv run pytest -m integration -v
+```
+
+Tests that commit data (test_indexing_db, test_hybrid_search_db, test_vectordb) perform surgical cleanup in teardown. To verify no orphan rows remain after a run:
+
+```bash
+psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM rag_documents;"
+psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM document_sources;"
+psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM document_chunks;"
+```
+
+Row counts should match their pre-test values.
+
+### End-to-end tests
+
+E2E tests exercise the full RAG pipeline with real LLM calls, real embeddings, and real database operations. Documents are seeded into a dedicated `rag_e2e` collection that does not interfere with production data.
+
+**Preconditions:**
+
+1. PostgreSQL with pgvector running
+2. Real LLM credentials configured in `.env` (`AI_SERVICE_API_KEY`, `AI_SERVICE_ENDPOINT`, etc.)
+3. Sample binary files generated (PDF, DOCX, images used as indexing sources)
+4. E2E database seeded via the real indexing pipeline
+
+**Workflow:**
+
+```bash
+# 1. Generate sample binary files (one-time, reuse from eval if already done)
+make generate-samples
+
+# 2. Seed the e2e database (one-time, or when content/model changes)
+make seed-e2e-db
+
+# 3. Run e2e tests
+uv run pytest -m e2e -v
+```
+
+**Cleanup / re-seeding:**
+
+```bash
+# Wipe the rag_e2e collection and re-seed from scratch
+make seed-e2e-db-clean
+```
+
+If the embedding model configured in `.env` differs from the one used to seed the database, all e2e tests are skipped with a message indicating a re-seed is needed.
+
+### RAG quality evaluation
+
+The evaluation suite measures retrieval quality (faithfulness, relevancy, recall) using [Ragas](https://docs.ragas.io/) against a dedicated `rag_eval` collection. It is stateless — tests only read from the seeded collection.
+
+**Preconditions:**
+
+1. PostgreSQL with pgvector running
+2. Real LLM credentials configured in `.env`
+3. Sample binary files generated
+4. Evaluation database seeded via the real indexing pipeline
+5. Synthetic Q&A dataset generated (silver dataset)
+
+**Workflow:**
+
+```bash
+# 1. Generate sample binary files (one-time)
+make generate-samples
+
+# 2. Seed the evaluation database (one-time, or when content changes)
+make seed-eval-db
+
+# 3. Generate synthetic Q&A pairs with Ragas (one-time, ~$2 in LLM costs)
+make generate-eval-data
+
+# 4. Run quality gate tests (faithfulness >= 0.70, relevancy >= 0.65, recall >= 0.60)
+make run-eval
+```
+
+**Cleanup / re-seeding:**
+
+```bash
+# Wipe the rag_eval collection and re-seed from scratch
+make seed-eval-db-clean
+```
+
+**Optional — upload to Langfuse:**
+
+```bash
+# Upload the silver dataset to Langfuse as a golden dataset for manual review
+make upload-eval-langfuse
+```
+
+See [docs/evaluation.md](docs/evaluation.md) for the full evaluation strategy, architecture decisions, and production feedback loop.
 
 ---
 

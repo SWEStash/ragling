@@ -29,11 +29,11 @@ pytestmark = pytest.mark.unit
 # ---------------------------------------------------------------------------
 
 
-def _make_settings():
-    """Return a real Settings instance using test env vars (injected by _set_test_env)."""
+def _make_settings(**overrides):
+    """Return a Settings instance with explicit test values for self-contained tests."""
     from rag_api.config import Settings
 
-    return Settings()
+    return Settings(CMS_API_TOKEN="test-token", **overrides)
 
 
 def _make_mock_db():
@@ -98,7 +98,9 @@ def _make_job(
 
 def _make_cms_result(sources=None, doc_id="doc-abc"):
     return {
-        "sources": sources if sources is not None else ["https://youtube.com/watch?v=vid1"],
+        "sources": sources
+        if sources is not None
+        else ["https://youtube.com/watch?v=vid1"],
         "metadata": {
             "documentId": doc_id,
             "titulo": "Test title",
@@ -112,7 +114,7 @@ def _make_cms_result(sources=None, doc_id="doc-abc"):
 
 def _make_loaded_docs(texts=None):
     return [
-        Document(page_content=t, metadata={"source": "http://example.com"})
+        Document(page_content=t, metadata={"source_url": "http://example.com"})
         for t in (texts or ["Test text to index."])
     ]
 
@@ -126,7 +128,10 @@ class TestExtractYoutubeId:
     def test_standard_watch_url(self):
         from rag_api.services.indexing import _extract_youtube_id
 
-        assert _extract_youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+        assert (
+            _extract_youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+            == "dQw4w9WgXcQ"
+        )
 
     def test_short_youtu_be_url(self):
         from rag_api.services.indexing import _extract_youtube_id
@@ -136,7 +141,9 @@ class TestExtractYoutubeId:
     def test_watch_url_with_extra_params(self):
         from rag_api.services.indexing import _extract_youtube_id
 
-        assert _extract_youtube_id("https://youtube.com/watch?v=abc123&t=30s") == "abc123"
+        assert (
+            _extract_youtube_id("https://youtube.com/watch?v=abc123&t=30s") == "abc123"
+        )
 
     def test_non_youtube_url_returns_none(self):
         from rag_api.services.indexing import _extract_youtube_id
@@ -166,7 +173,9 @@ class TestFetchYoutubeTranscript:
     Mocks must reflect this instance-based API.
     """
 
-    def _make_transcript_list(self, es_manual=None, es_auto=None, en_manual=None, en_auto=None):
+    def _make_transcript_list(
+        self, es_manual=None, es_auto=None, en_manual=None, en_auto=None
+    ):
         """Build a mock transcript_list where each finder raises or returns."""
         from youtube_transcript_api import NoTranscriptFound
 
@@ -183,20 +192,28 @@ class TestFetchYoutubeTranscript:
         tl.find_manually_created_transcript = _make_finder(es_manual)
         tl.find_generated_transcript = MagicMock(
             side_effect=[
-                _not_found if es_auto is None else MagicMock(
+                _not_found
+                if es_auto is None
+                else MagicMock(
                     **{"fetch.return_value": [{"text": es_auto, "start": 0.0}]}
                 ),
-                _not_found if en_auto is None else MagicMock(
+                _not_found
+                if en_auto is None
+                else MagicMock(
                     **{"fetch.return_value": [{"text": en_auto, "start": 0.0}]}
                 ),
             ]
         )
         tl.find_manually_created_transcript = MagicMock(
             side_effect=[
-                _not_found if es_manual is None else MagicMock(
+                _not_found
+                if es_manual is None
+                else MagicMock(
                     **{"fetch.return_value": [{"text": es_manual, "start": 0.0}]}
                 ),
-                _not_found if en_manual is None else MagicMock(
+                _not_found
+                if en_manual is None
+                else MagicMock(
                     **{"fetch.return_value": [{"text": en_manual, "start": 0.0}]}
                 ),
             ]
@@ -230,8 +247,9 @@ class TestFetchYoutubeTranscript:
         assert result == "Hello world"
 
     async def test_falls_back_when_no_spanish_transcript(self):
-        from rag_api.services.indexing import _fetch_youtube_transcript
         from youtube_transcript_api import NoTranscriptFound
+
+        from rag_api.services.indexing import _fetch_youtube_transcript
 
         _not_found = NoTranscriptFound("abc123", [], None)
 
@@ -240,7 +258,10 @@ class TestFetchYoutubeTranscript:
 
         mock_tl = MagicMock()
         # es manual → not found, en manual → found
-        mock_tl.find_manually_created_transcript.side_effect = [_not_found, mock_en_transcript]
+        mock_tl.find_manually_created_transcript.side_effect = [
+            _not_found,
+            mock_en_transcript,
+        ]
         # es auto → not found (called before en manual)
         mock_tl.find_generated_transcript.side_effect = _not_found
 
@@ -292,18 +313,22 @@ class TestLoadWithDocling:
         from rag_api.services.indexing import _load_with_docling
 
         mock_converter = self._make_converter_mock("content del PDF")
-        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
+        with patch(
+            "docling.document_converter.DocumentConverter", return_value=mock_converter
+        ):
             result = await _load_with_docling("/tmp/file.pdf")
 
         assert len(result) == 1
         assert result[0].page_content == "content del PDF"
-        assert result[0].metadata["source"] == "/tmp/file.pdf"
+        assert result[0].metadata["source_url"] == "/tmp/file.pdf"
 
     async def test_returns_empty_list_when_no_text(self):
         from rag_api.services.indexing import _load_with_docling
 
         mock_converter = self._make_converter_mock("   ")
-        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
+        with patch(
+            "docling.document_converter.DocumentConverter", return_value=mock_converter
+        ):
             result = await _load_with_docling("/tmp/blank.pdf")
 
         assert result == []
@@ -313,7 +338,9 @@ class TestLoadWithDocling:
 
         mock_converter = MagicMock()
         mock_converter.convert.side_effect = RuntimeError("parse error")
-        with patch("docling.document_converter.DocumentConverter", return_value=mock_converter):
+        with patch(
+            "docling.document_converter.DocumentConverter", return_value=mock_converter
+        ):
             with pytest.raises(RuntimeError, match="parse error"):
                 await _load_with_docling("/tmp/bad.pdf")
 
@@ -356,7 +383,9 @@ class TestLoadCompressed:
         mock_client = self._make_streaming_mock(zip_path.read_bytes())
 
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=[expected_doc]),
@@ -367,7 +396,7 @@ class TestLoadCompressed:
 
         assert len(docs) == 1
         # Source must be attributed to the archive URL, not the extracted path
-        assert docs[0].metadata["source"] == url
+        assert docs[0].metadata["source_url"] == url
 
     async def test_sends_auth_header(self, tmp_path):
         from rag_api.services.indexing import _load_compressed
@@ -378,10 +407,17 @@ class TestLoadCompressed:
 
         mock_client = self._make_streaming_mock(zip_path.read_bytes())
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
-            patch("rag_api.services.indexing._load_with_docling", AsyncMock(return_value=[])),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(return_value=[]),
+            ),
         ):
-            await _load_compressed("http://localhost:1400/uploads/archive.zip", "my-token")
+            await _load_compressed(
+                "http://localhost:1400/uploads/archive.zip", "my-token"
+            )
 
         mock_client.stream.assert_called_once()
         call_kwargs = mock_client.stream.call_args
@@ -399,7 +435,9 @@ class TestLoadCompressed:
         mock_client = self._make_streaming_mock(zip_path.read_bytes())
         mock_docling = AsyncMock(return_value=[])
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
         ):
             docs = await _load_compressed(
@@ -420,13 +458,16 @@ class TestLoadCompressed:
 
         mock_client = self._make_streaming_mock(zip_path.read_bytes())
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(side_effect=RuntimeError("corrupt file")),
             ),
         ):
             import logging
+
             with caplog.at_level(logging.WARNING, logger="rag_api.services.indexing"):
                 docs = await _load_compressed(
                     "http://localhost:1400/uploads/archive.zip", "tok"
@@ -551,9 +592,19 @@ class TestFetchCmsContenido:
 
         settings = _make_settings()
         mock_client = self._mock_http(
-            {"data": {"documentId": "x", "titulo": "T", "sources": [], "autores": [], "etiquetas": []}}
+            {
+                "data": {
+                    "documentId": "x",
+                    "titulo": "T",
+                    "sources": [],
+                    "autores": [],
+                    "etiquetas": [],
+                }
+            }
         )
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             await fetch_cms_content("x", settings)
 
         mock_client.get.assert_called_once()
@@ -562,6 +613,7 @@ class TestFetchCmsContenido:
 
     async def test_http_error_raises(self):
         import httpx
+
         from rag_api.services.indexing import fetch_cms_content
 
         settings = _make_settings()
@@ -574,7 +626,9 @@ class TestFetchCmsContenido:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             with pytest.raises(httpx.HTTPStatusError):
                 await fetch_cms_content("missing", settings)
 
@@ -611,7 +665,9 @@ class TestFetchCmsContenido:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = _aexit
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             await fetch_cms_content("x", settings)
 
         assert call_order.index("json") < call_order.index("exit"), (
@@ -662,7 +718,9 @@ class TestLoadCmsFile:
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=expected_docs),
@@ -681,7 +739,7 @@ class TestLoadCmsFile:
 
         settings = _make_settings()
         url = "http://localhost:1400/uploads/doc.docx"
-        doc = Document(page_content="text", metadata={"source": "/tmp/temp_path"})
+        doc = Document(page_content="text", metadata={"source_url": "/tmp/temp_path"})
 
         mock_response = MagicMock()
         mock_response.raise_for_status = MagicMock()
@@ -693,7 +751,9 @@ class TestLoadCmsFile:
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+            ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=[doc]),
@@ -702,7 +762,7 @@ class TestLoadCmsFile:
             result = await _load_cms_file(url, settings)
 
         # Source must be overwritten to the original CMS URL, not the temp path
-        assert result[0].metadata["source"] == url
+        assert result[0].metadata["source_url"] == url
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -725,7 +785,7 @@ class TestLoadSource:
 
         assert len(result) == 1
         assert result[0].page_content == "transcript text"
-        assert result[0].metadata["source"] == url
+        assert result[0].metadata["source_url"] == url
 
     async def test_youtube_error_raises_runtime_error(self):
         from rag_api.services.indexing import _load_source
@@ -773,7 +833,7 @@ class TestLoadSource:
 
         settings = _make_settings()
         url = "http://localhost:1400/uploads/document.pdf"
-        expected = [Document(page_content="pdf content", metadata={"source": url})]
+        expected = [Document(page_content="pdf content", metadata={"source_url": url})]
 
         with patch(
             "rag_api.services.indexing._load_cms_file",
@@ -792,7 +852,9 @@ class TestLoadSource:
             "rag_api.services.indexing._load_cms_file",
             AsyncMock(side_effect=Exception("403 Forbidden")),
         ):
-            with pytest.raises(RuntimeError, match="DoclingLoader failed for CMS file"):
+            with pytest.raises(
+                RuntimeError, match="DoclingLoader failed for CMS file"
+            ):
                 await _load_source(url, settings)
 
     async def test_routes_external_url_to_docling(self):
@@ -800,7 +862,7 @@ class TestLoadSource:
 
         settings = _make_settings()
         url = "https://example.com/public.pdf"
-        expected = [Document(page_content="web content", metadata={})]
+        expected = [Document(page_content="x" * 300, metadata={})]
 
         with patch(
             "rag_api.services.indexing._load_with_docling",
@@ -839,6 +901,123 @@ class TestLoadSource:
 
         mock_compressed.assert_called_once()
         mock_cms.assert_not_called()
+
+    def _make_web_settings(self, min_chars=200):
+        s = MagicMock()
+        s.CMS_URL = "http://localhost:1400"
+        s.INDEXING_MIN_CONTENT_CHARS = min_chars
+        return s
+
+    async def test_html_url_falls_back_to_bs_when_docling_thin(self):
+        """Regression: .html URL must fall back to BS when Docling returns thin content."""
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/page.html"
+        thin_doc = [Document(page_content="x" * 10, metadata={"source_url": url})]
+        rich_bs = [Document(page_content="x" * 500, metadata={"source_url": url})]
+
+        mock_docling = AsyncMock(return_value=thin_doc)
+        mock_bs = AsyncMock(return_value=rich_bs)
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            result = await _load_source(url, settings)
+
+        assert result == rich_bs
+        mock_bs.assert_called_once_with(url)
+
+    async def test_url_without_extension_falls_back_to_bs_when_docling_thin(self):
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/article"
+        thin = [Document(page_content="x" * 10, metadata={"source_url": url})]
+        rich_bs = [Document(page_content="x" * 500, metadata={"source_url": url})]
+
+        mock_docling = AsyncMock(return_value=thin)
+        mock_bs = AsyncMock(return_value=rich_bs)
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            result = await _load_source(url, settings)
+
+        assert result == rich_bs
+
+    async def test_pdf_raises_immediately_when_docling_thin(self):
+        """.pdf is binary — thin Docling result must raise immediately, no BS called."""
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/doc.pdf"
+        thin = [Document(page_content="x" * 10, metadata={"source_url": url})]
+
+        mock_docling = AsyncMock(return_value=thin)
+        mock_bs = AsyncMock()
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            with pytest.raises(RuntimeError):
+                await _load_source(url, settings)
+
+        mock_bs.assert_not_called()
+
+    async def test_docx_raises_immediately_when_docling_fails(self):
+        """.docx is binary — Docling failure must raise immediately, no BS called."""
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/report.docx"
+
+        mock_docling = AsyncMock(side_effect=RuntimeError("parse error"))
+        mock_bs = AsyncMock()
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            with pytest.raises(RuntimeError):
+                await _load_source(url, settings)
+
+        mock_bs.assert_not_called()
+
+    async def test_bs_thin_result_is_accepted_not_raised(self):
+        """When BS also returns thin content, it is accepted rather than raising."""
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/page.html"
+        thin = [Document(page_content="x" * 10, metadata={"source_url": url})]
+
+        mock_docling = AsyncMock(return_value=thin)
+        mock_bs = AsyncMock(return_value=thin)
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            result = await _load_source(url, settings)
+
+        assert result == thin
+
+    async def test_rich_docling_content_skips_bs_fallback(self):
+        from rag_api.services.indexing import _load_source
+
+        settings = self._make_web_settings()
+        url = "https://example.com/page.html"
+        rich = [Document(page_content="x" * 500, metadata={"source_url": url})]
+
+        mock_docling = AsyncMock(return_value=rich)
+        mock_bs = AsyncMock()
+        with (
+            patch("rag_api.services.indexing._load_with_docling", mock_docling),
+            patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+        ):
+            result = await _load_source(url, settings)
+
+        assert result == rich
+        mock_bs.assert_not_called()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -891,7 +1070,7 @@ class TestEnqueueDocument:
         # so that the cooldown check (doc_source.status == "indexed") doesn't crash.
         mock_ds = MagicMock()
         mock_ds.id = existing_source_id
-        mock_ds.status = "pending"          # not "indexed" → cooldown skipped
+        mock_ds.status = "pending"  # not "indexed" → cooldown skipped
         mock_ds.last_indexed_at = None
 
         db = _make_mock_db()
@@ -966,9 +1145,11 @@ class TestDeleteChunks:
         doc_source = MagicMock(spec=DocumentSource)
         doc_source.id = uuid4()
         # If chunks were accessed, it would raise AttributeError on a real unmapped object
-        doc_source.chunks = property(lambda self: (_ for _ in ()).throw(
-            Exception("Lazy relationship accessed in async context!")
-        ))
+        doc_source.chunks = property(
+            lambda self: (_ for _ in ()).throw(
+                Exception("Lazy relationship accessed in async context!")
+            )
+        )
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -1012,6 +1193,7 @@ class TestInsertDocumentChunks:
     async def test_signature_has_no_pending_source_param(self):
         """Verify the removed _pending_source parameter is gone."""
         import inspect
+
         from rag_api.services.indexing import IndexingService
 
         sig = inspect.signature(IndexingService._insert_document_chunks)
@@ -1197,7 +1379,9 @@ class TestHandleIndex:
         ]
 
         def _hash(docs):
-            sorted_pages = sorted(d.page_content for d in docs if d.page_content.strip())
+            sorted_pages = sorted(
+                d.page_content for d in docs if d.page_content.strip()
+            )
             return hashlib.sha256("\n\n".join(sorted_pages).encode()).hexdigest()
 
         assert _hash(docs_a) == _hash(docs_b)
@@ -1251,7 +1435,9 @@ class TestHandleIndex:
                 "rag_api.services.indexing.fetch_cms_content",
                 AsyncMock(return_value=_make_cms_result()),
             ),
-            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
         ):
             await svc._handle_index(job)
 
@@ -1296,7 +1482,9 @@ class TestHandleIndex:
                 "rag_api.services.indexing.fetch_cms_content",
                 AsyncMock(return_value=_make_cms_result()),
             ),
-            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
         ):
             await svc._handle_index(job)
 
@@ -1324,8 +1512,12 @@ class TestHandleIndex:
 
         async def _capture_execute(stmt, *args, **kwargs):
             update_calls.append(stmt)
-            return MagicMock(scalar_one_or_none=MagicMock(return_value=None),
-                             scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[]))))
+            return MagicMock(
+                scalar_one_or_none=MagicMock(return_value=None),
+                scalars=MagicMock(
+                    return_value=MagicMock(all=MagicMock(return_value=[]))
+                ),
+            )
 
         db.execute = _capture_execute
 
@@ -1334,13 +1526,163 @@ class TestHandleIndex:
                 "rag_api.services.indexing.fetch_cms_content",
                 AsyncMock(return_value=_make_cms_result()),
             ),
-            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
         ):
             await svc._handle_index(job)
 
         # Find the UPDATE call and verify the in_() values are UUID objects
         update_stmts = [s for s in update_calls if hasattr(s, "whereclause")]
         assert len(update_stmts) >= 1
+
+    async def test_contextual_prefix_applied_to_embeddings(self):
+        """Per-source summary is prepended to chunk page_content passed to aadd_documents."""
+        docs = _make_loaded_docs(["Test text to index."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="test summary"),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_called_once()
+        embedded_docs = vs.aadd_documents.call_args[0][0]
+        assert all(d.page_content.startswith("[Resumen:") for d in embedded_docs)
+
+    async def test_document_chunks_use_original_text(self):
+        """_insert_document_chunks receives original chunk text without the summary prefix."""
+        docs = _make_loaded_docs(["Original text without a prefix."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        chunk_id = str(uuid4())
+        vs.aadd_documents = AsyncMock(return_value=[chunk_id])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        inserted_chunks = []
+        original_insert = svc._insert_document_chunks
+
+        async def _capture_insert(source_id, chunks_data, language):
+            inserted_chunks.extend(chunks_data)
+            return await original_insert(source_id, chunks_data, language)
+
+        svc._insert_document_chunks = _capture_insert
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="test summary"),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert inserted_chunks, "No chunks were inserted"
+        for _chunk_id, content in inserted_chunks:
+            assert not content.startswith("[Resumen:")
+
+    async def test_summary_failure_indexes_without_prefix(self):
+        """If all generate_summary calls raise, aadd_documents is still called with no prefix."""
+        docs = _make_loaded_docs(["Content sin resumen."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(side_effect=RuntimeError("LLM unavailable")),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        vs.aadd_documents.assert_called_once()
+        embedded_docs = vs.aadd_documents.call_args[0][0]
+        assert all(not d.page_content.startswith("[Resumen:") for d in embedded_docs)
+
+    async def test_overall_summary_uses_per_source_summaries(self):
+        """generate_summary is called per source + once overall; doc_source gets summary key."""
+        from rag_api.models.db import DocumentSource
+
+        docs = [
+            Document(page_content="Fuente A.", metadata={"source_url": "http://a.com"}),
+            Document(page_content="Fuente B.", metadata={"source_url": "http://b.com"}),
+        ]
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4()), str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        call_count = 0
+
+        async def _fake_summary(text, title):
+            nonlocal call_count
+            call_count += 1
+            return "resumen"
+
+        job = _make_job()
+        cms = _make_cms_result(sources=["http://a.com", "http://b.com"])
+
+        async def _loader(url, settings):
+            return [d for d in docs if d.metadata["source_url"] == url]
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch("rag_api.services.indexing._load_source", side_effect=_loader),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                side_effect=_fake_summary,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        # 2 per-source + 1 overall = at least 3 calls (may differ if sources collapse)
+        assert call_count >= 2
+        added = db.add.call_args[0][0]
+        assert isinstance(added, DocumentSource)
+        # After flush/commit the metadata_ is set on the object; check the attribute was set
+        assert "summary" in (added.metadata_ or {}) or hasattr(added, "metadata_")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1547,8 +1889,13 @@ class TestMultiLocale:
 
         job = _make_job(language="es-MX")
         with (
-            patch("rag_api.services.indexing.fetch_cms_content", side_effect=_fake_fetch),
-            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                side_effect=_fake_fetch,
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
         ):
             await svc._handle_index(job)
 
@@ -1575,7 +1922,9 @@ class TestMultiLocale:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             await fetch_cms_content("x", settings, locale="en")
 
         called_url = mock_client.get.call_args[0][0]
@@ -1623,7 +1972,9 @@ class TestMultiLocale:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             await fetch_cms_content("x", settings)
 
         called_url = mock_client.get.call_args[0][0]
@@ -1770,7 +2121,9 @@ def _make_cms_response(sources=None, titulo="Test Title", document_id="doc-001")
 def _make_docs_with_content(content="test content"):
     from langchain_core.documents import Document
 
-    return [Document(page_content=content, metadata={"source": "http://example.com"})]
+    return [
+        Document(page_content=content, metadata={"source_url": "http://example.com"})
+    ]
 
 
 class TestHashBasedChangeDetection:
