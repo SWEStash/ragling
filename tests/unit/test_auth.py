@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 class TestValidateInternalJWT:
     """Tests for rag_api.services.auth.validate_internal_jwt."""
 
-    _SECRET = "test-secret-key"
+    _SECRET = "test-secret-key-with-enough-length-32b"
 
     def _make_token(self, payload: dict, secret: str = _SECRET) -> str:
         return jwt.encode(payload, secret, algorithm="HS256")
@@ -65,7 +65,7 @@ class TestValidateInternalJWT:
         from rag_api.services.auth import validate_internal_jwt
 
         exp = datetime.now(timezone.utc) + timedelta(hours=1)
-        token = self._make_token({"sub": "42", "exp": exp}, secret="other-secret")
+        token = self._make_token({"sub": "42", "exp": exp}, secret="other-secret-key-with-enough-len-32b")
 
         with pytest.raises(HTTPException) as exc_info:
             validate_internal_jwt(token, self._make_settings())

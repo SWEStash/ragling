@@ -3,7 +3,7 @@ Integration tests: BM25 and hybrid search against real PostgreSQL.
 
 These tests verify that the two-stage BM25 search (_bm25_search) and full
 hybrid retrieval (dense + sparse + RRF fusion) work correctly with actual
-data committed to both `rag_documents` (pgvector) and `document_chunks` (FTS).
+data committed to both `rag_int_test` (pgvector) and `document_chunks` (FTS).
 
 Cross-session visibility is required — the BM25 SQL JOINs these two tables
 using separate connections — so all seed data is committed (not SAVEPOINTed)
@@ -44,14 +44,14 @@ async def hybrid_seeded(
     create_custom_schema,
 ):
     """
-    Seed both rag_documents (pgvector) and document_chunks with committed data
+    Seed both rag_int_test (pgvector) and document_chunks with committed data
     so cross-session JOINs in _bm25_search() work correctly.
 
     Function-scoped to avoid ScopeMismatch with mock_embedding_model.
     Pre-cleans seeded IDs to guard against orphans from failed previous runs.
     Teardown surgically DELETEs only the rows created by this fixture.
 
-    All cleanup (custom tables + rag_documents) runs in a single async
+    All cleanup (custom tables + rag_int_test) runs in a single async
     transaction to avoid partial-cleanup on failure.
 
     Yields a dict with doc_source_id and vector_store for tests to use.
@@ -66,12 +66,12 @@ async def hybrid_seeded(
         async with session.begin():
             for doc_id in seeded_ids:
                 await session.execute(
-                    text("DELETE FROM rag_documents WHERE langchain_id::text = :id"),
+                    text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
                     {"id": doc_id},
                 )
 
     vector_store = await PGVectorStore.create(
-        pg_engine_v2, mock_embedding_model, "rag_documents"
+        pg_engine_v2, mock_embedding_model, "rag_int_test"
     )
     await seed_vector_store(vector_store)
 
@@ -105,6 +105,7 @@ async def hybrid_seeded(
                 title="Test Hybrid BM25",
                 language="es",
                 embedding_model_id=embedding_model_id,
+                pgvector_table_name="rag_int_test",
             )
             session.add(doc_source)
             await session.flush()
@@ -119,7 +120,7 @@ async def hybrid_seeded(
         "pg_async_engine": pg_async_engine,
     }
 
-    # Teardown — single async transaction for both custom tables and rag_documents
+    # Teardown — single async transaction for both custom tables and rag_int_test
     async with factory() as session:
         async with session.begin():
             await session.execute(
@@ -132,11 +133,13 @@ async def hybrid_seeded(
             )
             if inserted_embedding_model:
                 await session.execute(
-                    delete(EmbeddingModel).where(EmbeddingModel.id == embedding_model_id)
+                    delete(EmbeddingModel).where(
+                        EmbeddingModel.id == embedding_model_id
+                    )
                 )
             for doc_id in seeded_ids:
                 await session.execute(
-                    text("DELETE FROM rag_documents WHERE langchain_id::text = :id"),
+                    text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
                     {"id": doc_id},
                 )
 
@@ -201,7 +204,7 @@ class TestBM25SearchRealDB:
         """
         results = await bm25_assistant._bm25_search("kernel", k=10)
 
-        sources = [doc.metadata.get("source", "") for doc, _ in results]
+        sources = [doc.metadata.get("source_url", "") for doc, _ in results]
         kernel_hits = [s for s in sources if "kernel" in s]
         assert len(kernel_hits) >= 1, (
             f"Expected at least 1 kernel document, got sources: {sources}"
@@ -213,8 +216,10 @@ class TestBM25SearchRealDB:
         """Query for 'gradiente' retrieves the gradient documents."""
         results = await bm25_assistant._bm25_search(_BM25_QUERY_GRADIENT, k=10)
 
-        sources = [doc.metadata.get("source", "") for doc, _ in results]
-        gradient_hits = [s for s in sources if "gradiente" in s]
+        sources = [doc.metadata.get("source_url", "") for doc, _ in results]
+        gradient_hits = [
+            s for s in sources if "gradiente" in s
+        ]
         assert len(gradient_hits) >= 1, (
             f"Expected gradient doc in results, got: {sources}"
         )
@@ -268,9 +273,9 @@ class TestHybridSearchRealDB:
         from langchain_core.documents import Document
 
         # Simulate overlap: same doc ID in both result sets
-        doc_a = Document(page_content="El kernel.", metadata={"source": "s1"})
+        doc_a = Document(page_content="El kernel.", metadata={"source_url": "s1"})
         doc_a.id = "shared-id-1"
-        doc_b = Document(page_content="La softmax.", metadata={"source": "s2"})
+        doc_b = Document(page_content="La softmax.", metadata={"source_url": "s2"})
         doc_b.id = "unique-id-2"
 
         vector_results = [(doc_a, 0.9), (doc_b, 0.7)]
@@ -283,7 +288,9 @@ class TestHybridSearchRealDB:
         )
 
         fused_ids = [doc.id for doc, _ in fused]
-        assert fused_ids.count("shared-id-1") == 1, "Shared doc should appear exactly once"
+        assert fused_ids.count("shared-id-1") == 1, (
+            "Shared doc should appear exactly once"
+        )
 
     async def test_rrf_fusion_shared_doc_scores_higher(self, bm25_assistant):
         """
@@ -339,7 +346,7 @@ class TestHybridSearchRealDB:
         self, bm25_assistant, hybrid_seeded
     ):
         """
-        End-to-end: _bm25_search → SQL → real document_chunks JOIN rag_documents →
+        End-to-end: _bm25_search → SQL → real document_chunks JOIN rag_int_test →
         BM25 reranking in Python → returns scored (Document, float) pairs.
         """
         results = await bm25_assistant._bm25_search(_BM25_QUERY_OPTIMIZADOR, k=5)
@@ -350,5 +357,5 @@ class TestHybridSearchRealDB:
         assert isinstance(top_score, float)
         # BM25 scores can be negative (term appears in many docs) — just verify it's a number
         assert "optimizador" in top_doc.page_content.lower() or any(
-            "optimizadores" in r[0].metadata.get("source", "") for r in results
+            "optimizadores" in r[0].metadata.get("source_url", "") for r in results
         ), f"Expected optimizadores document, got: {[r[0].page_content[:50] for r in results]}"

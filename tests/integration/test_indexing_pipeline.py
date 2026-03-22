@@ -74,7 +74,9 @@ def _make_indexing_service(db=None, vector_store=None, settings=None):
     )
 
 
-def _make_job(operation="index", source_type="contents", source_id="doc-123", language="es"):
+def _make_job(
+    operation="index", source_type="contents", source_id="doc-123", language="es"
+):
     from rag_api.models.db import IndexingQueue
 
     job = IndexingQueue(
@@ -109,7 +111,7 @@ def _make_cms_result(sources=None, doc_id="doc-abc"):
 
 
 def _make_doc(text="Test text to index."):
-    return Document(page_content=text, metadata={"source": "http://example.com"})
+    return Document(page_content=text, metadata={"source_url": "http://example.com"})
 
 
 # ---------------------------------------------------------------------------
@@ -593,7 +595,9 @@ class TestRealSampleFiles:
         html_path = str(_SAMPLES_DIR / "gradient_descent_small.html")
         docs = await _load_with_docling(html_path)
 
-        assert len(docs) >= 1, "Expected at least one Document from gradient_descent_small.html"
+        assert len(docs) >= 1, (
+            "Expected at least one Document from gradient_descent_small.html"
+        )
         all_text = " ".join(d.page_content for d in docs)
         assert any(phrase in all_text for phrase in gradient_descent.BM25_ANCHOR_PHRASES), (
             f"Expected one of {gradient_descent.BM25_ANCHOR_PHRASES} in extracted text. "
@@ -625,7 +629,9 @@ class TestRealSampleFiles:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+        ):
             docs = await _load_compressed(
                 "http://example.com/ensemble_methods_small.zip", "test-token"
             )
@@ -634,7 +640,9 @@ class TestRealSampleFiles:
             f"Expected ≥1 Document from ensemble_methods_small.zip (.md inner file), got {len(docs)}"
         )
         all_text = " ".join(d.page_content for d in docs)
-        assert any(phrase in all_text for phrase in ensemble_methods.BM25_ANCHOR_PHRASES), (
+        assert any(
+            phrase in all_text for phrase in ensemble_methods.BM25_ANCHOR_PHRASES
+        ), (
             f"Expected one of {ensemble_methods.BM25_ANCHOR_PHRASES} in ZIP content. "
             f"Got: {all_text[:300]!r}"
         )
@@ -647,7 +655,9 @@ class TestRealSampleFiles:
         pptx_path = str(_SAMPLES_DIR / "neural_architectures_small.pptx")
         docs = await _load_with_docling(pptx_path)
 
-        assert len(docs) >= 1, "Expected at least one Document from neural_architectures_small.pptx"
+        assert len(docs) >= 1, (
+            "Expected at least one Document from neural_architectures_small.pptx"
+        )
         all_text = " ".join(d.page_content for d in docs)
         assert any(phrase in all_text for phrase in neural_architectures.BM25_ANCHOR_PHRASES), (
             f"Expected one of {neural_architectures.BM25_ANCHOR_PHRASES} in extracted PPTX text. "
@@ -662,9 +672,13 @@ class TestRealSampleFiles:
         docx_path = str(_SAMPLES_DIR / "model_evaluation_small.docx")
         docs = await _load_with_docling(docx_path)
 
-        assert len(docs) >= 1, "Expected at least one Document from model_evaluation_small.docx"
+        assert len(docs) >= 1, (
+            "Expected at least one Document from model_evaluation_small.docx"
+        )
         all_text = " ".join(d.page_content for d in docs)
-        assert any(phrase in all_text for phrase in model_evaluation.BM25_ANCHOR_PHRASES), (
+        assert any(
+            phrase in all_text for phrase in model_evaluation.BM25_ANCHOR_PHRASES
+        ), (
             f"Expected one of {model_evaluation.BM25_ANCHOR_PHRASES} in extracted DOCX text. "
             f"Got: {all_text[:300]!r}"
         )
@@ -679,7 +693,11 @@ class TestRealSampleFiles:
         async def _mock_load_with_docling(path_or_url, enable_ocr: bool = False):
             ocr_flags.append(enable_ocr)
             # Content must exceed INDEXING_MIN_CONTENT_CHARS (200) to pass _is_thin check
-            return [_make_doc("Texto extraído de imagen PNG con content suficiente. " * 10)]
+            return [
+                _make_doc(
+                    "Texto extraído de imagen PNG con content suficiente. " * 10
+                )
+            ]
 
         mock_response = MagicMock()
         mock_response.raise_for_status = MagicMock()
@@ -736,10 +754,12 @@ class TestMultiLocaleIndexing:
         from rag_api.models.db import DocumentSource
 
         # Content must exceed INDEXING_MIN_CONTENT_CHARS (200) to pass _is_thin check
-        docs = [Document(
-            page_content="Texto de prueba para indexación multilingüe. " * 10,
-            metadata={"source": "http://example.com/doc.pdf"},
-        )]
+        docs = [
+            Document(
+                page_content="Texto de prueba para indexación multilingüe. " * 10,
+                metadata={"source_url": "http://example.com/doc.pdf"},
+            )
+        ]
 
         added_objects = []
 

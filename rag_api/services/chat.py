@@ -756,9 +756,9 @@ class ChatSession:
         documents = response.get("context_index", {}).get(last_message.id, [])
         sources = list(
             set(
-                doc.metadata.get("source", "")
+                doc.metadata.get("source_url", "")
                 for doc in documents
-                if doc.metadata.get("source")
+                if doc.metadata.get("source_url")
             )
         )
         trace_id = (
@@ -825,9 +825,9 @@ class ChatSession:
         return {
             msg_id: list(
                 set(
-                    doc.metadata.get("source", "")
+                    doc.metadata.get("source_url", "")
                     for doc in docs
-                    if doc.metadata.get("source")
+                    if doc.metadata.get("source_url")
                 )
             )
             for msg_id, docs in context_index.items()
@@ -849,9 +849,9 @@ class ChatSession:
         )
         return list(
             set(
-                doc.metadata.get("source", "")
+                doc.metadata.get("source_url", "")
                 for doc in context
-                if doc.metadata.get("source")
+                if doc.metadata.get("source_url")
             )
         )
 

@@ -94,7 +94,7 @@ def sample_documents() -> list[Document]:
         Document(
             page_content="Neural networks combine layers with activation functions such as softmax.",
             metadata={
-                "source": "https://example.com/neural-networks",
+                "source_url": "https://example.com/neural-networks",
                 "documentId": "cms-doc-1",
                 "title": "Neural Networks",
             },
@@ -102,7 +102,7 @@ def sample_documents() -> list[Document]:
         Document(
             page_content="The gradient points in the direction in which the loss grows fastest.",
             metadata={
-                "source": "https://example.com/gradient",
+                "source_url": "https://example.com/gradient",
                 "documentId": "cms-doc-2",
                 "title": "The Gradient",
             },
@@ -110,7 +110,7 @@ def sample_documents() -> list[Document]:
         Document(
             page_content="Classical methods, such as linear regression, are easy to interpret.",
             metadata={
-                "source": "https://example.com/classical-methods",
+                "source_url": "https://example.com/classical-methods",
                 "documentId": "cms-doc-3",
                 "title": "Classical methods",
             },
@@ -180,7 +180,7 @@ def mock_vector_store(sample_documents_with_scores):
     """Mock PGVectorStore that returns sample documents."""
     store = MagicMock()
     store.get_table_name = MagicMock(
-        return_value="rag_documents"
+        return_value="rag_int_test"
     )  # required by RAGAssistant._bm25_search
     store.asimilarity_search_with_relevance_scores = AsyncMock(
         return_value=sample_documents_with_scores
@@ -590,19 +590,34 @@ def create_custom_schema(pg_sync_engine):
     missing = required - existing
     if missing:
         pytest.fail(
-            f"Required tables missing: {sorted(missing)}. "
-            f"Run: alembic upgrade head"
+            f"Required tables missing: {sorted(missing)}. Run: alembic upgrade head"
         )
     yield
     # No teardown — tests must never alter the schema.
 
 
 @pytest.fixture(scope="session")
-def pg_engine_v2(pg_async_engine):
-    """Session-scoped PGEngine wrapping the test async engine (v2 API)."""
+def pg_engine_v2(pg_async_engine, pg_sync_engine):
+    """Session-scoped PGEngine wrapping the test async engine (v2 API).
+    Creates the rag_int_test collection table if it doesn't exist."""
     from langchain_postgres import PGEngine
 
-    return PGEngine.from_engine(pg_async_engine)
+    engine = PGEngine.from_engine(pg_async_engine)
+
+    # Create rag_int_test table if missing (mirrors rag_api/dependencies.py).
+    with pg_sync_engine.connect() as conn:
+        exists = conn.execute(
+            text(
+                "SELECT 1 FROM information_schema.tables"
+                " WHERE table_schema = 'public' AND table_name = 'rag_int_test'"
+            )
+        ).scalar()
+    if not exists:
+        import asyncio
+
+        asyncio.run(engine.ainit_vectorstore_table("rag_int_test", 1536))
+
+    return engine
 
 
 @pytest.fixture
@@ -623,7 +638,7 @@ def pg_clean_tables(pg_sync_engine):
         with pg_sync_engine.connect() as conn:
             for doc_id in ids_to_clean:
                 conn.execute(
-                    text("DELETE FROM rag_documents WHERE langchain_id::text = :id"),
+                    text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
                     {"id": doc_id},
                 )
             conn.commit()
@@ -639,7 +654,7 @@ async def test_vector_store(pg_engine_v2, mock_embedding_model):
     from langchain_postgres import PGVectorStore
 
     return await PGVectorStore.create(
-        pg_engine_v2, mock_embedding_model, "rag_documents"
+        pg_engine_v2, mock_embedding_model, "rag_int_test"
     )
 
 

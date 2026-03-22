@@ -210,7 +210,7 @@ be substituted with no changes to graph logic.
 - `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
 
 **Source attribution**: `context_index[ai_message.id]` → list of `Document` →
-deduplicated `metadata["source"]` URLs. `get_sources_per_message()` returns the full
+deduplicated `metadata["source_url"]` URLs. `get_sources_per_message()` returns the full
 per-turn mapping for the entire conversation.
 
 ---

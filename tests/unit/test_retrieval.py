@@ -122,7 +122,7 @@ class TestRetrieveToolSerialization:
     def test_serialize_document_with_special_chars(self):
         doc = Document(
             page_content="El Niño, naïve Bayes y «café» — ¡todo en UTF-8!",
-            metadata={"source": "https://example.com/niño?q=búsqueda&lang=es"},
+            metadata={"source_url": "https://example.com/niño?q=búsqueda&lang=es"},
         )
         serialized = f"Source: {doc.metadata}\nContent: {doc.page_content}"
         assert "Niño" in serialized
@@ -146,8 +146,12 @@ class TestChatSessionRetrieval:
         """Duplicate source URLs should be deduplicated."""
         # Wire up context with duplicate sources
         dup_docs = [
-            Document(page_content="a", metadata={"source": "https://example.com/a"}),
-            Document(page_content="b", metadata={"source": "https://example.com/a"}),
+            Document(
+                page_content="a", metadata={"source_url": "https://example.com/a"}
+            ),
+            Document(
+                page_content="b", metadata={"source_url": "https://example.com/a"}
+            ),
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
@@ -174,9 +178,15 @@ class TestChatSessionRetrieval:
 
     async def test_get_sources_deduplicates(self, mock_chat_session):
         dup_docs = [
-            Document(page_content="a", metadata={"source": "https://example.com/x"}),
-            Document(page_content="b", metadata={"source": "https://example.com/x"}),
-            Document(page_content="c", metadata={"source": "https://example.com/y"}),
+            Document(
+                page_content="a", metadata={"source_url": "https://example.com/x"}
+            ),
+            Document(
+                page_content="b", metadata={"source_url": "https://example.com/x"}
+            ),
+            Document(
+                page_content="c", metadata={"source_url": "https://example.com/y"}
+            ),
         ]
         mock_chat_session.assistant.get_context = AsyncMock(return_value=dup_docs)
         sources = await mock_chat_session.get_sources()

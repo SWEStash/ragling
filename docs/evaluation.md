@@ -35,11 +35,11 @@ Inserting raw documents directly into the vector store would bypass all of these
 
 ### Isolated "rag_eval" collection
 
-The eval DB uses a dedicated pgvector collection (`rag_eval`) so it never interferes with production data or integration test data (`rag_documents`). Both collections live in the same PostgreSQL instance (one DB per environment).
+The eval DB uses a dedicated pgvector collection (`rag_eval`) so it never interferes with production data (e.g. `rag_documents`) or integration test data (`rag_int_test`). Both collections live in the same PostgreSQL instance (one DB per environment).
 
 In langchain_postgres v2, each collection has its own table `Settings().VECTORSTORE_COLLECTION_NAME` — there is no shared `langchain_pg_collection` registry table as in v1. Isolation is enforced at two levels:
 
-- **Dense search**: `PGVectorStore` is bound to the `rag_eval` table — queries never touch `rag_documents`.
+- **Dense search**: `PGVectorStore` is bound to the `rag_eval` table — queries never touch the production collection.
 - **BM25 search** (defense-in-depth): `_bm25_search` JOINs `document_sources` and filters by `pgvector_table_name = 'rag_eval'`. The `IS NULL` fallback preserves backward compatibility with rows created before migration `0007`. This prevents cross-collection contamination even if `document_chunks` IDs were to collide.
 
 Each environment (development, production) has a single database; there are no `POSTGRES_TEST_*` dual-env vars. The database URL is always read from `Settings().DATABASE_URI`.

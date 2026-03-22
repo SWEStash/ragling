@@ -541,8 +541,12 @@ class TestChatSessionResponseParsing:
     async def test_ask_extracts_sources_from_context(self, mock_chat_session):
         """Sources should be extracted from doc.metadata['source']."""
         docs = [
-            Document(page_content="a", metadata={"source": "https://example.com/a"}),
-            Document(page_content="b", metadata={"source": "https://example.com/b"}),
+            Document(
+                page_content="a", metadata={"source_url": "https://example.com/a"}
+            ),
+            Document(
+                page_content="b", metadata={"source_url": "https://example.com/b"}
+            ),
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
@@ -557,9 +561,9 @@ class TestChatSessionResponseParsing:
         """Duplicate source URLs must be deduplicated."""
         same_url = "https://example.com/dup"
         docs = [
-            Document(page_content="a", metadata={"source": same_url}),
-            Document(page_content="b", metadata={"source": same_url}),
-            Document(page_content="c", metadata={"source": same_url}),
+            Document(page_content="a", metadata={"source_url": same_url}),
+            Document(page_content="b", metadata={"source_url": same_url}),
+            Document(page_content="c", metadata={"source_url": same_url}),
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={

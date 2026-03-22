@@ -11,11 +11,10 @@ Vector store is either mocked (most tests) or real PGVector (DB-dependent tests)
 """
 
 import time
-
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
@@ -25,7 +24,6 @@ from tests.helpers import (
     _setup_direct_answer,
     _setup_retrieval_path,
 )
-
 
 pytestmark = pytest.mark.integration
 
@@ -99,7 +97,9 @@ async def seeded_vector_store(test_vector_store, pg_clean_tables):
 
 
 @pytest.fixture
-def pg_integration_assistant(seeded_vector_store, mock_chat_model, mock_db_session_factory):
+def pg_integration_assistant(
+    seeded_vector_store, mock_chat_model, mock_db_session_factory
+):
     """RAGAssistant with real PGVector store and mock LLM."""
     from rag_api.services.chat import RAGAssistant
 
@@ -113,7 +113,9 @@ def pg_integration_assistant(seeded_vector_store, mock_chat_model, mock_db_sessi
 
 
 @pytest.fixture
-def hybrid_integration_assistant(mock_vector_store, mock_chat_model, mock_db_session_factory):
+def hybrid_integration_assistant(
+    mock_vector_store, mock_chat_model, mock_db_session_factory
+):
     """
     RAGAssistant with hybrid search enabled via mock BM25 db_session_factory.
     Vector store and BM25 DB are both mocked, LLM is mocked.
@@ -142,7 +144,9 @@ class TestFullGraphExecution:
         self, integration_assistant, mock_chat_model, mock_vector_store
     ):
         """Full retrieval flow: query_or_respond -> retriever_tools -> generate -> END."""
-        _setup_retrieval_path(mock_chat_model, final_answer="Networks include softmax.")
+        _setup_retrieval_path(
+            mock_chat_model, final_answer="Networks include softmax."
+        )
         config = {"configurable": {"thread_id": "full-ret-1"}}
 
         result = await integration_assistant.invoke("What networks are there?", config=config)
@@ -163,7 +167,9 @@ class TestFullGraphExecution:
         self, integration_assistant, mock_chat_model, settings
     ):
         """Direct answer flow: query_or_respond -> END."""
-        direct_msg = _setup_direct_answer(mock_chat_model, f"Hello! I am {settings.RAG_ASSISTANT_NAME}.")
+        direct_msg = _setup_direct_answer(
+            mock_chat_model, f"Hello! I am {settings.RAG_ASSISTANT_NAME}."
+        )
         config = {"configurable": {"thread_id": "full-dir-1"}}
 
         result = await integration_assistant.invoke("Hello", config=config)
@@ -210,7 +216,11 @@ class TestFullGraphExecution:
         assert len(context) > 0
 
     async def test_context_documents_include_vector_store_results(
-        self, integration_assistant, mock_chat_model, mock_vector_store, sample_documents_with_scores
+        self,
+        integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents_with_scores,
     ):
         """Context documents should include results from the vector store."""
         _setup_retrieval_path(mock_chat_model)
@@ -240,10 +250,14 @@ class TestQueryTypeRouting:
         self, integration_assistant, mock_chat_model, mock_vector_store
     ):
         """A factual question configured for retrieval triggers vector store call."""
-        _setup_retrieval_path(mock_chat_model, query="kernel", final_answer="A kernel is...")
+        _setup_retrieval_path(
+            mock_chat_model, query="kernel", final_answer="A kernel is..."
+        )
         config = {"configurable": {"thread_id": "qtype-fact-1"}}
 
-        result = await integration_assistant.invoke("What is a kernel?", config=config)
+        result = await integration_assistant.invoke(
+            "What is a kernel?", config=config
+        )
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
         tool_msgs = [m for m in result["messages"] if isinstance(m, ToolMessage)]
@@ -257,17 +271,25 @@ class TestQueryTypeRouting:
         _setup_direct_answer(mock_chat_model, "Hello! How can I help you?")
         config = {"configurable": {"thread_id": "qtype-greet-1"}}
 
-        result = await integration_assistant.invoke("Hello, good afternoon", config=config)
+        result = await integration_assistant.invoke(
+            "Hello, good afternoon", config=config
+        )
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
         tool_msgs = [m for m in result["messages"] if isinstance(m, ToolMessage)]
         assert len(tool_msgs) == 0
 
     async def test_out_of_scope_with_empty_retrieval(
-        self, integration_assistant, mock_chat_model, mock_vector_store, mock_db_session_factory
+        self,
+        integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
     ):
         """Out-of-scope question: LLM triggers retrieval but both retrievers return nothing."""
-        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(return_value=[])
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=[]
+        )
         # Also empty the BM25 mock so sparse retrieval returns nothing
         mock_result = MagicMock()
         mock_result.fetchall.return_value = []
@@ -278,10 +300,14 @@ class TestQueryTypeRouting:
         mock_cm.__aexit__ = AsyncMock(return_value=False)
         mock_db_session_factory.return_value = mock_cm
 
-        _setup_retrieval_path(mock_chat_model, final_answer="I have no information about that.")
+        _setup_retrieval_path(
+            mock_chat_model, final_answer="I have no information about that."
+        )
         config = {"configurable": {"thread_id": "qtype-oos-1"}}
 
-        result = await integration_assistant.invoke("What is string theory?", config=config)
+        result = await integration_assistant.invoke(
+            "What is string theory?", config=config
+        )
 
         context = await integration_assistant.get_context(config)
         assert context == []
@@ -293,13 +319,18 @@ class TestQueryTypeRouting:
         self, integration_assistant, mock_chat_model, mock_vector_store
     ):
         """A clarification question answered directly without retrieval."""
-        _setup_direct_answer(mock_chat_model, "Sure, I can repeat the previous answer.")
+        _setup_direct_answer(
+            mock_chat_model, "Sure, I can repeat the previous answer."
+        )
         config = {"configurable": {"thread_id": "qtype-clar-1"}}
 
         result = await integration_assistant.invoke("Can you repeat that?", config=config)
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
-        assert result["messages"][-1].content == "Sure, I can repeat the previous answer."
+        assert (
+            result["messages"][-1].content
+            == "Sure, I can repeat the previous answer."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -365,7 +396,9 @@ class TestGraphRouting:
 class TestErrorHandling:
     """Test error handling and propagation through the graph."""
 
-    async def test_llm_error_in_query_or_respond(self, integration_assistant, mock_chat_model):
+    async def test_llm_error_in_query_or_respond(
+        self, integration_assistant, mock_chat_model
+    ):
         """RuntimeError from LLM in query_or_respond propagates to caller."""
         model_with_tools = AsyncMock()
         model_with_tools.ainvoke = AsyncMock(side_effect=RuntimeError("LLM down"))
@@ -415,7 +448,9 @@ class TestErrorHandling:
         with pytest.raises(Exception):
             await integration_assistant.invoke("query", config=config)
 
-    async def test_new_thread_works_after_error(self, integration_assistant, mock_chat_model):
+    async def test_new_thread_works_after_error(
+        self, integration_assistant, mock_chat_model
+    ):
         """After an error on thread-A, a new thread-B should work normally."""
         # Thread A: error
         model_with_tools = AsyncMock()
@@ -447,10 +482,13 @@ class TestMultiTurnConversation:
         self, integration_session, mock_chat_model
     ):
         """Two direct-answer turns accumulate 4 messages (2 Human + 2 AI)."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Answer 1"},
-            {"type": "direct", "content": "Answer 2"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Answer 1"},
+                {"type": "direct", "content": "Answer 2"},
+            ],
+        )
 
         msg1, sources1, _ = await integration_session.ask("Question 1")
         msg2, sources2, _ = await integration_session.ask("Question 2")
@@ -471,10 +509,17 @@ class TestMultiTurnConversation:
         self, integration_session, mock_chat_model, mock_vector_store
     ):
         """Turn 1 direct, turn 2 retrieval: sources only from turn 2."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Hello!"},
-            {"type": "retrieval", "content": "A kernel is...", "query": "kernel"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Hello!"},
+                {
+                    "type": "retrieval",
+                    "content": "A kernel is...",
+                    "query": "kernel",
+                },
+            ],
+        )
 
         msg1, sources1, _ = await integration_session.ask("Hello")
         assert sources1 == []
@@ -487,10 +532,17 @@ class TestMultiTurnConversation:
         self, integration_session, mock_chat_model, mock_vector_store
     ):
         """On turn 2 retrieval, generate node sees both turns' human messages."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Hello"},
-            {"type": "retrieval", "content": "Answer with context", "query": "networks"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Hello"},
+                {
+                    "type": "retrieval",
+                    "content": "Answer with context",
+                    "query": "networks",
+                },
+            ],
+        )
 
         await integration_session.ask("First question")
         await integration_session.ask("Second question")
@@ -504,10 +556,13 @@ class TestMultiTurnConversation:
         self, integration_session, mock_chat_model
     ):
         """After reset(), thread_id changes and history is empty."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Old answer"},
-            {"type": "direct", "content": "New answer"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Old answer"},
+                {"type": "direct", "content": "New answer"},
+            ],
+        )
 
         await integration_session.ask("Old question")
         old_thread = integration_session.thread_id
@@ -533,10 +588,13 @@ class TestMultiTurnConversation:
         session_b = ChatSession(assistant=integration_assistant)
         assert session_a.thread_id != session_b.thread_id
 
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Answer A"},
-            {"type": "direct", "content": "Answer B"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Answer A"},
+                {"type": "direct", "content": "Answer B"},
+            ],
+        )
 
         msg_a, _, _ = await session_a.ask("Question A")
         msg_b, _, _ = await session_b.ask("Question B")
@@ -555,11 +613,18 @@ class TestMultiTurnConversation:
         self, integration_session, mock_chat_model, mock_vector_store
     ):
         """Turn 1 direct, turn 2 retrieval, turn 3 direct — all messages preserved."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Hello!"},
-            {"type": "retrieval", "content": "A kernel is...", "query": "kernel"},
-            {"type": "direct", "content": "You are welcome!"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Hello!"},
+                {
+                    "type": "retrieval",
+                    "content": "A kernel is...",
+                    "query": "kernel",
+                },
+                {"type": "direct", "content": "You are welcome!"},
+            ],
+        )
 
         await integration_session.ask("Hello")
         await integration_session.ask("What is a kernel?")
@@ -567,9 +632,11 @@ class TestMultiTurnConversation:
 
         assert msg3.content == "You are welcome!"
 
-        state = (await integration_session.assistant.graph.aget_state(
-            integration_session.graph_config
-        )).values
+        state = (
+            await integration_session.assistant.graph.aget_state(
+                integration_session.graph_config
+            )
+        ).values
         human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
         assert len(human_msgs) == 3
 
@@ -665,20 +732,21 @@ class TestChatSessionIntegration:
 
         _setup_retrieval_path(mock_chat_model, final_answer="Streaming answer.")
         chunks = []
-        async for chunk, _meta in integration_session.stream_chunks("What networks are there?"):
+        async for chunk, _meta in integration_session.stream_chunks(
+            "What networks are there?"
+        ):
             chunks.append(chunk)
 
         assert len(chunks) >= 1
         # stream_mode="messages" may yield AIMessage or AIMessageChunk depending on the node
         ai_chunks = [
-            c for c in chunks
+            c
+            for c in chunks
             if isinstance(c, (AIMessage, AIMessageChunk)) and c.content
         ]
         assert len(ai_chunks) >= 1
 
-    async def test_get_message_after_ask(
-        self, integration_session, mock_chat_model
-    ):
+    async def test_get_message_after_ask(self, integration_session, mock_chat_model):
         """After ask(), get_message() returns the last AI message."""
         _setup_direct_answer(mock_chat_model, "Stored answer.")
         msg, _, _ = await integration_session.ask("query")
@@ -698,7 +766,7 @@ class TestChatSessionIntegration:
         assert isinstance(sources, list)
         assert len(sources) > 0
         # Sources should be strings (URLs from document metadata)
-        expected_urls = {doc.metadata["source"] for doc in sample_documents}
+        expected_urls = {doc.metadata["source_url"] for doc in sample_documents}
         for url in sources:
             assert url in expected_urls
 
@@ -718,10 +786,14 @@ class TestWithRealPgVector:
         self, pg_integration_assistant, mock_chat_model
     ):
         """Full retrieval path completes with real PGVector, context has Documents."""
-        _setup_retrieval_path(mock_chat_model, query="neural networks", final_answer="Real answer.")
+        _setup_retrieval_path(
+            mock_chat_model, query="neural networks", final_answer="Real answer."
+        )
         config = {"configurable": {"thread_id": "pg-ret-1"}}
 
-        result = await pg_integration_assistant.invoke("What neural networks are there?", config=config)
+        result = await pg_integration_assistant.invoke(
+            "What neural networks are there?", config=config
+        )
 
         assert "messages" in result
         context = await pg_integration_assistant.get_context(config)
@@ -729,7 +801,7 @@ class TestWithRealPgVector:
         # With mock_embedding_model returning [0.1]*1536, results are deterministic
         # Verify documents have expected metadata keys
         for doc in context:
-            assert "source" in doc.metadata
+            assert "source_url" in doc.metadata
             assert "documentId" in doc.metadata
             assert "title" in doc.metadata
 
@@ -745,8 +817,7 @@ class TestWithRealPgVector:
         context = await pg_integration_assistant.get_context(config)
         valid_ids = {f"cms-{str(i).zfill(3)}" for i in range(1, 26)}
         seeded_docs = [
-            doc for doc in context
-            if doc.metadata.get("documentId") in valid_ids
+            doc for doc in context if doc.metadata.get("documentId") in valid_ids
         ]
         assert len(seeded_docs) > 0, (
             f"Expected at least one seeded document, got IDs: "
@@ -798,7 +869,9 @@ class TestHybridSearchIntegration:
         _setup_retrieval_path(mock_chat_model, final_answer="Hybrid result.")
         config = {"configurable": {"thread_id": "hyb-full-1"}}
 
-        result = await hybrid_integration_assistant.invoke("What networks are there?", config=config)
+        result = await hybrid_integration_assistant.invoke(
+            "What networks are there?", config=config
+        )
 
         assert "messages" in result
         assert "context_index" in result
@@ -806,8 +879,11 @@ class TestHybridSearchIntegration:
         assert result["messages"][-1].content == "Hybrid result."
 
     async def test_both_retrievers_called_on_retrieval_path(
-        self, hybrid_integration_assistant, mock_chat_model,
-        mock_vector_store, mock_db_session_factory
+        self,
+        hybrid_integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
     ):
         """When the LLM calls retrieve, both vector store and BM25 DB are queried."""
         _setup_retrieval_path(mock_chat_model)
@@ -820,8 +896,11 @@ class TestHybridSearchIntegration:
         mock_session.execute.assert_called_once()
 
     async def test_bm25_not_queried_on_direct_path(
-        self, hybrid_integration_assistant, mock_chat_model,
-        mock_vector_store, mock_db_session_factory
+        self,
+        hybrid_integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
     ):
         """On a direct-answer path, neither pgvector nor BM25 should be called."""
         _setup_direct_answer(mock_chat_model, "Direct answer without retrieval.")
@@ -834,8 +913,11 @@ class TestHybridSearchIntegration:
         mock_session.execute.assert_not_called()
 
     async def test_hybrid_context_includes_results_from_both_retrievers(
-        self, hybrid_integration_assistant,
-        mock_chat_model, mock_vector_store, sample_documents
+        self,
+        hybrid_integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents,
     ):
         """
         Hybrid context should contain docs from both dense and sparse retrieval.
@@ -857,8 +939,11 @@ class TestHybridSearchIntegration:
             assert doc.page_content in context_contents
 
     async def test_hybrid_tool_message_contains_fused_content(
-        self, hybrid_integration_assistant, mock_chat_model,
-        mock_vector_store, sample_documents
+        self,
+        hybrid_integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents,
     ):
         """ToolMessage content should include page_content from both retrievers."""
         _setup_retrieval_path(mock_chat_model)
@@ -882,18 +967,30 @@ class TestHybridSearchIntegration:
 
         await hybrid_integration_assistant.invoke("query", config=config)
 
-        call_kwargs = mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        call_kwargs = (
+            mock_vector_store.asimilarity_search_with_relevance_scores.call_args
+        )
         assert call_kwargs.kwargs.get("k") == 10
 
     async def test_hybrid_multi_turn_bm25_called_per_retrieval_turn(
-        self, hybrid_integration_assistant, mock_chat_model,
-        mock_vector_store, mock_db_session_factory
+        self,
+        hybrid_integration_assistant,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
     ):
         """BM25 DB is called once per retrieval turn, not on direct turns."""
-        _setup_sequenced_responses(mock_chat_model, [
-            {"type": "direct", "content": "Hello!"},
-            {"type": "retrieval", "content": "A kernel is...", "query": "kernel"},
-        ])
+        _setup_sequenced_responses(
+            mock_chat_model,
+            [
+                {"type": "direct", "content": "Hello!"},
+                {
+                    "type": "retrieval",
+                    "content": "A kernel is...",
+                    "query": "kernel",
+                },
+            ],
+        )
         from rag_api.services.chat import ChatSession
 
         session = ChatSession(assistant=hybrid_integration_assistant)
@@ -909,10 +1006,13 @@ class TestHybridSearchIntegration:
     ):
         """If BM25 DB raises, the error should not be silently swallowed."""
         from unittest.mock import AsyncMock, MagicMock
+
         from rag_api.services.chat import RAGAssistant
 
         mock_session = AsyncMock()
-        mock_session.execute = AsyncMock(side_effect=ConnectionError("BM25 DB unreachable"))
+        mock_session.execute = AsyncMock(
+            side_effect=ConnectionError("BM25 DB unreachable")
+        )
         mock_cm = AsyncMock()
         mock_cm.__aenter__ = AsyncMock(return_value=mock_session)
         mock_cm.__aexit__ = AsyncMock(return_value=False)

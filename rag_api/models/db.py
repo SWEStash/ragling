@@ -144,16 +144,21 @@ class DocumentSource(Base):
     Tracks provenance, change detection, and which model generated its chunks.
 
     pgvector_table_name stores the name of the langchain_postgres v2 collection table
-    (e.g. "rag_documents", "rag_eval") where this document's embeddings live.
+    (e.g. "rag_int_test", "rag_eval") where this document's embeddings live.
     No DB-level FK — that table is auto-managed by langchain_postgres.
     """
 
     __tablename__ = "document_sources"
     __table_args__ = (
         UniqueConstraint(
-            "source_type", "source_id", "language", name="uq_document_sources_type_id_lang"
+            "source_type",
+            "source_id",
+            "language",
+            name="uq_document_sources_type_id_lang",
         ),
-        Index("ix_document_sources_pgvector_table_status", "pgvector_table_name", "status"),
+        Index(
+            "ix_document_sources_pgvector_table_status", "pgvector_table_name", "status"
+        ),
         Index("ix_document_sources_model_status", "embedding_model_id", "status"),
         Index(
             "ix_document_sources_metadata_gin",
@@ -285,7 +290,9 @@ class IndexingQueue(Base):
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    language: Mapped[str] = mapped_column(String(10), nullable=False, server_default="es")
+    language: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="es"
+    )
     # index | reindex | delete
     operation: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="index"

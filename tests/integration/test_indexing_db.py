@@ -15,13 +15,19 @@ Only the database layer (IndexingService + PGVectorStore) is real.
 Prerequisites: PostgreSQL + pgvector running at POSTGRES_TEST_* env vars.
 """
 
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 from langchain_core.documents import Document
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from unittest.mock import AsyncMock, MagicMock, patch
 
-from rag_api.models.db import DocumentChunk, DocumentSource, EmbeddingModel, IndexingQueue
+from rag_api.models.db import (
+    DocumentChunk,
+    DocumentSource,
+    EmbeddingModel,
+    IndexingQueue,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -103,14 +109,16 @@ async def indexing_vector_store(pg_engine_v2, mock_embedding_model):
     """
     from langchain_postgres import PGVectorStore
 
-    return await PGVectorStore.create(pg_engine_v2, mock_embedding_model, "rag_documents")
+    return await PGVectorStore.create(
+        pg_engine_v2, mock_embedding_model, "rag_int_test"
+    )
 
 
 @pytest.fixture
 async def cleanup_source(pg_async_engine, indexing_db_session):
     """
     Tracks (source_type, source_id) pairs registered before test data is created.
-    Teardown deletes DocumentChunk rows, their rag_documents (pgvector)
+    Teardown deletes DocumentChunk rows, their rag_int_test (pgvector)
     counterparts by langchain_id, and DocumentSource rows — all in a single
     atomic async transaction.
 
@@ -158,9 +166,7 @@ async def cleanup_source(pg_async_engine, indexing_db_session):
                         DocumentChunk.document_source_id == ds_id
                     )
                 )
-                all_chunk_ids.extend(
-                    str(cid) for cid in chunk_result.scalars().all()
-                )
+                all_chunk_ids.extend(str(cid) for cid in chunk_result.scalars().all())
                 await session.execute(
                     delete(DocumentChunk).where(
                         DocumentChunk.document_source_id == ds_id
@@ -173,7 +179,7 @@ async def cleanup_source(pg_async_engine, indexing_db_session):
             # Delete pgvector rows in the same transaction (raw SQL)
             for cid in all_chunk_ids:
                 await session.execute(
-                    text("DELETE FROM rag_documents WHERE langchain_id::text = :id"),
+                    text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
                     {"id": cid},
                 )
 
@@ -263,7 +269,9 @@ class TestDocumentSourceUpsert:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
@@ -329,13 +337,20 @@ class TestDocumentSourceUpsert:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -351,13 +366,20 @@ class TestDocumentSourceUpsert:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT_UPDATED,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -394,7 +416,7 @@ class TestDocumentSourceUpsert:
             return_value=[
                 Document(
                     page_content=_SPANISH_CONTENT,
-                    metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                    metadata={"source_url": "http://localhost:1400/uploads/test.pdf"},
                 )
             ]
         )
@@ -416,7 +438,10 @@ class TestDocumentSourceUpsert:
                     AsyncMock(return_value=_CMS_RESPONSE),
                 ),
                 patch("rag_api.services.indexing._load_source", mocked_load),
-                patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
+                patch(
+                    "rag_api.services.indexing.generate_summary",
+                    AsyncMock(return_value=""),
+                ),
                 patch(
                     "rag_api.services.indexing.IndexingService._update_cms_post_index",
                     AsyncMock(),
@@ -474,20 +499,25 @@ class TestDocumentChunkPersistence:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
         result = await indexing_db_session.execute(
-            select(DocumentSource).where(
-                DocumentSource.source_id == source_id
-            )
+            select(DocumentSource).where(DocumentSource.source_id == source_id)
         )
         doc_source = result.scalar_one_or_none()
 
@@ -530,13 +560,20 @@ class TestDocumentChunkPersistence:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -585,13 +622,20 @@ class TestDocumentChunkPersistence:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(index_job)
 
@@ -638,7 +682,7 @@ class TestDocumentChunkPersistence:
             return_value=[
                 Document(
                     page_content=_SPANISH_CONTENT,
-                    metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                    metadata={"source_url": "http://localhost:1400/uploads/test.pdf"},
                 )
             ]
         )
@@ -646,7 +690,7 @@ class TestDocumentChunkPersistence:
             return_value=[
                 Document(
                     page_content=_SPANISH_CONTENT_UPDATED,
-                    metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                    metadata={"source_url": "http://localhost:1400/uploads/test.pdf"},
                 )
             ]
         )
@@ -657,8 +701,13 @@ class TestDocumentChunkPersistence:
                 AsyncMock(return_value=_CMS_RESPONSE),
             ),
             patch("rag_api.services.indexing._load_source", first_mock),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -680,8 +729,13 @@ class TestDocumentChunkPersistence:
                 AsyncMock(return_value=_CMS_RESPONSE),
             ),
             patch("rag_api.services.indexing._load_source", second_mock),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -733,13 +787,20 @@ class TestFullIndexCycle:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(job)
 
@@ -758,9 +819,7 @@ class TestFullIndexCycle:
         )
         count = fts_result.scalar()
 
-        assert count > 0, (
-            "FTS query 'kernel gaussiano' found 0 chunks after indexing"
-        )
+        assert count > 0, "FTS query 'kernel gaussiano' found 0 chunks after indexing"
 
     async def test_delete_removes_from_both_stores(
         self,
@@ -772,7 +831,7 @@ class TestFullIndexCycle:
         cleanup_source,
     ):
         """
-        After _handle_delete: document_chunks are gone AND rag_documents
+        After _handle_delete: document_chunks are gone AND rag_int_test
         (pgvector) no longer contains the indexed chunks.
         """
         from sqlalchemy import text as sql_text
@@ -794,13 +853,20 @@ class TestFullIndexCycle:
                     return_value=[
                         Document(
                             page_content=_SPANISH_CONTENT,
-                            metadata={"source": "http://localhost:1400/uploads/test.pdf"},
+                            metadata={
+                                "source_url": "http://localhost:1400/uploads/test.pdf"
+                            },
                         )
                     ]
                 ),
             ),
-            patch("rag_api.services.indexing.generate_summary", AsyncMock(return_value="")),
-            patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
         ):
             await indexing_service._handle_index(index_job)
 
@@ -830,16 +896,16 @@ class TestFullIndexCycle:
             )
         )
 
-        # rag_documents should not contain the old chunk IDs
+        # rag_int_test should not contain the old chunk IDs
         with pg_sync_engine.connect() as conn:
             for chunk_id in chunk_ids:
                 row = conn.execute(
                     sql_text(
-                        "SELECT 1 FROM rag_documents WHERE langchain_id::text = :cid"
+                        "SELECT 1 FROM rag_int_test WHERE langchain_id::text = :cid"
                     ).bindparams(cid=str(chunk_id))
                 ).fetchone()
                 assert row is None, (
-                    f"chunk_id {chunk_id} still present in rag_documents after delete"
+                    f"chunk_id {chunk_id} still present in rag_int_test after delete"
                 )
 
         assert len(remaining_chunks.scalars().all()) == 0

@@ -22,10 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from rag_api.models.db import (
     Conversation,
     DocumentChunk,
+    DocumentSource,
     EmbeddingModel,
     Feedback,
     IndexingQueue,
-    DocumentSource,
     User,
 )
 
@@ -183,7 +183,9 @@ class TestConversationCRUD:
 class TestGetChatSessionDependency:
     """Test the get_chat_session FastAPI dependency against a real DB."""
 
-    async def test_creates_conversation_when_no_conversation_id(self, db_session, db_user):
+    async def test_creates_conversation_when_no_conversation_id(
+        self, db_session, db_user
+    ):
         """Without conversation_id, get_chat_session creates a new Conversation row."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
@@ -192,7 +194,10 @@ class TestGetChatSessionDependency:
         mock_assistant.callback_handler = None
         body = CreateResponseRequest(input="Hello")
 
-        with patch("rag_api.dependencies.generate_title", new=AsyncMock(return_value="Test Title")):
+        with patch(
+            "rag_api.dependencies.generate_title",
+            new=AsyncMock(return_value="Test Title"),
+        ):
             session = await get_chat_session(
                 body=body,
                 assistant=mock_assistant,
@@ -202,14 +207,14 @@ class TestGetChatSessionDependency:
 
         # A Conversation row should exist with session.thread_id as its UUID
         result = await db_session.execute(
-            select(Conversation).where(
-                Conversation.id == UUID(session.thread_id)
-            )
+            select(Conversation).where(Conversation.id == UUID(session.thread_id))
         )
         conv = result.scalar_one_or_none()
         assert conv is not None
 
-    async def test_returns_session_for_existing_conversation_id(self, db_session, db_user):
+    async def test_returns_session_for_existing_conversation_id(
+        self, db_session, db_user
+    ):
         """With a valid conversation_id, get_chat_session loads the existing Conversation."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
@@ -278,7 +283,9 @@ class TestGetChatSessionDependency:
 
         assert exc_info.value.status_code == 404
 
-    async def test_updates_last_message_at_for_existing_conversation(self, db_session, db_user):
+    async def test_updates_last_message_at_for_existing_conversation(
+        self, db_session, db_user
+    ):
         """Loading an existing conversation updates its last_message_at timestamp."""
         from rag_api.dependencies import get_chat_session
         from rag_api.models.chat import CreateResponseRequest
@@ -617,6 +624,7 @@ class TestFeedbackPersistence:
         Tests the router-level upsert logic in isolation (no HTTP layer needed).
         """
         from sqlalchemy import select as sa_select
+
         from rag_api.models.db import Feedback as FeedbackModel
 
         # First insert via direct ORM (simulating first POST)
@@ -718,7 +726,9 @@ class TestDocumentChunkFTS:
         return source
 
     @staticmethod
-    async def _insert_chunk(db_session, chunk_id: str, source_id, chunk_index: int, content: str) -> None:
+    async def _insert_chunk(
+        db_session, chunk_id: str, source_id, chunk_index: int, content: str
+    ) -> None:
         """Insert a DocumentChunk row with content_tsv computed server-side.
 
         Pass source_id as a UUID object (not a string) so psycopg maps it to the UUID
@@ -735,10 +745,18 @@ class TestDocumentChunkFTS:
         """A DocumentChunk inserted with Spanish text has a non-null content_tsv."""
         source = await self._make_doc_source(db_session)
         chunk_id = f"fts-{uuid4().hex}"
-        await self._insert_chunk(db_session, chunk_id, source.id, 0, "La transferencia permite reutilizar un modelo ya entrenado.")
+        await self._insert_chunk(
+            db_session,
+            chunk_id,
+            source.id,
+            0,
+            "La transferencia permite reutilizar un modelo ya entrenado.",
+        )
 
         result = await db_session.execute(
-            text("SELECT content_tsv FROM document_chunks WHERE id = :id").bindparams(id=chunk_id)
+            text("SELECT content_tsv FROM document_chunks WHERE id = :id").bindparams(
+                id=chunk_id
+            )
         )
         row = result.fetchone()
         assert row is not None
@@ -774,8 +792,12 @@ class TestDocumentChunkFTS:
         source = await self._make_doc_source(db_session)
         chunk_ids = [f"fts-{uuid4().hex}", f"fts-{uuid4().hex}"]
 
-        await self._insert_chunk(db_session, chunk_ids[0], source.id, 0, mlops_lifecycle.SMALL)
-        await self._insert_chunk(db_session, chunk_ids[1], source.id, 1, ensemble_methods.SMALL)
+        await self._insert_chunk(
+            db_session, chunk_ids[0], source.id, 0, mlops_lifecycle.SMALL
+        )
+        await self._insert_chunk(
+            db_session, chunk_ids[1], source.id, 1, ensemble_methods.SMALL
+        )
 
         result = await db_session.execute(
             text(
@@ -786,5 +808,9 @@ class TestDocumentChunkFTS:
         )
         found_ids = {row.id for row in result.fetchall()}
 
-        assert chunk_ids[0] in found_ids, "mlops_lifecycle chunk should match 'validación cruzada' query"
-        assert chunk_ids[1] in found_ids, "ensemble_methods chunk should match 'validación cruzada' query"
+        assert chunk_ids[0] in found_ids, (
+            "mlops_lifecycle chunk should match 'validación cruzada' query"
+        )
+        assert chunk_ids[1] in found_ids, (
+            "ensemble_methods chunk should match 'validación cruzada' query"
+        )

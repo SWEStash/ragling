@@ -332,7 +332,6 @@ uv run pytest -m integration -v
 Tests that commit data (test_indexing_db, test_hybrid_search_db, test_vectordb) perform surgical cleanup in teardown. To verify no orphan rows remain after a run:
 
 ```bash
-psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM rag_documents;"
 psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM document_sources;"
 psql -h localhost -U postgres -d $POSTGRES_DB -c "SELECT COUNT(*) FROM document_chunks;"
 ```
