@@ -143,10 +143,9 @@ class DocumentSource(Base):
     One row per source document (a CMS article, a PDF).
     Tracks provenance, change detection, and which model generated its chunks.
 
-    collection_id is a logical reference to langchain_postgres collection table (PK: langchain_id)
-    (e.g. "rag_documents") that allows us to group documents for the vector store,
-    but there is no DB-level FK because that table is auto-managed by langchain_postgres
-    and we want to avoid coupling our domain model to their implementation details.
+    pgvector_table_name stores the name of the langchain_postgres v2 collection table
+    (e.g. "rag_documents", "rag_eval") where this document's embeddings live.
+    No DB-level FK — that table is auto-managed by langchain_postgres.
     """
 
     __tablename__ = "document_sources"
@@ -154,7 +153,7 @@ class DocumentSource(Base):
         UniqueConstraint(
             "source_type", "source_id", "language", name="uq_document_sources_type_id_lang"
         ),
-        Index("ix_document_sources_collection_status", "collection_id", "status"),
+        Index("ix_document_sources_pgvector_table_status", "pgvector_table_name", "status"),
         Index("ix_document_sources_model_status", "embedding_model_id", "status"),
         Index(
             "ix_document_sources_metadata_gin",
@@ -167,9 +166,9 @@ class DocumentSource(Base):
     id: Mapped[uuid4] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
-    # No FK — langchain_postgres manages its table independently (PK: langchain_id)
-    collection_id: Mapped[Optional[uuid4]] = mapped_column(
-        UUID(as_uuid=True), nullable=True
+    # Name of the pgvector collection table (langchain_postgres v2 uses one table per collection)
+    pgvector_table_name: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True
     )
     embedding_model_id: Mapped[Optional[uuid4]] = mapped_column(
         UUID(as_uuid=True),

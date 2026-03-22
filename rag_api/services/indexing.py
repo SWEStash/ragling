@@ -855,6 +855,7 @@ class IndexingService:
                 title=title,
                 language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
+                pgvector_table_name=self.vector_store.get_table_name(),
                 metadata_={**cms_metadata, "language": ds_language},
             )
             self.db.add(doc_source)
@@ -867,6 +868,7 @@ class IndexingService:
         doc_source.status = "indexed"
         doc_source.last_indexed_at = datetime.now(timezone.utc)
         doc_source.metadata_ = {**cms_metadata, "language": ds_language}
+        doc_source.pgvector_table_name = self.vector_store.get_table_name()
         if active_model:
             doc_source.embedding_model_id = active_model.id
 

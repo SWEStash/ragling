@@ -92,8 +92,8 @@ def upgrade() -> None:
             primary_key=True,
             server_default=sa.text("gen_random_uuid()"),
         ),
-        # Logical reference to langchain_pg_collection.uuid — no FK constraint
-        sa.Column("collection_id", UUID(as_uuid=True), nullable=True),
+        # Logical reference to pgvector table name — no FK constraint
+        sa.Column("pgvector_table_name", sa.String(255), nullable=True),
         sa.Column(
             "embedding_model_id",
             UUID(as_uuid=True),
@@ -130,9 +130,9 @@ def upgrade() -> None:
         ["source_type", "source_id"],
     )
     op.create_index(
-        "ix_document_sources_collection_status",
+        "ix_document_sources_pgvector_table_status",
         "document_sources",
-        ["collection_id", "status"],
+        ["pgvector_table_name", "status"],
     )
     op.create_index(
         "ix_document_sources_model_status",
@@ -256,7 +256,7 @@ def downgrade() -> None:
     op.drop_index("ix_document_sources_metadata_gin", table_name="document_sources")
     op.drop_index("ix_document_sources_model_status", table_name="document_sources")
     op.drop_index(
-        "ix_document_sources_collection_status", table_name="document_sources"
+        "ix_document_sources_pgvector_table_status", table_name="document_sources"
     )
     op.drop_constraint(
         "uq_document_sources_type_id", "document_sources", type_="unique"

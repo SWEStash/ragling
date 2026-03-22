@@ -480,6 +480,8 @@ class RAGAssistant:
                 d.langchain_metadata  AS metadata
             FROM {self.vector_store.get_table_name()} d
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
+            JOIN document_sources ds ON ds.id = dc.document_source_id
+                AND (ds.pgvector_table_name = :table_name OR ds.pgvector_table_name IS NULL)
             WHERE dc.content_tsv @@ websearch_to_tsquery('spanish', :or_query)
             LIMIT :candidates
         """)
@@ -490,6 +492,7 @@ class RAGAssistant:
                 {
                     "or_query": or_query,
                     "candidates": k * self.bm25_candidate_multiplier,
+                    "table_name": self.vector_store.get_table_name(),
                 },
             )
             rows = result.fetchall()
