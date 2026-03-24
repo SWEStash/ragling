@@ -13,28 +13,27 @@ All external I/O is mocked (CMS HTTP, Docling, generate_summary).
 Only the database layer (IndexingService + PGVectorStore) is real.
 
 Prerequisites: PostgreSQL + pgvector running at POSTGRES_TEST_* env vars.
+
+Shared fixtures (indexing_db_session, indexing_vector_store, cleanup_source,
+embedding_model_row, indexing_service) live in tests/integration/conftest.py.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from langchain_core.documents import Document
-from sqlalchemy import delete, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy import select, text
 
 from rag_api.models.db import (
     DocumentChunk,
     DocumentSource,
-    EmbeddingModel,
     IndexingQueue,
 )
 
+# Re-export the prefix so existing references within this file still work.
+from tests.integration.conftest import _IDX_PREFIX
+
 pytestmark = pytest.mark.integration
-
-# All test source_ids share this prefix so the safety-net sweep in
-# cleanup_source can catch orphans even if a test crashes before registering.
-_IDX_PREFIX = "test-idx-"
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -76,164 +75,6 @@ def _make_job(source_id: str = "cms-001", operation: str = "index") -> IndexingQ
         operation=operation,
         attempts=1,
         document_source_id=None,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-async def indexing_db_session(pg_async_engine, create_custom_schema):
-    """
-    Per-test async session that COMMITS — required because IndexingService
-    calls db.commit() internally and the vector store uses a separate connection.
-
-    Cleanup is explicit: each test deletes its own rows in teardown via
-    the returned cleanup registry.
-
-    The session is explicitly closed before teardown so that cleanup_source
-    can acquire locks on rows committed by this session.
-    """
-    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
-    async with factory() as session:
-        yield session
-
-
-@pytest.fixture
-async def indexing_vector_store(pg_engine_v2, mock_embedding_model):
-    """
-    Real PGVectorStore connected to the test database (v2 API).
-    Rows are cleaned up surgically by cleanup_source in teardown.
-    """
-    from langchain_postgres import PGVectorStore
-
-    return await PGVectorStore.create(
-        pg_engine_v2, mock_embedding_model, "rag_int_test"
-    )
-
-
-@pytest.fixture
-async def cleanup_source(pg_async_engine, indexing_db_session):
-    """
-    Tracks (source_type, source_id) pairs registered before test data is created.
-    Teardown deletes DocumentChunk rows, their rag_int_test (pgvector)
-    counterparts by langchain_id, and DocumentSource rows — all in a single
-    atomic async transaction.
-
-    Depends on indexing_db_session so it is available for closing before
-    cleanup runs — avoids row-lock deadlocks between the test session and
-    the cleanup session.
-
-    Safety net: also sweeps any DocumentSource rows whose source_id starts
-    with _IDX_PREFIX, catching orphans left by crashed tests.
-    """
-    tracked: list[tuple[str, str]] = []
-    yield tracked
-
-    # Close the test session first so its connection releases any row locks
-    await indexing_db_session.close()
-
-    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
-
-    async with factory() as session:
-        async with session.begin():
-            # Collect DocumentSource IDs from explicit tracking
-            ds_ids: set[int] = set()
-            for source_type, source_id in tracked:
-                result = await session.execute(
-                    select(DocumentSource.id).where(
-                        DocumentSource.source_type == source_type,
-                        DocumentSource.source_id == source_id,
-                    )
-                )
-                ds_ids.update(result.scalars().all())
-
-            # Safety-net sweep: catch any orphans with the test prefix
-            sweep = await session.execute(
-                select(DocumentSource.id).where(
-                    DocumentSource.source_id.like(f"{_IDX_PREFIX}%")
-                )
-            )
-            ds_ids.update(sweep.scalars().all())
-
-            # Collect chunk langchain_ids, then delete chunks + sources
-            all_chunk_ids: list[str] = []
-            for ds_id in ds_ids:
-                chunk_result = await session.execute(
-                    select(DocumentChunk.id).where(
-                        DocumentChunk.document_source_id == ds_id
-                    )
-                )
-                all_chunk_ids.extend(str(cid) for cid in chunk_result.scalars().all())
-                await session.execute(
-                    delete(DocumentChunk).where(
-                        DocumentChunk.document_source_id == ds_id
-                    )
-                )
-                await session.execute(
-                    delete(DocumentSource).where(DocumentSource.id == ds_id)
-                )
-
-            # Delete pgvector rows in the same transaction (raw SQL)
-            for cid in all_chunk_ids:
-                await session.execute(
-                    text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
-                    {"id": cid},
-                )
-
-
-@pytest.fixture
-async def embedding_model_row(pg_async_engine, create_custom_schema):
-    """
-    Ensure exactly one active EmbeddingModel row exists.
-    Yields the model; deletes it in teardown unless it already existed.
-    """
-    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
-    inserted = False
-
-    async with factory() as session:
-        async with session.begin():
-            result = await session.execute(
-                select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
-            )
-            model = result.scalar_one_or_none()
-            if model is None:
-                model = EmbeddingModel(
-                    provider="test",
-                    model_name="test-embedding-3-small",
-                    dimensions=1536,
-                    is_active=True,
-                )
-                session.add(model)
-                await session.flush()
-                inserted = True
-            model_id = model.id
-
-    yield model_id
-
-    if inserted:
-        async with factory() as session:
-            async with session.begin():
-                await session.execute(
-                    delete(EmbeddingModel).where(EmbeddingModel.id == model_id)
-                )
-
-
-@pytest.fixture
-def indexing_service(
-    indexing_db_session,
-    indexing_vector_store,
-    settings,
-):
-    """IndexingService wired to real DB + real vector store + test settings."""
-    from rag_api.services.indexing import IndexingService
-
-    return IndexingService(
-        db=indexing_db_session,
-        vector_store=indexing_vector_store,
-        settings=settings,
     )
 
 

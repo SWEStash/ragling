@@ -15,11 +15,10 @@ Focus areas:
   across the whole pipeline, not just at the helper level
 """
 
-import hashlib
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest

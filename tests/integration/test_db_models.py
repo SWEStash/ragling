@@ -16,12 +16,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from rag_api.models.db import (
     Conversation,
-    DocumentChunk,
     DocumentSource,
     EmbeddingModel,
     Feedback,

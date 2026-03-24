@@ -3908,7 +3908,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.24.0" },
     { name = "pytest-cov", specifier = ">=6.0.0" },
     { name = "pytest-mock", specifier = ">=3.14.0" },
-    { name = "ragas", specifier = ">=0.2.0" },
+    { name = "ragas", specifier = ">=0.2.0,<1.0" },
     { name = "rouge-score", specifier = ">=0.1.2" },
     { name = "sentence-transformers", specifier = ">=3.0.0" },
 ]

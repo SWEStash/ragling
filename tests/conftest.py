@@ -8,7 +8,6 @@ BEFORE importing those modules, or must mock the relevant objects.
 """
 
 import asyncio
-import os
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4

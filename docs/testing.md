@@ -99,13 +99,17 @@ tests/
 │   ├── test_feedback_model.py         # Feedback Pydantic models
 │   ├── test_feedback_service.py       # Feedback service logic
 │   ├── test_conversations_router.py   # Conversations endpoint contracts
-│   ├── test_indexing_router.py        # Indexing endpoint contracts
+│   ├── test_indexing_router.py        # Indexing endpoint contracts (webhook, enqueue, queue, retry)
+│   ├── test_contents_router.py        # Contents endpoint contracts (get doc, find by CMS)
 │   └── test_responses_router.py       # Responses endpoint contracts
 ├── integration/
+│   ├── conftest.py                    # Shared fixtures (indexing_db_session, cleanup_source/queue, etc.)
 │   ├── test_vectordb.py               # PGVectorStore CRUD with real pgvector
 │   ├── test_db_models.py              # SQLAlchemy ORM model persistence
 │   ├── test_indexing_db.py            # Indexing pipeline → real PostgreSQL
 │   ├── test_indexing_pipeline.py      # IndexingService with mocked I/O
+│   ├── test_webhook_integration.py    # CMS webhook → enqueue → real PostgreSQL
+│   ├── test_indexing_queue.py         # Queue claim, retry, list against real PostgreSQL
 │   ├── test_graph_flows.py            # Full LangGraph state machine execution
 │   ├── test_hybrid_search_db.py       # BM25 + vector hybrid search
 │   ├── test_feedback_integration.py   # Feedback persistence
@@ -184,11 +188,16 @@ Fixtures are organized into categories:
 
 All fixtures are **session-scoped** and connect to real services:
 
-- **Prerequisite guard**: `_require_e2e_prerequisites()` skips all tests if credentials are missing, the manifest doesn't exist, or the embedding model has changed
+- **Prerequisite guard**: `_require_e2e_prerequisites()` skips all tests if credentials are missing, the manifest doesn't exist, the embedding model has changed, or `AUTH_DISABLED` is not `True`
 - **Real AI models**: `e2e_embedding_model`, `e2e_chat_model` (Azure OpenAI)
 - **Real database**: `e2e_sync_engine`, `e2e_async_engine`, `e2e_vector_store` (reads from `rag_e2e` collection)
 - **Real RAGAssistant**: `e2e_assistant` with real LangGraph graph and all service parameters from Settings
-- **HTTP client**: `e2e_client` overrides the `get_assistant` dependency to inject the e2e-configured assistant
+- **HTTP client**: `e2e_client` overrides the `get_assistant` dependency to inject the e2e-configured assistant. Also patches `generate_title` to return a static title, avoiding extra LLM calls per conversation
+- **Session-scoped cleanup**: `_e2e_cleanup_db` deletes conversation and feedback rows created during the test session (by `created_at >= session_start`)
+
+**Design notes:**
+- `get_current_user` and `get_async_db` are **NOT** overridden — e2e uses the real database and the `AUTH_DISABLED` dev-user path
+- LangGraph checkpoints use `MemorySaver` (in-memory only, no checkpoint persistence to DB)
 
 ### Evaluation conftest (`tests/evaluation/conftest.py`)
 
@@ -241,6 +250,32 @@ This is the main fixture for unit testing HTTP endpoints. It:
 
 Integration tests connect to a real PostgreSQL instance with pgvector. The DB URL comes from `Settings().DATABASE_URI`. External API calls (LLM, CMS) are mocked.
 
+### CMS HTTP isolation
+
+The CMS webhook is a **trigger only** — the router reads only `event`, `model`/`uid`, and `entry.documentId`/`locale`. All other entry fields are ignored because canonical data is always re-fetched from the CMS API inside `_handle_index()`.
+
+Two functions make real HTTP calls to CMS:
+
+| Function | Method | Purpose |
+|---|---|---|
+| `fetch_cms_content()` | GET `/api/contents/{id}` | Fetch full entry for indexing |
+| `_update_cms_post_index()` | PUT `/api/contents/{id}` | Write back `indexed_at` timestamp + `resumen` |
+
+Both are **always patched** in integration tests that call `_handle_index()`:
+
+```python
+with (
+    patch("rag_api.services.indexing.fetch_cms_content", AsyncMock(...)),
+    patch("rag_api.services.indexing._load_source", AsyncMock(...)),
+    patch("rag_api.services.indexing.generate_summary", AsyncMock(...)),
+    patch("rag_api.services.indexing.IndexingService._update_cms_post_index", AsyncMock()),
+):
+```
+
+Tests that only exercise queue management (`enqueue_document`, `claim_next_job`, `retry_job`, `list_queue`) never reach HTTP code paths — no CMS mocking is needed.
+
+The `_update_cms_post_index` write-back would normally trigger a CMS webhook loop. The cooldown mechanism (`INDEXING_POST_INDEX_COOLDOWN_SECONDS`) prevents this in production; in tests it is mocked to `AsyncMock()`.
+
 ### SAVEPOINT rollback per test
 
 The `pg_session` and `pg_async_session` fixtures use **SAVEPOINT** (nested transactions) to isolate each test:
@@ -269,6 +304,19 @@ def test_something(pg_clean_tables, test_vector_store):
 
 `test_indexing_db.py` prefixes all test `source_id` values with `"test-idx-"`. A safety-net cleanup sweep in teardown catches orphaned rows even if a test crashes before registering explicit cleanup.
 
+### Integration conftest fixtures (`tests/integration/conftest.py`)
+
+Shared fixtures extracted for indexing integration tests:
+
+| Fixture | Purpose |
+|---|---|
+| `indexing_db_session` | Per-test async session that COMMITS (required by IndexingService) |
+| `indexing_vector_store` | Real PGVectorStore with mock embeddings for `rag_int_test` |
+| `cleanup_source` | Tracks (source_type, source_id) pairs; deletes DocumentSource + DocumentChunk + pgvector rows in teardown |
+| `cleanup_queue` | Tracks IndexingQueue IDs; deletes queue rows in teardown; safety-net sweep for `_IDX_PREFIX` |
+| `embedding_model_row` | Ensures one active EmbeddingModel row exists; removes in teardown if inserted |
+| `indexing_service` | IndexingService wired to real DB + real vector store + test settings |
+
 ### The `create_custom_schema` guard
 
 This session-scoped fixture asserts that all ORM tables (from `rag_api.models.db.Base`) exist in the database. It **never creates or drops tables** — schema management is handled by Alembic. If tables are missing, the fixture fails with a message to run `alembic upgrade head`.
@@ -285,12 +333,19 @@ This session-scoped fixture asserts that all ORM tables (from `rag_api.models.db
 
 E2E tests use real Azure OpenAI (embeddings + chat), real PostgreSQL with pgvector, and optionally real Langfuse. All data lives in the `rag_e2e` collection, seeded by `scripts/seed_e2e_database.py`.
 
+### E2E prerequisites
+
+E2E tests require:
+- Real AI service credentials (`AI_SERVICE_API_KEY` set and not `"test-key"`)
+- Seeded database (`tests/fixtures/e2e_db_manifest.json` must exist)
+- Matching embedding model (manifest model must match current config)
+- **`AUTH_DISABLED=True`** — set `OVERRIDE_AUTH_DISABLED=true` in `.env` or use `ENV=development`. Without this, all requests return 401
+
+E2E tests write to the same database configured in `.env`. The cleanup fixture removes test-created rows on teardown, but the "dev-user" `User` row persists by design.
+
 ### Prerequisites guard
 
-The session-scoped `_require_e2e_prerequisites` fixture skips all e2e tests if:
-- `AI_SERVICE_API_KEY` is missing or set to `"test-key"`
-- The manifest file (`tests/fixtures/e2e_db_manifest.json`) doesn't exist
-- The embedding model in the manifest doesn't match the current config
+The session-scoped `_require_e2e_prerequisites` fixture skips all e2e tests if any prerequisite above is not met.
 
 ### Seeding workflow
 
@@ -321,6 +376,17 @@ LLM output is non-deterministic. E2E assertions use:
 - **Keyword checks** instead of exact text matching
 - **Source URL prefix checks** (e.g., `/redes/`, `/trees/`) instead of exact URLs
 - **Generous latency budgets** (30s for retrieval, 15s for direct) to account for API variability
+
+### Data cleanup strategy
+
+E2E tests create real rows in `conversations` and `feedback` tables. Cleanup is handled at two levels:
+
+- **Session-scoped cleanup** (`_e2e_cleanup_db`): records the session start timestamp. On teardown, deletes all `feedback` rows whose `thread_id` matches a conversation created after the start time, then deletes all `conversations` created after the start time. This catches all rows created by any test in the session.
+- **Per-test finalizer** (`TestIndexedSampleRetrieval`): tests that seed documents into `rag_e2e` register a `request.addfinalizer` that DELETEs those specific `langchain_id` rows from the collection table.
+
+The "dev-user" `User` row created by `AUTH_DISABLED` persists across runs by design — it is reused on subsequent sessions via upsert.
+
+`generate_title` is patched to return a static string in `e2e_client`, avoiding ~15 extra LLM calls per run.
 
 ---
 
@@ -415,7 +481,44 @@ Real OpenAI embeddings are non-deterministic (floating-point variance across API
 
 ---
 
-## Future Improvements
+## Known Coverage Gaps
+
+### Endpoint coverage matrix
+
+| Endpoint | Unit | Integration | E2E | Notes |
+|---|---|---|---|---|
+| `POST /chat/responses/` | Helper funcs only | -- | Yes | Need unit HTTP test |
+| `POST /chat/responses/stream` | Event formatting only | -- | Yes | Need unit HTTP test |
+| `GET /chat/responses/{id}` | -- | -- | Yes | Need unit HTTP test |
+| `GET /chat/conversations/` | -- | -- | Yes | Need unit HTTP test |
+| `GET /chat/conversations/{id}` | Yes (owner check) | -- | -- | Need e2e test |
+| `PATCH /chat/conversations/{id}` | -- | -- | -- | **UNTESTED** |
+| `GET /chat/conversations/{id}/items` | -- | -- | -- | **UNTESTED** |
+| `POST /feedback/` | Schema only | Yes | Yes | Covered |
+| `GET /feedback/{message_id}` | -- | -- | Yes | Need unit/integration |
+| `GET /contents/{document_id}` | Yes | -- | -- | Covered (unit) |
+| `GET /contents/findByCMS` | Yes | -- | -- | Covered (unit) |
+| `POST /indexing/webhook` | Payload parsing + routing | Yes (enqueue + full webhook) | -- | Covered |
+| `POST /indexing/enqueue` | Yes | Yes | -- | Covered |
+| `GET /indexing/queue` | Yes | Yes | -- | Covered |
+| `POST /indexing/queue/{job_id}/retry` | Yes | Yes | -- | Covered |
+
+### Prioritized gaps
+
+**High (zero coverage):**
+- `PATCH /chat/conversations/{id}` — archival and title update
+- `GET /chat/conversations/{id}/items` — message listing
+
+**Medium (e2e-only, need lower-tier tests):**
+- `POST /chat/responses/` — unit test for request validation, 422 errors, auth
+- `GET /chat/responses/{id}` — unit test for 404, response schema
+- `GET /chat/conversations/` — unit test for empty list, pagination
+
+**Low (partial coverage):**
+- Streaming error handling (LLM timeout mid-stream)
+- Streaming multi-turn (follow-up question via SSE)
+
+### Future improvements
 
 - **CI pipeline integration** — run unit + integration on every PR, e2e on merge to main, evaluation on schedule
 - **Contract tests** for CMS webhook payloads (ensure schema changes are caught early)

@@ -12,11 +12,10 @@ Vector store is either mocked (most tests) or real PGVector (DB-dependent tests)
 
 import time
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
 
 import pytest
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from tests.helpers import (
     _make_direct_response,
@@ -167,7 +166,7 @@ class TestFullGraphExecution:
         self, integration_assistant, mock_chat_model, settings
     ):
         """Direct answer flow: query_or_respond -> END."""
-        direct_msg = _setup_direct_answer(
+        _setup_direct_answer(
             mock_chat_model, f"Hello! I am {settings.RAG_ASSISTANT_NAME}."
         )
         config = {"configurable": {"thread_id": "full-dir-1"}}

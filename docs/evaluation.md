@@ -139,16 +139,19 @@ The test suite (`tests/evaluation/test_ragas_metrics.py`):
 2. Verifies the eval DB manifest matches the current embedding model (skips if stale)
 3. For each of 30 sampled Q&A pairs, invokes the real `RAGAssistant` against the "rag_eval" collection
 4. Collects (question, answer, retrieved contexts, ground truth)
-5. Runs three Ragas metrics and asserts minimum thresholds:
+5. Runs five Ragas metrics and asserts minimum thresholds:
 
 | Metric | Threshold | What it measures |
 |---|---|---|
 | Faithfulness | ≥ 0.70 | Does the answer rely only on retrieved context? |
 | Answer Relevancy | ≥ 0.65 | Is the answer relevant to the question? |
 | Context Recall | ≥ 0.60 | Does the context contain the information needed? |
+| Context Precision | ≥ 0.55 | Are the retrieved documents actually relevant? |
+| Answer Correctness | ≥ 0.50 | Does the answer match the ground truth? |
 
-6. Logs scores to a Langfuse experiment run (if credentials are real)
-7. Generates an informational per-question-type breakdown (single-hop vs multi-hop)
+6. Logs per-pair score distribution (min, max, stddev) and warns on individual pairs below a critical floor (0.30)
+7. Logs scores to a Langfuse experiment run (if credentials are real)
+8. Generates an informational per-question-type breakdown across all metrics (single-hop vs multi-hop)
 
 **The eval suite is stateless**: it never seeds or cleans the database.
 
@@ -187,6 +190,8 @@ The current thresholds are deliberately conservative for the initial evaluation:
 | Faithfulness | 0.70 | Hallucination prevention is critical for a document assistant |
 | Answer Relevancy | 0.65 | Slightly relaxed — the assistant should say "I don't know" rather than hallucinate |
 | Context Recall | 0.60 | A lower bar initially; improve retrieval before tightening |
+| Context Precision | 0.55 | Complements recall — measures whether retrieved docs are actually relevant |
+| Answer Correctness | 0.50 | Conservative start — direct factual accuracy vs ground truth |
 
 **Tighten thresholds** as the corpus grows and retrieval improves. Edit the constants at the top of `tests/evaluation/test_ragas_metrics.py`.
 
