@@ -24,8 +24,12 @@ from langchain_postgres import PGEngine, PGVectorStore
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-_MANIFEST_PATH = Path(__file__).parents[2] / "tests" / "fixtures" / "eval_db_manifest.json"
-_SILVER_PATH = Path(__file__).parents[2] / "tests" / "fixtures" / "eval_dataset_silver.json"
+_MANIFEST_PATH = (
+    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_db_manifest.json"
+)
+_SILVER_PATH = (
+    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_dataset_silver.json"
+)
 
 
 def _has_real_credentials() -> bool:
@@ -36,7 +40,12 @@ def _has_real_credentials() -> bool:
 def _has_real_langfuse() -> bool:
     pub = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
     sec = os.environ.get("LANGFUSE_SECRET_KEY", "")
-    return bool(pub) and pub != "test-public-key" and bool(sec) and sec != "test-secret-key"
+    return (
+        bool(pub)
+        and pub != "test-public-key"
+        and bool(sec)
+        and sec != "test-secret-key"
+    )
 
 
 def _eval_db_url() -> str:
@@ -135,7 +144,6 @@ def eval_embedding_model(eval_settings):
     return OpenAIEmbeddings(
         base_url=eval_settings.AI_SERVICE_ENDPOINT,
         model=eval_settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        api_version=eval_settings.AI_SERVICE_EMBEDDING_API_VERSION,
         api_key=eval_settings.AI_SERVICE_API_KEY,
     )
 
@@ -146,7 +154,6 @@ def eval_chat_model(eval_settings):
         base_url=eval_settings.AI_SERVICE_ENDPOINT,
         api_key=eval_settings.AI_SERVICE_API_KEY,
         model=eval_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        api_version=eval_settings.AI_SERVICE_CHAT_API_VERSION,
         temperature=0,
         max_tokens=None,
         timeout=None,
@@ -172,7 +179,9 @@ async def eval_vector_store(eval_pg_engine, eval_embedding_model, eval_manifest)
 
 
 @pytest.fixture(scope="session")
-def eval_assistant(eval_vector_store, eval_chat_model, eval_db_session_factory, eval_settings):
+def eval_assistant(
+    eval_vector_store, eval_chat_model, eval_db_session_factory, eval_settings
+):
     from rag_api.services.chat import RAGAssistant
 
     return RAGAssistant(
@@ -202,7 +211,9 @@ def eval_dataset() -> list[dict]:
     data = json.loads(_SILVER_PATH.read_text(encoding="utf-8"))
     pairs = data.get("pairs", [])
     if not pairs:
-        pytest.skip("eval_dataset_silver.json is empty — re-run 'make generate-eval-data'")
+        pytest.skip(
+            "eval_dataset_silver.json is empty — re-run 'make generate-eval-data'"
+        )
     return pairs
 
 

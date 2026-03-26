@@ -108,14 +108,12 @@ def main() -> None:
         base_url=settings.AI_SERVICE_ENDPOINT,
         api_key=settings.AI_SERVICE_API_KEY,
         model=settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        api_version=settings.AI_SERVICE_CHAT_API_VERSION,
         temperature=0,
         max_retries=2,
     )
     embedding_model = OpenAIEmbeddings(
         base_url=settings.AI_SERVICE_ENDPOINT,
         model=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        api_version=settings.AI_SERVICE_EMBEDDING_API_VERSION,
         api_key=settings.AI_SERVICE_API_KEY,
     )
 

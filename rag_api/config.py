@@ -78,10 +78,8 @@ class Settings(BaseSettings):
     AI_SERVICE_ENDPOINT: str
     # AI Chat Completion config
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
-    # AI_SERVICE_CHAT_API_VERSION: str
     # AI_SERVICE_CHAT_MODEL_VERSION: str
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
-    # AI_SERVICE_EMBEDDING_API_VERSION: str
     # Langfuse config (all optional — NullBackend is used when unset)
     LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
     LANGFUSE_SECRET_KEY: Optional[str] = Field(None)
@@ -119,6 +117,11 @@ class Settings(BaseSettings):
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
     # Minimum total characters for loaded content to be considered non-thin
     INDEXING_MIN_CONTENT_CHARS: int = Field(200)
+    # Security limits for document loading
+    INDEXING_MAX_DOWNLOAD_BYTES: int = Field(200 * 1024 * 1024)  # 200 MB
+    INDEXING_MAX_DECOMPRESSED_BYTES: int = Field(500 * 1024 * 1024)  # 500 MB
+    INDEXING_MAX_ARCHIVE_MEMBERS: int = Field(200)
+    INDEXING_ALLOWED_URL_SCHEMES: list[str] = Field(default=["http", "https"])
 
     # Logging
     LOG_LEVEL: str = Field("INFO")

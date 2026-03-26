@@ -392,7 +392,7 @@ class TestLoadCompressed:
             ),
         ):
             url = "http://localhost:1400/uploads/archive.zip"
-            docs = await _load_compressed(url, "test-token")
+            docs = await _load_compressed(url, "test-token", _make_settings())
 
         assert len(docs) == 1
         # Source must be attributed to the archive URL, not the extracted path
@@ -416,7 +416,7 @@ class TestLoadCompressed:
             ),
         ):
             await _load_compressed(
-                "http://localhost:1400/uploads/archive.zip", "my-token"
+                "http://localhost:1400/uploads/archive.zip", "my-token", _make_settings()
             )
 
         mock_client.stream.assert_called_once()
@@ -441,7 +441,7 @@ class TestLoadCompressed:
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
         ):
             docs = await _load_compressed(
-                "http://localhost:1400/uploads/archive.zip", "tok"
+                "http://localhost:1400/uploads/archive.zip", "tok", _make_settings()
             )
 
         mock_docling.assert_not_called()
@@ -470,7 +470,7 @@ class TestLoadCompressed:
 
             with caplog.at_level(logging.WARNING, logger="rag_api.services.indexing"):
                 docs = await _load_compressed(
-                    "http://localhost:1400/uploads/archive.zip", "tok"
+                    "http://localhost:1400/uploads/archive.zip", "tok", _make_settings()
                 )
 
         assert docs == []
@@ -864,9 +864,12 @@ class TestLoadSource:
         url = "https://example.com/public.pdf"
         expected = [Document(page_content="x" * 300, metadata={})]
 
-        with patch(
-            "rag_api.services.indexing._load_with_docling",
-            AsyncMock(return_value=expected),
+        with (
+            patch("rag_api.services.indexing._validate_url"),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(return_value=expected),
+            ),
         ):
             result = await _load_source(url, settings)
 
@@ -877,9 +880,12 @@ class TestLoadSource:
 
         settings = _make_settings()
         url = "https://broken.example.com/doc.pdf"
-        with patch(
-            "rag_api.services.indexing._load_with_docling",
-            AsyncMock(side_effect=Exception("connection timeout")),
+        with (
+            patch("rag_api.services.indexing._validate_url"),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(side_effect=Exception("connection timeout")),
+            ),
         ):
             with pytest.raises(RuntimeError, match="DoclingLoader failed for"):
                 await _load_source(url, settings)
@@ -906,6 +912,7 @@ class TestLoadSource:
         s = MagicMock()
         s.CMS_URL = "http://localhost:1400"
         s.INDEXING_MIN_CONTENT_CHARS = min_chars
+        s.INDEXING_ALLOWED_URL_SCHEMES = ["http", "https"]
         return s
 
     async def test_html_url_falls_back_to_bs_when_docling_thin(self):
@@ -920,13 +927,14 @@ class TestLoadSource:
         mock_docling = AsyncMock(return_value=thin_doc)
         mock_bs = AsyncMock(return_value=rich_bs)
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
             result = await _load_source(url, settings)
 
         assert result == rich_bs
-        mock_bs.assert_called_once_with(url)
+        mock_bs.assert_called_once_with(url, settings)
 
     async def test_url_without_extension_falls_back_to_bs_when_docling_thin(self):
         from rag_api.services.indexing import _load_source
@@ -939,6 +947,7 @@ class TestLoadSource:
         mock_docling = AsyncMock(return_value=thin)
         mock_bs = AsyncMock(return_value=rich_bs)
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
@@ -957,6 +966,7 @@ class TestLoadSource:
         mock_docling = AsyncMock(return_value=thin)
         mock_bs = AsyncMock()
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
@@ -975,6 +985,7 @@ class TestLoadSource:
         mock_docling = AsyncMock(side_effect=RuntimeError("parse error"))
         mock_bs = AsyncMock()
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
@@ -994,6 +1005,7 @@ class TestLoadSource:
         mock_docling = AsyncMock(return_value=thin)
         mock_bs = AsyncMock(return_value=thin)
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
@@ -1011,6 +1023,7 @@ class TestLoadSource:
         mock_docling = AsyncMock(return_value=rich)
         mock_bs = AsyncMock()
         with (
+            patch("rag_api.services.indexing._validate_url"),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
         ):
@@ -2433,3 +2446,288 @@ class TestExponentialBackoff:
             await svc.process_job(job)
 
         assert refetched_job.status == "failed"
+
+
+# ---------------------------------------------------------------------------
+# Security: URL validation (SSRF protection)
+# ---------------------------------------------------------------------------
+
+
+class TestValidateUrl:
+    """Tests for _validate_url — blocks dangerous schemes and private IPs."""
+
+    def test_rejects_file_scheme(self):
+        from rag_api.services.indexing import _validate_url
+
+        with pytest.raises(ValueError, match="scheme.*not allowed"):
+            _validate_url("file:///etc/passwd", ["http", "https"])
+
+    def test_rejects_gopher_scheme(self):
+        from rag_api.services.indexing import _validate_url
+
+        with pytest.raises(ValueError, match="scheme.*not allowed"):
+            _validate_url("gopher://evil.com/", ["http", "https"])
+
+    def test_rejects_no_hostname(self):
+        from rag_api.services.indexing import _validate_url
+
+        with pytest.raises(ValueError, match="no hostname"):
+            _validate_url("http://", ["http", "https"])
+
+    @patch("rag_api.services.indexing.socket.getaddrinfo")
+    def test_rejects_loopback_ip(self, mock_gai):
+        from rag_api.services.indexing import _validate_url
+
+        # Simulate DNS resolving to 127.0.0.1
+        mock_gai.return_value = [(2, 1, 6, "", ("127.0.0.1", 0))]
+        with pytest.raises(ValueError, match="private/reserved IP"):
+            _validate_url("http://evil.com/data", ["http", "https"])
+
+    @patch("rag_api.services.indexing.socket.getaddrinfo")
+    def test_rejects_link_local_ip(self, mock_gai):
+        from rag_api.services.indexing import _validate_url
+
+        # Cloud metadata endpoint (169.254.169.254)
+        mock_gai.return_value = [(2, 1, 6, "", ("169.254.169.254", 0))]
+        with pytest.raises(ValueError, match="private/reserved IP"):
+            _validate_url("http://metadata.google.internal/", ["http", "https"])
+
+    @patch("rag_api.services.indexing.socket.getaddrinfo")
+    def test_rejects_private_rfc1918(self, mock_gai):
+        from rag_api.services.indexing import _validate_url
+
+        mock_gai.return_value = [(2, 1, 6, "", ("10.0.0.5", 0))]
+        with pytest.raises(ValueError, match="private/reserved IP"):
+            _validate_url("http://internal-service/api", ["http", "https"])
+
+    @patch("rag_api.services.indexing.socket.getaddrinfo")
+    def test_accepts_public_ip(self, mock_gai):
+        from rag_api.services.indexing import _validate_url
+
+        mock_gai.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
+        # Should not raise
+        _validate_url("http://example.com/file.pdf", ["http", "https"])
+
+    def test_rejects_unresolvable_hostname(self):
+        import socket as _socket
+
+        from rag_api.services.indexing import _validate_url
+
+        with patch(
+            "rag_api.services.indexing.socket.getaddrinfo",
+            side_effect=_socket.gaierror("Name resolution failed"),
+        ):
+            with pytest.raises(ValueError, match="Cannot resolve hostname"):
+                _validate_url("http://nonexistent.invalid/file", ["http", "https"])
+
+
+# ---------------------------------------------------------------------------
+# Security: Zip-slip path traversal protection
+# ---------------------------------------------------------------------------
+
+
+class TestSafeExtract:
+    """Tests for _safe_extract — rejects archive members escaping the target dir."""
+
+    def test_rejects_path_traversal(self, tmp_path):
+        from rag_api.services.indexing import _safe_extract
+
+        # Create a malicious zip with a ../escape.txt member
+        zip_path = tmp_path / "evil.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("../../escape.txt", "malicious content")
+
+        dest = tmp_path / "extracted"
+        dest.mkdir()
+
+        with zipfile.ZipFile(zip_path) as zf:
+            with pytest.raises(ValueError, match="escapes target directory"):
+                _safe_extract(zf, str(dest))
+
+    def test_accepts_normal_archive(self, tmp_path):
+        from rag_api.services.indexing import _safe_extract
+
+        zip_path = tmp_path / "normal.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("docs/file.txt", "safe content")
+            zf.writestr("readme.md", "also safe")
+
+        dest = tmp_path / "extracted"
+        dest.mkdir()
+
+        with zipfile.ZipFile(zip_path) as zf:
+            _safe_extract(zf, str(dest))
+
+        assert (dest / "docs" / "file.txt").exists()
+        assert (dest / "readme.md").exists()
+
+    def test_rejects_absolute_path_member(self, tmp_path):
+        from rag_api.services.indexing import _safe_extract
+
+        zip_path = tmp_path / "abs.zip"
+        with zipfile.ZipFile(zip_path, "w") as zf:
+            zf.writestr("/etc/passwd", "root:x:0:0")
+
+        dest = tmp_path / "extracted"
+        dest.mkdir()
+
+        with zipfile.ZipFile(zip_path) as zf:
+            with pytest.raises(ValueError, match="escapes target directory"):
+                _safe_extract(zf, str(dest))
+
+
+# ---------------------------------------------------------------------------
+# Security: File size limits
+# ---------------------------------------------------------------------------
+
+
+class TestFileSizeLimits:
+    """Tests for download size enforcement in loaders."""
+
+    @pytest.mark.asyncio
+    async def test_load_compressed_rejects_oversized_download(self, tmp_path):
+        from rag_api.services.indexing import _load_compressed
+
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=100)
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"x" * 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw):
+                return FakeResponse()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()):
+            with pytest.raises(RuntimeError, match="exceeds size limit"):
+                await _load_compressed("http://example.com/big.zip", None, settings)
+
+    @pytest.mark.asyncio
+    async def test_load_plain_text_rejects_oversized_download(self):
+        from rag_api.services.indexing import _load_plain_text
+
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=50)
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"x" * 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw):
+                return FakeResponse()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()):
+            with pytest.raises(RuntimeError, match="exceeds size limit"):
+                await _load_plain_text("http://example.com/big.txt", settings)
+
+    @pytest.mark.asyncio
+    async def test_load_cms_file_rejects_oversized_response(self):
+        from rag_api.services.indexing import _load_cms_file
+
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=50)
+
+        mock_response = MagicMock()
+        mock_response.raise_for_status = MagicMock()
+        mock_response.content = b"x" * 200
+
+        mock_client = AsyncMock()
+        mock_client.get = AsyncMock(return_value=mock_response)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock()
+
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+            with pytest.raises(RuntimeError, match="exceeds size limit"):
+                await _load_cms_file("http://cms.local/file.pdf", settings)
+
+
+# ---------------------------------------------------------------------------
+# Security: Token leakage prevention
+# ---------------------------------------------------------------------------
+
+
+class TestTokenLeakagePrevention:
+    """Ensure CMS bearer token is NOT sent to external (non-CMS) URLs."""
+
+    @pytest.mark.asyncio
+    async def test_external_archive_url_has_no_auth_header(self):
+        """When loading an archive from an external URL, no Authorization header should be sent."""
+        settings = _make_settings()
+        cms_url = settings.CMS_URL.rstrip("/")
+        external_url = "http://external-host.com/archive.zip"
+
+        assert not external_url.startswith(cms_url)
+
+        captured_headers = {}
+
+        class FakeResponse:
+            def raise_for_status(self):
+                pass
+
+            async def aiter_bytes(self, chunk_size=65536):
+                import io
+
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    zf.writestr("doc.txt", "content")
+                yield buf.getvalue()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw):
+                captured_headers.update(kw.get("headers", {}))
+                return FakeResponse()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+        with (
+            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()),
+            patch(
+                "rag_api.services.indexing._load_with_docling",
+                AsyncMock(return_value=[Document(page_content="text", metadata={})]),
+            ),
+            patch("rag_api.services.indexing._validate_url"),
+        ):
+            from rag_api.services.indexing import _load_source
+
+            await _load_source(external_url, settings)
+
+        assert "Authorization" not in captured_headers

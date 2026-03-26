@@ -473,6 +473,7 @@ class RAGAssistant:
         words = query.strip().split()
         or_query = " OR ".join(words)  # e.g. "árboles modelo" → "árboles OR modelo"
 
+        # TODO: externalize language in case we want to support multiple languages with different stemmers/FTS configs.
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,

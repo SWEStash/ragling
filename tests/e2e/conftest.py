@@ -30,13 +30,16 @@ from langchain_postgres import PGEngine, PGVectorStore
 from langfuse.langchain import CallbackHandler
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import sessionmaker
 
-_MANIFEST_PATH = Path(__file__).parents[2] / "tests" / "fixtures" / "e2e_db_manifest.json"
+_MANIFEST_PATH = (
+    Path(__file__).parents[2] / "tests" / "fixtures" / "e2e_db_manifest.json"
+)
 
 
 def _has_real_credentials() -> bool:
-    key = os.environ.get("AI_SERVICE_API_KEY", "")
+    from rag_api.config import Settings
+
+    key = str(Settings().AI_SERVICE_API_KEY or "")
     return bool(key) and key != "test-key"
 
 
@@ -70,15 +73,13 @@ def _require_e2e_prerequisites():
 
     manifest = json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
 
+    # E2E tests always run with auth disabled — force it via env so Settings
+    # picks it up regardless of .env file contents.
+    os.environ["OVERRIDE_AUTH_DISABLED"] = "true"
+
     from rag_api.config import Settings
 
     settings = Settings()
-
-    if not settings.AUTH_DISABLED:
-        pytest.skip(
-            "E2E tests require AUTH_DISABLED=True (set OVERRIDE_AUTH_DISABLED=true "
-            "in .env or ENV=development)"
-        )
 
     if manifest.get("embedding_model") != settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME:
         pytest.skip(
@@ -112,7 +113,6 @@ def e2e_embedding_model(e2e_settings):
     return OpenAIEmbeddings(
         base_url=e2e_settings.AI_SERVICE_ENDPOINT,
         model=e2e_settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        api_version=e2e_settings.AI_SERVICE_EMBEDDING_API_VERSION,
         api_key=e2e_settings.AI_SERVICE_API_KEY,
     )
 
@@ -124,7 +124,6 @@ def e2e_chat_model(e2e_settings):
         base_url=e2e_settings.AI_SERVICE_ENDPOINT,
         api_key=e2e_settings.AI_SERVICE_API_KEY,
         model=e2e_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        api_version=e2e_settings.AI_SERVICE_CHAT_API_VERSION,
         temperature=0,
         max_tokens=None,
         timeout=None,

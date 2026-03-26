@@ -10,14 +10,18 @@ Responsibilities:
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
+import os
 import re
 import shutil
+import socket
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
@@ -118,6 +122,51 @@ def _is_thin(docs: list[Document], min_chars: int) -> bool:
     return sum(len(d.page_content) for d in docs) < min_chars
 
 
+def _validate_url(url: str, allowed_schemes: list[str]) -> None:
+    """Reject URLs with dangerous schemes or that resolve to private/reserved IPs.
+
+    Raises ValueError if the URL is not safe to fetch.
+    """
+    parsed = urlparse(url)
+
+    if parsed.scheme not in allowed_schemes:
+        raise ValueError(
+            f"URL scheme '{parsed.scheme}' not allowed (permitted: {allowed_schemes})"
+        )
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError(f"URL has no hostname: {url}")
+
+    try:
+        addrinfos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        raise ValueError(f"Cannot resolve hostname: {hostname}")
+
+    for _family, _, _, _, sockaddr in addrinfos:
+        ip = ipaddress.ip_address(sockaddr[0])
+        if ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local:
+            raise ValueError(
+                f"URL resolves to private/reserved IP ({ip}): {url}"
+            )
+
+
+def _safe_extract(archive, dest: str) -> None:
+    """Extract archive members, rejecting any path that escapes *dest*.
+
+    Works with both zipfile.ZipFile and rarfile.RarFile (both expose
+    .infolist() and .extractall()).
+    Raises ValueError on path traversal attempts.
+    """
+    dest_path = Path(dest).resolve()
+    for member in archive.infolist():
+        name = member.filename if hasattr(member, "filename") else str(member)
+        target = (dest_path / name).resolve()
+        if not (str(target) + os.sep).startswith(str(dest_path) + os.sep) and target != dest_path:
+            raise ValueError(f"Archive member escapes target directory: {name!r}")
+    archive.extractall(dest)
+
+
 def _extract_youtube_id(url: str) -> str | None:
     m = _YOUTUBE_RE.search(url)
     return m.group(2) if m else None
@@ -197,18 +246,28 @@ async def _load_with_docling(
     return await loop.run_in_executor(None, _load)
 
 
-async def _load_compressed(url: str, token: str) -> list[Document]:
+async def _load_compressed(
+    url: str, token: Optional[str], settings: Settings
+) -> list[Document]:
     """Download a ZIP or RAR, extract all supported files, load each with DocumentConverter."""
     ext = Path(url.split("?")[0]).suffix.lower()
+    max_download = settings.INDEXING_MAX_DOWNLOAD_BYTES
     tmp = tempfile.mkdtemp()
     try:
         archive_path = Path(tmp) / f"archive{ext}"
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream("GET", url, headers=headers) as r:
                 r.raise_for_status()
+                downloaded = 0
                 with archive_path.open("wb") as f:
                     async for chunk in r.aiter_bytes(chunk_size=65536):
+                        downloaded += len(chunk)
+                        if downloaded > max_download:
+                            raise RuntimeError(
+                                f"Archive download exceeds size limit "
+                                f"({max_download} bytes)"
+                            )
                         f.write(chunk)
 
         logger.info("Loading archive %s (%s)", url, ext)
@@ -217,21 +276,36 @@ async def _load_compressed(url: str, token: str) -> list[Document]:
         def _extract():
             if ext == ".zip":
                 with zipfile.ZipFile(archive_path) as zf:
-                    zf.extractall(tmp)
+                    _safe_extract(zf, tmp)
             elif ext == ".rar":
                 import rarfile
 
                 with rarfile.RarFile(archive_path) as rf:
-                    rf.extractall(tmp)
+                    _safe_extract(rf, tmp)
 
         await loop.run_in_executor(None, _extract)
 
+        extracted_files = [
+            p for p in Path(tmp).rglob("*") if p.is_file() and p != archive_path
+        ]
+
+        # Zip-bomb / resource exhaustion guards
+        if len(extracted_files) > settings.INDEXING_MAX_ARCHIVE_MEMBERS:
+            raise RuntimeError(
+                f"Archive has {len(extracted_files)} members, "
+                f"exceeds limit of {settings.INDEXING_MAX_ARCHIVE_MEMBERS}"
+            )
+        total_size = sum(p.stat().st_size for p in extracted_files)
+        if total_size > settings.INDEXING_MAX_DECOMPRESSED_BYTES:
+            raise RuntimeError(
+                f"Decompressed size ({total_size} bytes) exceeds limit "
+                f"of {settings.INDEXING_MAX_DECOMPRESSED_BYTES} bytes"
+            )
+
         supported_files = [
             p
-            for p in Path(tmp).rglob("*")
-            if p.is_file()
-            and p != archive_path
-            and p.suffix.lower() in _SUPPORTED_EXTENSIONS
+            for p in extracted_files
+            if p.suffix.lower() in _SUPPORTED_EXTENSIONS
         ]
         logger.debug(
             "Archive contains %d supported file(s): %s",
@@ -326,7 +400,7 @@ async def fetch_cms_content(
     return {"sources": sources, "metadata": metadata}
 
 
-async def _fetch_web_page(url: str) -> list[Document]:
+async def _fetch_web_page(url: str, settings: Settings) -> list[Document]:
     """
     Fetch an external web page with httpx and extract visible text via BeautifulSoup.
 
@@ -337,12 +411,23 @@ async def _fetch_web_page(url: str) -> list[Document]:
     """
     from bs4 import BeautifulSoup
 
+    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
     headers = {"User-Agent": "Mozilla/5.0 (compatible; RAGBot/1.0)"}
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-        r = await client.get(url, headers=headers)
-        r.raise_for_status()
+        async with client.stream("GET", url, headers=headers) as r:
+            r.raise_for_status()
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in r.aiter_bytes(chunk_size=65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise RuntimeError(
+                        f"Web page download exceeds size limit ({max_bytes} bytes)"
+                    )
+                chunks.append(chunk)
+    content = b"".join(chunks)
 
-    soup = BeautifulSoup(r.content, "lxml")
+    soup = BeautifulSoup(content, "lxml")
     for tag in soup(["script", "style", "nav", "header", "footer"]):
         tag.decompose()
 
@@ -353,15 +438,59 @@ async def _fetch_web_page(url: str) -> list[Document]:
     return [Document(page_content=text, metadata={"source_url": url})]
 
 
+_PLAIN_TEXT_EXTENSIONS = {".txt", ".md"}
+
+
+async def _load_plain_text(url: str, settings: Settings) -> list[Document]:
+    """Download a plain-text file (TXT/MD) and return it as a Document.
+
+    Docling's DocumentConverter does not support .txt files, so we handle
+    them directly via httpx download.
+    """
+    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
+    async with httpx.AsyncClient(timeout=60) as client:
+        async with client.stream("GET", url) as r:
+            r.raise_for_status()
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in r.aiter_bytes(chunk_size=65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise RuntimeError(
+                        f"Plain-text download exceeds size limit ({max_bytes} bytes)"
+                    )
+                chunks.append(chunk)
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+
+    if not text.strip():
+        raise RuntimeError(f"Plain-text file is empty: {url}")
+
+    return [Document(page_content=text, metadata={"source_url": url})]
+
+
 async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
     """Download a CMS-hosted file with auth token, then load it with Docling."""
+    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
     headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
     async with httpx.AsyncClient(timeout=60) as client:
         r = await client.get(url, headers=headers)
         r.raise_for_status()
         raw = r.content
 
+    if len(raw) > max_bytes:
+        raise RuntimeError(
+            f"CMS file exceeds size limit ({max_bytes} bytes)"
+        )
+
     suffix = Path(url.split("?")[0]).suffix.lower() or ".bin"
+
+    # Plain-text files don't need Docling
+    if suffix in _PLAIN_TEXT_EXTENSIONS:
+        text = raw.decode("utf-8", errors="replace")
+        if not text.strip():
+            raise RuntimeError(f"Plain-text CMS file is empty: {url}")
+        return [Document(page_content=text, metadata={"source_url": url})]
+
     tmp = tempfile.mkdtemp()
     try:
         tmp_path = Path(tmp) / f"file{suffix}"
@@ -378,6 +507,12 @@ async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
 
 async def _load_source(url: str, settings: Settings) -> list[Document]:
     """Route a single source URL to the appropriate loader."""
+    is_cms_url = url.startswith(settings.CMS_URL.rstrip("/"))
+
+    # SSRF protection: validate external URLs before any fetch
+    if not is_cms_url and not _extract_youtube_id(url):
+        _validate_url(url, settings.INDEXING_ALLOWED_URL_SCHEMES)
+
     if _extract_youtube_id(url):
         logger.debug("Loading source [youtube]: %s", url)
         try:
@@ -389,7 +524,16 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
     ext = Path(url.split("?")[0]).suffix.lower()
     if ext in _COMPRESSED_EXTENSIONS:
         logger.debug("Loading source [archive]: %s", url)
-        return await _load_compressed(url, settings.CMS_API_TOKEN)
+        token = settings.CMS_API_TOKEN if is_cms_url else None
+        return await _load_compressed(url, token, settings)
+
+    # Plain-text files — Docling doesn't support .txt, load directly
+    if ext in _PLAIN_TEXT_EXTENSIONS:
+        logger.debug("Loading source [plain-text]: %s", url)
+        try:
+            return await _load_plain_text(url, settings)
+        except Exception as exc:
+            raise RuntimeError(f"Plain-text load failed for {url}: {exc}") from exc
 
     # File hosted on CMS — must be downloaded with auth before passing to Docling
     if url.startswith(settings.CMS_URL.rstrip("/")):
@@ -434,7 +578,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
 
     # Tier 2: BeautifulSoup (web-eligible only)
     try:
-        bs_docs = await _fetch_web_page(url)
+        bs_docs = await _fetch_web_page(url, settings)
     except Exception as bs_exc:
         raise RuntimeError(
             f"Failed to load {url}: Docling=({docling_exc}), BeautifulSoup=({bs_exc})"

@@ -417,7 +417,9 @@ class TestArchiveOcrRouting:
             ),
         ):
             docs = await _load_compressed(
-                "http://localhost:1400/uploads/bundle.zip", "test-token"
+                "http://localhost:1400/uploads/bundle.zip",
+                "test-token",
+                _make_settings(),
             )
 
         assert len(docs) == 2
@@ -453,7 +455,9 @@ class TestArchiveOcrRouting:
             ),
             patch("rag_api.services.indexing._load_with_docling", side_effect=_capture),
         ):
-            await _load_compressed("http://localhost:1400/uploads/images.zip", "tok")
+            await _load_compressed(
+                "http://localhost:1400/uploads/images.zip", "tok", _make_settings()
+            )
 
         assert all(flag is True for flag in ocr_flags)
 
@@ -632,7 +636,9 @@ class TestRealSampleFiles:
             "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
         ):
             docs = await _load_compressed(
-                "http://example.com/ensemble_methods_small.zip", "test-token"
+                "http://example.com/ensemble_methods_small.zip",
+                "test-token",
+                _make_settings(),
             )
 
         assert len(docs) >= 1, (

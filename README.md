@@ -51,10 +51,8 @@ Edit `.env` with the real values:
 | `AI_SERVICE_API_KEY` | Azure OpenAI API key |
 | `AI_SERVICE_ENDPOINT` | Azure OpenAI endpoint |
 | `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name (e.g. `gpt-4o-mini`) |
-| `AI_SERVICE_CHAT_API_VERSION` | Chat model API version |
 | `AI_SERVICE_CHAT_MODEL_VERSION` | Model version (used for cost calculation) |
 | `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` | Embedding model deployment name |
-| `AI_SERVICE_EMBEDDING_API_VERSION` | Embedding model API version |
 | `LANGFUSE_PUBLIC_KEY` | Langfuse public key |
 | `LANGFUSE_SECRET_KEY` | Langfuse secret key |
 | `LANGFUSE_HOST` | Langfuse host (e.g. `https://cloud.langfuse.com`) |

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from uuid import uuid4
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -96,9 +95,16 @@ async def _collect_responses(
             answers.append(answer)
             contexts_list.append(contexts if contexts else [""])
             ground_truths.append(reference)
-            logger.debug("Q: %s | A (len=%d) | C count=%d", question[:60], len(answer), len(contexts))
+            logger.debug(
+                "Q: %s | A (len=%d) | C count=%d",
+                question[:60],
+                len(answer),
+                len(contexts),
+            )
         except Exception as exc:
-            logger.warning("Failed to run assistant for question '%s': %s", question[:60], exc)
+            logger.warning(
+                "Failed to run assistant for question '%s': %s", question[:60], exc
+            )
 
     return questions, answers, contexts_list, ground_truths
 
@@ -220,7 +226,9 @@ class TestRagasQuality:
         )
         result = evaluate(dataset, metrics=[faithfulness])
         score = result["faithfulness"]
-        logger.info("Faithfulness: %.3f (threshold=%.2f)", score, _FAITHFULNESS_THRESHOLD)
+        logger.info(
+            "Faithfulness: %.3f (threshold=%.2f)", score, _FAITHFULNESS_THRESHOLD
+        )
 
         _log_score_distribution("Faithfulness", result.to_pandas(), "faithfulness")
 
@@ -258,9 +266,15 @@ class TestRagasQuality:
         )
         result = evaluate(dataset, metrics=[answer_relevancy])
         score = result["answer_relevancy"]
-        logger.info("Answer Relevancy: %.3f (threshold=%.2f)", score, _ANSWER_RELEVANCY_THRESHOLD)
+        logger.info(
+            "Answer Relevancy: %.3f (threshold=%.2f)",
+            score,
+            _ANSWER_RELEVANCY_THRESHOLD,
+        )
 
-        _log_score_distribution("Answer Relevancy", result.to_pandas(), "answer_relevancy")
+        _log_score_distribution(
+            "Answer Relevancy", result.to_pandas(), "answer_relevancy"
+        )
 
         _log_experiment_to_langfuse(
             eval_langfuse_client,
@@ -294,7 +308,9 @@ class TestRagasQuality:
         )
         result = evaluate(dataset, metrics=[context_recall])
         score = result["context_recall"]
-        logger.info("Context Recall: %.3f (threshold=%.2f)", score, _CONTEXT_RECALL_THRESHOLD)
+        logger.info(
+            "Context Recall: %.3f (threshold=%.2f)", score, _CONTEXT_RECALL_THRESHOLD
+        )
 
         _log_score_distribution("Context Recall", result.to_pandas(), "context_recall")
 
@@ -331,9 +347,15 @@ class TestRagasQuality:
         )
         result = evaluate(dataset, metrics=[context_precision])
         score = result["context_precision"]
-        logger.info("Context Precision: %.3f (threshold=%.2f)", score, _CONTEXT_PRECISION_THRESHOLD)
+        logger.info(
+            "Context Precision: %.3f (threshold=%.2f)",
+            score,
+            _CONTEXT_PRECISION_THRESHOLD,
+        )
 
-        _log_score_distribution("Context Precision", result.to_pandas(), "context_precision")
+        _log_score_distribution(
+            "Context Precision", result.to_pandas(), "context_precision"
+        )
 
         _log_experiment_to_langfuse(
             eval_langfuse_client,
@@ -368,9 +390,15 @@ class TestRagasQuality:
         )
         result = evaluate(dataset, metrics=[answer_correctness])
         score = result["answer_correctness"]
-        logger.info("Answer Correctness: %.3f (threshold=%.2f)", score, _ANSWER_CORRECTNESS_THRESHOLD)
+        logger.info(
+            "Answer Correctness: %.3f (threshold=%.2f)",
+            score,
+            _ANSWER_CORRECTNESS_THRESHOLD,
+        )
 
-        _log_score_distribution("Answer Correctness", result.to_pandas(), "answer_correctness")
+        _log_score_distribution(
+            "Answer Correctness", result.to_pandas(), "answer_correctness"
+        )
 
         _log_experiment_to_langfuse(
             eval_langfuse_client,
@@ -384,7 +412,12 @@ class TestRagasQuality:
         )
 
     async def test_per_question_type_breakdown(
-        self, responses, eval_dataset, eval_chat_model, eval_embedding_model, eval_langfuse_client
+        self,
+        responses,
+        eval_dataset,
+        eval_chat_model,
+        eval_embedding_model,
+        eval_langfuse_client,
     ):
         """
         Informational breakdown: compare metric scores for single-hop vs multi-hop questions.
@@ -404,7 +437,10 @@ class TestRagasQuality:
         answer_relevancy.embeddings = emb_wrapper
         context_recall.llm = llm_wrapper
 
-        type_map = {p["question"]: p.get("metadata", {}).get("type", "simple") for p in eval_dataset}
+        type_map = {
+            p["question"]: p.get("metadata", {}).get("type", "simple")
+            for p in eval_dataset
+        }
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -414,7 +450,9 @@ class TestRagasQuality:
         )
 
         try:
-            result = evaluate(dataset, metrics=[faithfulness, answer_relevancy, context_recall])
+            result = evaluate(
+                dataset, metrics=[faithfulness, answer_relevancy, context_recall]
+            )
             df = result.to_pandas()
             df["question_type"] = df["question"].map(type_map).fillna("simple")
 
