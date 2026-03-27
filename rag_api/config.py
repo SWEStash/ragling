@@ -77,7 +77,13 @@ class Settings(BaseSettings):
     AI_SERVICE_API_KEY: str
     AI_SERVICE_ENDPOINT: str
     # AI Chat Completion config
+    # LangChain model provider (e.g. "openai", "anthropic", "azure_openai", "google_vertexai").
+    # See langchain init_chat_model docs for supported providers.
+    AI_SERVICE_CHAT_MODEL_PROVIDER: str = Field("openai")
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
+    # Optional lighter/cheaper model for summaries and titles.
+    # Falls back to AI_SERVICE_CHAT_DEPLOYMENT_NAME when unset.
+    AI_SERVICE_CHAT_LITE_DEPLOYMENT_NAME: Optional[str] = Field(None)
     # AI_SERVICE_CHAT_MODEL_VERSION: str
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
     # Langfuse config (all optional — NullBackend is used when unset)
@@ -132,9 +138,11 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def AUTH_DISABLED(self) -> bool:
+        if hasattr(self, "IS_PRODUCTION") and self.IS_PRODUCTION:
+            return False
         value = self.OVERRIDE_AUTH_DISABLED
         if value is None or (isinstance(value, str) and value.lower() in ("", "none")):
-            return not self.IS_PRODUCTION if hasattr(self, "IS_PRODUCTION") else False
+            return False
         return value
 
     # Comma-separated static API keys for machine-to-machine access

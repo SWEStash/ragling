@@ -56,16 +56,21 @@ class TestComputedFields:
     @pytest.mark.parametrize(
         "env,override,expected",
         [
-            ("production", None, False),
-            ("testing", None, True),
-            ("production", True, True),
+            ("development", None, False),
+            ("development", False, False),
+            ("development", True, True),
+            ("testing", None, False),
             ("testing", False, False),
+            ("testing", True, True),
+            ("production", None, False),
+            ("production", False, False),
+            ("production", True, False),
         ],
     )
     def test_auth_disabled_logic(self, env, override, expected):
         kwargs = {"ENV": env}
-        if override is not None:
-            kwargs["OVERRIDE_AUTH_DISABLED"] = override
+        # ensure OVERRIDE_AUTH_DISABLED is not set even if is set in the .env, to avoid confusion in this test
+        kwargs["OVERRIDE_AUTH_DISABLED"] = override
         s = fake_settings(**kwargs)
         assert s.AUTH_DISABLED is expected
 

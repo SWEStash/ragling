@@ -827,13 +827,12 @@ class TestStreamChunks:
 
 
 def _reload_ai_module_with_mock():
-    """Reload rag_api.services.ai under patches and return the AzureChatOpenAI mock.
+    """Reload rag_api.services.ai under patches and return the init_chat_model mock.
 
     The module executes side effects at import time so we must:
     1. Clear the lru_cache on get_settings
     2. Remove the module from sys.modules so reload actually re-executes it
-    3. Patch constructors at the *source* package (langchain_openai) before
-       the re-import, since the module uses ``from langchain_openai import ...``
+    3. Patch init_chat_model before the re-import
     """
     import sys
 
@@ -842,17 +841,17 @@ def _reload_ai_module_with_mock():
     get_settings.cache_clear()
 
     with (
-        patch("langchain_openai.ChatOpenAI") as MockAzureChat,
+        patch("langchain.chat_models.init_chat_model") as mock_init,
         patch("langchain_openai.OpenAIEmbeddings"),
     ):
         sys.modules.pop("rag_api.services.ai", None)
         import rag_api.services.ai  # noqa: F811
 
-        return MockAzureChat
+        return mock_init
 
 
 class TestModelConfiguration:
-    """Verify AzureChatOpenAI is instantiated with the correct parameters."""
+    """Verify chat model is instantiated with the correct parameters."""
 
     def test_chat_model_temperature(self):
         """Chat model should use temperature=0 for deterministic output."""
@@ -877,7 +876,12 @@ class TestModelConfiguration:
     def test_chat_model_deployment_name(self):
         """Chat model should use the configured deployment name."""
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("model") == "gpt-4o-mini"
+        assert mock.call_args.args[0] == "gpt-4o-mini"
+
+    def test_chat_model_provider(self):
+        """Chat model should use the configured provider."""
+        mock = _reload_ai_module_with_mock()
+        assert mock.call_args.kwargs.get("model_provider") == "openai"
 
 
 class TestRAGAssistantConfig:

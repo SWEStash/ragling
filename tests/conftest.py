@@ -446,7 +446,9 @@ async def async_client(
         patch(
             "rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model
         ),
-        patch("rag_api.services.ai.ChatOpenAI", return_value=mock_chat_model),
+        patch(
+            "rag_api.services.ai.init_chat_model", return_value=mock_chat_model
+        ),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
         patch("rag_api.database.async_sessionmaker", return_value=MagicMock()),

@@ -217,14 +217,17 @@ per-turn mapping for the entire conversation.
 
 ## 9. LLM Provider Abstraction
 
-All LLM access goes through `rag_api/services/ai.py`:
+All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
+`init_chat_model` for provider-agnostic model creation:
 
-| Component | Class | Config |
-|-----------|-------|--------|
-| `chat_model` | `ChatOpenAI` (Azure endpoint) | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| Component | Description | Config |
+|-----------|-------------|--------|
+| `chat_model` | Full-capability model (RAG generation, tool calling) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| `chat_model_lite` | Lighter model for summaries and titles (falls back to `chat_model` when unset) | `AI_SERVICE_CHAT_LITE_DEPLOYMENT_NAME` |
 | `embedding_model` | `OpenAIEmbeddings` | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 
-Switching providers requires changing only `ai.py` instantiation — no changes to
+Switching chat providers requires only changing `AI_SERVICE_CHAT_MODEL_PROVIDER`
+(e.g. `openai`, `anthropic`, `azure_openai`, `google_vertexai`) — no code changes in
 `chat.py`, `indexing.py`, or routers. Current deployment: Azure OpenAI (GPT-4o-mini for
 chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 

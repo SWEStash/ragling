@@ -230,7 +230,7 @@ Helper functions for configuring LangGraph mock responses:
 
 This is the main fixture for unit testing HTTP endpoints. It:
 
-1. Patches all external constructors (`OpenAIEmbeddings`, `ChatOpenAI`, `create_engine`, `PGEngine`, `AsyncPostgresSaver`, `CallbackHandler`)
+1. Patches all external constructors (`OpenAIEmbeddings`, `init_chat_model`, `create_engine`, `PGEngine`, `AsyncPostgresSaver`, `CallbackHandler`)
 2. Reloads application modules so patches take effect
 3. Patches `RAGAssistant` constructor to return `mock_rag_assistant`
 4. Overrides FastAPI `get_async_db` and `get_current_user` dependencies
