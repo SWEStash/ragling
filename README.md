@@ -70,6 +70,7 @@ Edit `.env` with the real values:
 | `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
 | `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.0`, no filter) |
 | `RAG_FINAL_K` | Max documents passed to the LLM after RRF fusion (default: `5`) |
+| `CONVERSATION_MESSAGE_WINDOW` | Max recent messages sent to the LLM per turn (default: `20`, `0` = unlimited) |
 | `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
 | `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
 | `TRUSTED_SERVICE_KEY` | Static service key for the Trusted service (generate with `openssl rand -hex 32`) |
@@ -181,17 +182,20 @@ curl http://localhost:8000/
 
 All endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x.x`).
 
-#### Responses and conversations (require user authentication)
+#### Responses, conversations, and memory (require user authentication)
 
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/api/v1/chat/responses/` | Send a message, get a RAG response |
 | `POST` | `/api/v1/chat/responses/stream` | Streaming response (SSE) |
 | `GET` | `/api/v1/chat/responses/{response_id}` | Get a response by ID |
-| `GET` | `/api/v1/chat/conversations/` | List user conversations |
+| `GET` | `/api/v1/chat/conversations/` | List user conversations (excludes archived) |
 | `GET` | `/api/v1/chat/conversations/{conversation_id}` | Get a conversation |
 | `PATCH` | `/api/v1/chat/conversations/{conversation_id}` | Update a conversation (e.g. archive) |
 | `GET` | `/api/v1/chat/conversations/{conversation_id}/items` | List messages in a conversation |
+| `GET` | `/api/v1/chat/memory/` | List all memories for the current user |
+| `PUT` | `/api/v1/chat/memory/{key}` | Create or update a user memory |
+| `DELETE` | `/api/v1/chat/memory/{key}` | Delete a user memory |
 
 #### Contents and indexing (require `X-API-Key`)
 
@@ -472,6 +476,7 @@ BACKEND_CORS_ORIGINS='["https://your-domain.com"]'
 RAG_THRESHOLD_SCORE=0.5   # Cosine similarity threshold for dense retrieval
 RAG_BM25_MIN_SCORE=0.0    # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
 RAG_FINAL_K=5             # Max documents passed to the LLM after RRF fusion
+CONVERSATION_MESSAGE_WINDOW=20  # Max recent messages sent to LLM (0 = unlimited)
 ```
 
 ### Start without auto-reload

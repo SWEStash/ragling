@@ -60,7 +60,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS", "DELETE", "PUT"],
     allow_headers=["Authorization", "X-API-KEY", "X-Service-Key", "X-User-Id"],
 )
 

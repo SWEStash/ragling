@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.
     RAG_RETRIEVAL_K: int = Field(10)
 
+    # Conversation / memory
+    # Max recent messages sent to the LLM per turn. 0 = unlimited.
+    CONVERSATION_MESSAGE_WINDOW: int = Field(20)
+
     # Indexing pipeline
     INDEXING_CHUNK_SIZE: int = Field(512)
     INDEXING_CHUNK_OVERLAP: int = Field(50)

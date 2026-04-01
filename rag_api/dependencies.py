@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator, Generator
 from uuid import UUID
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from langchain_postgres import PGVectorStore
 from langchain_postgres.v2.indexes import IVFFlatIndex
@@ -80,17 +81,21 @@ async def lifespan(app: FastAPI):
     checkpointer = AsyncPostgresSaver(pool, serde=CHECKPOINT_SERDE)
     await (
         checkpointer.setup()
-    )  # Crea tablas: checkpoints, checkpoint_blobs, checkpoint_writes
+    )  # Creates tables: checkpoints, checkpoint_blobs, checkpoint_writes
 
     store = AsyncPostgresStore(pool)
     await (
         store.setup()
-    )  # Crea tabla: store (clave-valor con namespace para memoria de largo plazo)
+    )  # Creates table: store (key-value store with namespace for long-term memory)
 
     async with AsyncSessionDB() as session:
         await seed_active_embedding_model(session, settings)
 
-    if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
+    if (
+        settings.LANGFUSE_PUBLIC_KEY
+        and settings.LANGFUSE_SECRET_KEY
+        and settings.LANGFUSE_HOST
+    ):
         langfuse_client = Langfuse(
             public_key=settings.LANGFUSE_PUBLIC_KEY,
             secret_key=settings.LANGFUSE_SECRET_KEY,
@@ -115,6 +120,7 @@ async def lifespan(app: FastAPI):
         final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
         generate_prompt_name=settings.RAG_GENERATE_PROMPT_NAME,
+        message_window=settings.CONVERSATION_MESSAGE_WINDOW,
     )
     app.state.vector_store = vector_store
     app.state.store = store
@@ -184,7 +190,7 @@ async def get_current_user(
     2. Trusted service: X-Service-Key header with a valid service key, plus X-User-Id
        header for user identification.
     3. frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
-       containing the user ID (external_id) in the "sub" claim.
+       containing the CMS user ID (external_id) in the "sub" claim.
     """
     if settings.AUTH_DISABLED:
         external_id = "dev-user"
@@ -268,6 +274,52 @@ async def require_api_key(
 
 
 # ---------------------------------------------------------------------------
+# User profile bootstrapping
+# ---------------------------------------------------------------------------
+
+_MEMORY_NS_PREFIX = "memory"
+
+logger = logging.getLogger(__name__)
+
+
+async def _ensure_user_name_in_store(store, user: User, settings: Settings) -> None:
+    """Fetch user's name from CMS and save it to the memory store (once per user).
+
+    Non-fatal: logs a warning and returns silently on any failure.
+    """
+    ns = (_MEMORY_NS_PREFIX, str(user.id))
+    try:
+        existing = await store.aget(ns, "user_name")
+        if existing is not None:
+            return
+
+        url = f"{settings.CMS_URL.rstrip('/')}/api/users/{user.external_id}"
+        headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
+
+        async with httpx.AsyncClient(timeout=10) as client:
+            r = await client.get(url, headers=headers)
+            r.raise_for_status()
+            if not r.content:
+                return
+            cms_user = r.json()
+
+        nombre = cms_user.get("Nombre", "").strip()
+        apellido = cms_user.get("Apellido", "").strip()
+        full_name = f"{nombre} {apellido}".strip()
+
+        if full_name:
+            await store.aput(
+                ns, "user_name", {"content": f"El nombre del usuario es {full_name}"}
+            )
+    except Exception:
+        logger.warning(
+            "Failed to bootstrap user name from CMS for user %s",
+            user.id,
+            exc_info=True,
+        )
+
+
+# ---------------------------------------------------------------------------
 # AI assistant dependencies
 # ---------------------------------------------------------------------------
 
@@ -281,7 +333,11 @@ async def get_chat_session(
     assistant: RAGAssistant = Depends(get_assistant),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> ChatSession:
+    if assistant.store is not None and current_user.external_id != "dev-user":
+        await _ensure_user_name_in_store(assistant.store, current_user, settings)
+
     if body.previous_response_id and not body.conversation_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -308,7 +364,10 @@ async def get_chat_session(
         conv.last_message_at = datetime.now(timezone.utc)
         await db.commit()
         return ChatSession(
-            assistant=assistant, thread_id=str(conv.id), title=conv.title
+            assistant=assistant,
+            thread_id=str(conv.id),
+            title=conv.title,
+            user_id=str(current_user.id),
         )
 
     title = await generate_title(text=body.input_text)
@@ -316,7 +375,12 @@ async def get_chat_session(
     db.add(conv)
     await db.commit()
     await db.refresh(conv)
-    return ChatSession(assistant=assistant, thread_id=str(conv.id), title=title)
+    return ChatSession(
+        assistant=assistant,
+        thread_id=str(conv.id),
+        title=title,
+        user_id=str(current_user.id),
+    )
 
 
 async def get_chat_session_by_id(
@@ -324,7 +388,11 @@ async def get_chat_session_by_id(
     assistant: RAGAssistant = Depends(get_assistant),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
 ) -> ChatSession:
+    if assistant.store is not None and current_user.external_id != "dev-user":
+        await _ensure_user_name_in_store(assistant.store, current_user, settings)
+
     try:
         conv_id = UUID(thread_id)
     except ValueError:
@@ -343,7 +411,12 @@ async def get_chat_session_by_id(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"You have no access to thread {thread_id}",
         )
-    return ChatSession(assistant=assistant, thread_id=thread_id, title=conv.title)
+    return ChatSession(
+        assistant=assistant,
+        thread_id=thread_id,
+        title=conv.title,
+        user_id=str(current_user.id),
+    )
 
 
 async def list_chat_sessions(
@@ -353,6 +426,7 @@ async def list_chat_sessions(
     result = await db.execute(
         select(Conversation)
         .where(Conversation.user_id == current_user.id)
+        .where(Conversation.is_archived == False)  # noqa: E712
         .order_by(Conversation.last_message_at.desc().nullslast())
     )
     return list(result.scalars().all())

@@ -76,6 +76,13 @@ _GENERATE_SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 
 
+def _apply_window(messages: list, window: int) -> list:
+    """Keep only the last *window* messages. 0 or negative = unlimited."""
+    if window > 0 and len(messages) > window:
+        return messages[-window:]
+    return messages
+
+
 def _sanitize_messages(messages: list) -> list:
     """
     Remove AIMessages with tool_calls that lack corresponding ToolMessages.
@@ -159,6 +166,8 @@ class RAGAssistant:
         _sparse_results: Annotated[list[tuple[Document, float]], _last_value]
         # Persistent retrieval trace accumulating across all conversation turns.
         retrieval_traces: Annotated[list[RetrievalTrace], _list_add]
+        # User-level long-term memory context injected by load_memories node.
+        user_memory_context: Annotated[str, _last_value]
 
     def __init__(
         self,
@@ -176,6 +185,7 @@ class RAGAssistant:
         final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
         generate_prompt_name: str = "rag-generate",
+        message_window: int = 20,
     ):
         """
         Initialize the RAGAssistant.
@@ -193,6 +203,7 @@ class RAGAssistant:
             final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
             langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
             generate_prompt_name (str, optional): Name of the Langfuse text prompt used by the generate node. Defaults to "rag-generate".
+            message_window (int, optional): Max recent messages sent to the LLM. 0 = unlimited. Defaults to 20.
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
@@ -212,6 +223,7 @@ class RAGAssistant:
         self.final_k = final_k
         self.langfuse_client = langfuse_client
         self.generate_prompt_name = generate_prompt_name
+        self.message_window = message_window
         self.graph = self._create_assistant()
 
     def _create_assistant(self):
@@ -219,7 +231,7 @@ class RAGAssistant:
         Create the assistant's state graph.
 
         Graph topology:
-            query_or_respond
+            load_memories → query_or_respond
               → [no tool_calls] → END
               → [tool_calls]   → route_to_retrieval (fan-out via Send)
                                      ├─ dense_retrieve
@@ -242,18 +254,40 @@ class RAGAssistant:
             # Schema-only — execution is intercepted by route_to_retrieval.
             return "", []  # pragma: no cover
 
+        async def load_memories(state: RAGAssistant.State, config: RunnableConfig):
+            """Load user-level long-term memories from the store into state."""
+            user_id = config.get("configurable", {}).get("user_id")
+            if not user_id or self.store is None:
+                return {"user_memory_context": ""}
+
+            try:
+                items = await self.store.asearch(("memory", user_id), limit=20)
+                if not items:
+                    return {"user_memory_context": ""}
+                lines = [
+                    f"- {item.value.get('content', '')}" for item in items if item.value.get("content")
+                ]
+                return {"user_memory_context": "\n".join(lines)}
+            except Exception:
+                return {"user_memory_context": ""}
+
         async def query_or_respond(state: RAGAssistant.State):
             """
             Generate tool call for retrieval or respond if there is enough context.
             """
             llm_with_tools = self.chat_model.bind_tools([retrieve])
+
+            system_content = f"Your name is {self.assistant_name}, a joyful and helpful assistant."
+            memory_ctx = state.get("user_memory_context", "")
+            if memory_ctx:
+                system_content += f"\n\nKnown information about this user:\n{memory_ctx}"
+
+            messages = _apply_window(
+                _sanitize_messages(state["messages"]),
+                self.message_window,
+            )
             response = await llm_with_tools.ainvoke(
-                [
-                    SystemMessage(
-                        f"Your name is {self.assistant_name}, a joyful and helpful assistant."
-                    )
-                ]
-                + _sanitize_messages(state["messages"])
+                [SystemMessage(system_content)] + messages
             )
             return {"messages": [response]}
 
@@ -331,7 +365,7 @@ class RAGAssistant:
                 "_sparse_results": [],
             }
 
-        async def generate(state: MessagesState, config: RunnableConfig):
+        async def generate(state: RAGAssistant.State, config: RunnableConfig):
             """
             Generate the answer using the retrieved context.
 
@@ -343,7 +377,7 @@ class RAGAssistant:
             handler can link this generation to the correct prompt version.
 
             Args:
-                state (MessagesState): The current state of the assistant.
+                state (RAGAssistant.State): The current state of the assistant.
                 config (RunnableConfig): Injected by LangGraph; carries callbacks
                     and session metadata.
 
@@ -370,12 +404,18 @@ class RAGAssistant:
                 except Exception:
                     pass
 
-            conversation_messages = [
-                message
-                for message in state["messages"]
-                if message.type in ("human", "system")
-                or (message.type == "ai" and not message.tool_calls)
-            ]
+            conversation_messages = _apply_window(
+                [
+                    message
+                    for message in state["messages"]
+                    if message.type in ("human", "system")
+                    or (message.type == "ai" and not message.tool_calls)
+                ],
+                self.message_window,
+            )
+
+            # Inject user memory context into the generate prompt variables
+            memory_ctx = state.get("user_memory_context", "")
 
             response = None
             if lf_prompt is not None:
@@ -397,6 +437,7 @@ class RAGAssistant:
                         {
                             "context": docs_content,
                             "conversation": conversation_messages,
+                            "user_memory": memory_ctx,
                         },
                         config=config,
                     )
@@ -409,6 +450,10 @@ class RAGAssistant:
                 system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
                     "{{context}}", docs_content
                 )
+                if memory_ctx:
+                    system_message_content += (
+                        "\n\nKnown information about this user:\n" + memory_ctx
+                    )
                 prompt = [SystemMessage(system_message_content)] + conversation_messages
                 response = await self.chat_model.ainvoke(prompt, config=config)
             context = []
@@ -425,13 +470,15 @@ class RAGAssistant:
 
         # Graph building
         graph_builder = StateGraph(RAGAssistant.State)
+        graph_builder.add_node(load_memories)
         graph_builder.add_node(query_or_respond)
         graph_builder.add_node(dense_retrieve)
         graph_builder.add_node(sparse_retrieve)
         graph_builder.add_node(rank_filter)
         graph_builder.add_node(generate)
 
-        graph_builder.set_entry_point("query_or_respond")
+        graph_builder.set_entry_point("load_memories")
+        graph_builder.add_edge("load_memories", "query_or_respond")
 
         graph_builder.add_conditional_edges("query_or_respond", route_to_retrieval)
         graph_builder.add_edge("dense_retrieve", "rank_filter")
@@ -698,6 +745,7 @@ class ChatSession:
         thread_id: str = None,
         title: Optional[str] = None,
         is_new: bool = False,
+        user_id: Optional[str] = None,
     ):
         """
         Initialize the ChatSession.
@@ -707,23 +755,23 @@ class ChatSession:
             thread_id (str, optional): The thread ID for the session. Defaults to None.
             title (str, optional): The conversation title. Defaults to None.
             is_new (bool, optional): True when the conversation was just created. Defaults to False.
+            user_id (str, optional): The user ID for cross-conversation memory. Defaults to None.
         """
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
         self.title = title
         self.is_new = is_new
+        self.user_id = user_id
         self._set_graph_config()
 
     def _set_graph_config(self):
         """
         Set the graph configuration for the session.
         """
-        self.graph_config = {
-            "configurable": {
-                "thread_id": self.thread_id
-                # "user_id": 1234,
-            }
-        }
+        configurable = {"thread_id": self.thread_id}
+        if self.user_id is not None:
+            configurable["user_id"] = self.user_id
+        self.graph_config = {"configurable": configurable}
         self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
             self.graph_config["metadata"] = {

@@ -382,9 +382,11 @@ def mock_chat_session(mock_rag_assistant):
     session.assistant = mock_rag_assistant
     session.thread_id = str(uuid4())
     session.title = "Test session"
+    session.user_id = None
     session.graph_config = {
         "configurable": {"thread_id": session.thread_id},
     }
+    session._langfuse_handler = None
     return session
 
 

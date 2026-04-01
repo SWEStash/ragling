@@ -18,13 +18,18 @@ the knowledge base, see `docs/indexing.md`.
 ### Graph topology
 
 ```
-query_or_respond
-  → [no tool_calls] → END
-  → [tool_calls]   → route_to_retrieval (fan-out via Send API)
-                         ├─ dense_retrieve
-                         └─ sparse_retrieve
-                         (fan-in) → rank_filter → generate → END
+load_memories → query_or_respond
+                  → [no tool_calls] → END
+                  → [tool_calls]   → route_to_retrieval (fan-out via Send API)
+                                         ├─ dense_retrieve
+                                         └─ sparse_retrieve
+                                         (fan-in) → rank_filter → generate → END
 ```
+
+`load_memories` is the entry node. It reads user-level long-term memories from the
+LangGraph `AsyncPostgresStore` (namespace `("memory", user_id)`) and injects them into
+state as `user_memory_context`. This context is included in the system prompts of both
+`query_or_respond` and `generate`, enabling personalized responses across conversations.
 
 `route_to_retrieval` is a conditional edge function. When the LLM emits a `tool_calls`
 list, it fires two `Send` objects — one for `dense_retrieve`, one for `sparse_retrieve`.
@@ -40,6 +45,7 @@ LangGraph executes both nodes in parallel and waits for both before advancing to
 | `_dense_results` | `List[Tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; reset after each `rank_filter` |
 | `_sparse_results` | `List[Tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; reset after each `rank_filter` |
 | `retrieval_traces` | `List[RetrievalTrace]` | `_list_add` (accumulate) | Observability: per-turn scored results across the conversation |
+| `user_memory_context` | `str` | `_last_value` (replace) | User-level long-term memory loaded by `load_memories` |
 
 `_dense_results` and `_sparse_results` use `_last_value` (replace-on-write) so they
 hold exactly one turn's data at a time. `retrieval_traces` and `context_index` accumulate
@@ -54,11 +60,14 @@ manual orchestration code.
 ## 3. `query_or_respond` Node
 
 ```python
+system_content = f"Your name is {self.assistant_name}, a joyful and helpful assistant."
+memory_ctx = state.get("user_memory_context", "")
+if memory_ctx:
+    system_content += f"\n\nKnown information about this user:\n{memory_ctx}"
+
+messages = _apply_window(_sanitize_messages(state["messages"]), self.message_window)
 llm_with_tools = self.chat_model.bind_tools([retrieve])
-response = await llm_with_tools.ainvoke(
-    [SystemMessage(f"Your name is {self.assistant_name}, a joyful and helpful assistant.")]
-    + _sanitize_messages(state["messages"])
-)
+response = await llm_with_tools.ainvoke([SystemMessage(system_content)] + messages)
 ```
 
 - The `retrieve` tool is **schema-only** — its body is never executed. The LLM sees the
@@ -66,6 +75,11 @@ response = await llm_with_tools.ainvoke(
 - `_sanitize_messages` removes orphaned `AIMessage`s that carry `tool_calls` without a
   corresponding `ToolMessage`. This guards against interrupted graph runs that would
   otherwise cause OpenAI API errors on the next turn.
+- `_apply_window` keeps only the last `CONVERSATION_MESSAGE_WINDOW` messages (default 20).
+  This bounds token usage and prevents context rot in long conversations. The full history
+  remains in checkpoints — only what is sent to the LLM is windowed.
+- If `user_memory_context` is populated (by `load_memories`), it is appended to the
+  system prompt so the LLM can reference user-level facts across conversations.
 - If the LLM responds without calling `retrieve`, the graph routes to `END` — no
   retrieval, no context injection.
 
@@ -176,10 +190,13 @@ observability (see §10).
    lf_prompt = langfuse_client.get_prompt(generate_prompt_name, cache_ttl_seconds=300)
    ```
    Falls back to the hardcoded `_GENERATE_SYSTEM_PROMPT` if Langfuse is unreachable or
-   unconfigured.
+   unconfigured. The `{{user_memory}}` variable is passed to Langfuse templates.
 3. **Build conversation**: filter `state["messages"]` to chat-visible messages only
-   (`human`, `system`, and `ai` without `tool_calls`).
-4. **Invoke** `chat_model` with the system prompt and conversation.
+   (`human`, `system`, and `ai` without `tool_calls`), then apply `_apply_window` to cap
+   at `CONVERSATION_MESSAGE_WINDOW`.
+4. **Inject user memory**: if `user_memory_context` is set, append it to the fallback
+   system prompt (for Langfuse templates, use the `{{user_memory}}` variable).
+5. **Invoke** `chat_model` with the system prompt and conversation.
 
 **Why Langfuse prompt versioning?** The generate system prompt can be updated in the
 Langfuse UI without a code deploy. The `metadata={"langfuse_prompt": lf_prompt}`
@@ -188,30 +205,43 @@ in Langfuse traces, enabling A/B evaluation across prompt versions.
 
 ---
 
-## 8. Conversation Management
+## 8. Conversation and Memory Management
 
 Each user conversation maps to:
 - A `Conversation` DB row (`rag_api/models/db.py`)
 - A LangGraph `thread_id = str(conv.id)`
 
-Graph state is checkpointed with `MemorySaver` (keyed by `thread_id`):
+Graph state is checkpointed with `AsyncPostgresSaver` in production (keyed by `thread_id`),
+or `MemorySaver` in tests.
 
-```python
-self.checkpointer = MemorySaver(serde=self._CHECKPOINT_SERDE)
-```
-
-**Current limitation**: `MemorySaver` is in-process. Graph state is lost on server
-restart — conversations are ephemeral. This is a deliberate simplicity trade-off. For
-production persistence, `AsyncPostgresSaver` (already wired for the LangGraph store) can
-be substituted with no changes to graph logic.
-
-`ChatSession` wraps a `thread_id` and `RAGAssistant`, exposing:
+`ChatSession` wraps a `thread_id`, `user_id`, and `RAGAssistant`, exposing:
 - `ask(message)` — full response; returns `(AIMessage, sources, trace_id)`
 - `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
 
 **Source attribution**: `context_index[ai_message.id]` → list of `Document` →
 deduplicated `metadata["source_url"]` URLs. `get_sources_per_message()` returns the full
 per-turn mapping for the entire conversation.
+
+### Long-term memory
+
+User-level memories persist across conversations via `AsyncPostgresStore`, a key-value
+store with hierarchical namespaces backed by PostgreSQL. Memories are stored under the
+namespace `("memory", user_id)` with a user-defined key (e.g. `"name"`, `"field"`).
+
+The `load_memories` graph node reads all memories for the current user at the start of
+each turn and injects them into the system prompt. Memory CRUD is exposed via API
+endpoints (`GET/PUT/DELETE /api/v1/chat/memory/`).
+
+### Message windowing
+
+To prevent unbounded token growth in long conversations, only the last
+`CONVERSATION_MESSAGE_WINDOW` messages (default 20) are sent to the LLM. The full
+message history remains in checkpoints for state replay and source attribution.
+
+### Conversation archival
+
+Archived conversations (`is_archived = True`) are excluded from the default conversation
+listing. Archival is currently manual via the `PATCH` endpoint.
 
 ---
 
@@ -259,3 +289,4 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_FINAL_K` | `5` | Documents passed to LLM after RRF fusion |
 | `RAG_ASSISTANT_NAME` | `"Asistente"` | Name in the `query_or_respond` system prompt |
 | `RAG_GENERATE_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the generate node |
+| `CONVERSATION_MESSAGE_WINDOW` | `20` | Max recent messages sent to the LLM per turn (0 = unlimited) |
