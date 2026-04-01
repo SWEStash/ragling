@@ -55,16 +55,19 @@ Each environment (development, production) has a single database; there are no `
 ```
 scripts/
   generate_eval_dataset.py         # Ragas TestsetGenerator
+  generate_multiturn_dataset.py    # Multi-turn dialogue generator
   seed_eval_database.py            # seeds "rag_eval" via real pipeline
   upload_eval_dataset_to_langfuse.py  # upload golden dataset
   review_low_scoring_traces.py     # weekly production feedback loop
 
 tests/evaluation/
   conftest.py                      # Session fixtures (reads seeded DB, no seeding)
-  test_ragas_metrics.py            # Ragas quality gate tests
+  test_ragas_metrics.py            # Ragas single-turn quality gate tests
+  test_multiturn_metrics.py        # Multi-turn conversation quality gate tests
 
 tests/fixtures/
   eval_dataset_silver.json         # Generated — commit after reviewing
+  eval_multiturn_dataset.json      # Generated — commit after reviewing
   eval_db_manifest.json            # Generated — commit after seeding
 
 Makefile                           # Convenience targets
@@ -181,6 +184,80 @@ This script:
 
 ---
 
+## Multi-Turn Conversation Evaluation
+
+In addition to single-turn Q&A evaluation, the pipeline includes a multi-turn conversation evaluation that measures the RAG system's ability to handle follow-ups, topic shifts, coreference resolution, and context carryover across conversation turns.
+
+### Step 2b — Generate synthetic multi-turn conversations (once, or when corpus changes)
+
+```bash
+make generate-multiturn-data
+```
+
+This script uses a two-phase LLM pipeline to generate realistic multi-turn dialogues grounded in the sample corpus:
+
+- **Phase A (Arc Planning)**: For each conversation, an LLM plans the conversation arc — topic progression, expected retrieval behavior, coreference targets (1 LLM call per conversation)
+- **Phase B (Turn Generation)**: For each turn, an LLM generates the user message and reference answer grounded in corpus excerpts (1 LLM call per turn)
+- **Phase C (Validation)**: Reference contexts are validated against actual corpus text
+
+The generator produces 20 conversations (4 per pattern, ~80 turns total) across 5 conversation patterns:
+
+| Pattern | Turns | What it tests |
+|---|---|---|
+| Progressive Deepening | 3–4 | Context carryover, retrieval refinement |
+| Topic Drift + Callback | 4–5 | Long-range context, topic switching |
+| Coreference Chain | 3–4 | Pronoun/reference resolution across turns |
+| Correction / Clarification | 3 | Error recovery, context update |
+| Comparative | 3–4 | Cross-topic retrieval, information accumulation |
+
+Cost: ~$0.50 (100 LLM calls × GPT-4o-mini).
+
+Saves to `tests/fixtures/eval_multiturn_dataset.json`. **After generation:** review the conversations, then commit.
+
+### Step 3b — Run multi-turn quality gate tests
+
+```bash
+make run-eval-multiturn
+# or:
+uv run pytest tests/evaluation/test_multiturn_metrics.py -m evaluation -v
+```
+
+The test suite (`tests/evaluation/test_multiturn_metrics.py`):
+1. Loads `eval_multiturn_dataset.json` (skips if missing)
+2. Replays each conversation through the real `RAGAssistant` with LangGraph checkpointing (multi-turn context)
+3. Runs three levels of metrics:
+
+**Conversation-level metrics** (Ragas native multi-turn):
+
+| Metric | Threshold | What it measures |
+|---|---|---|
+| Topic Adherence | ≥ 0.60 | Does the system address topics raised across all turns? |
+| Goal Accuracy | ≥ 0.55 | Did the conversation achieve the user's information goal? |
+| Coherence | ≥ 0.60 | Non-contradictory, builds on prior context? |
+| Tool Call Accuracy | ≥ 0.55 | Correct retrieval decisions (retrieve vs reuse)? |
+
+**Per-turn decomposed metrics** (averaged across all turns):
+
+| Metric | Threshold | What it measures |
+|---|---|---|
+| Turn Faithfulness | ≥ 0.65 | Per-turn answer grounded in retrieved context |
+| Turn Relevancy | ≥ 0.60 | Per-turn answer addresses the question |
+| Retrieval Degradation | ≤ 0.15 | Quality drop from turn 1 to last turn |
+
+**Custom LLM-as-judge metrics**:
+
+| Metric | Threshold | What it measures |
+|---|---|---|
+| Context Carryover | ≥ 0.55 | Uses prior turns' info without redundant retrieval |
+| Coreference Resolution | ≥ 0.50 | Resolves pronouns/references to earlier entities |
+
+4. Logs all scores to Langfuse with `ragas_mt_` prefix
+5. Generates a per-pattern breakdown (informational, never fails)
+
+**The multi-turn eval suite is stateless**: it reuses the same seeded "rag_eval" collection as the single-turn suite.
+
+---
+
 ## Quality Thresholds
 
 The current thresholds are deliberately conservative for the initial evaluation:
@@ -203,7 +280,8 @@ The evaluation suite is **not** part of the default CI run — it requires real 
 
 Recommended CI strategy:
 - `pytest -m "not evaluation and not e2e"` — runs on every PR (fast, no external services)
-- `make run-eval` — runs in a scheduled job (e.g. weekly, or before a release)
+- `make run-eval` — runs in a scheduled job (single-turn metrics, e.g. weekly)
+- `make run-eval-multiturn` — runs in a scheduled job (multi-turn metrics, e.g. weekly)
 
 ---
 

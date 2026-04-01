@@ -413,6 +413,16 @@ make seed-eval-db-clean
 make upload-eval-langfuse
 ```
 
+**Multi-turn conversation evaluation:**
+
+```bash
+# 5. Generate synthetic multi-turn conversations (~$0.50 in LLM costs)
+make generate-multiturn-data
+
+# 6. Run multi-turn quality gate tests (topic adherence, coherence, context carryover)
+make run-eval-multiturn
+```
+
 See [docs/evaluation.md](docs/evaluation.md) for the full evaluation strategy, architecture decisions, and production feedback loop.
 
 ---

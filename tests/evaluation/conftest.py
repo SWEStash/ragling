@@ -30,6 +30,9 @@ _MANIFEST_PATH = (
 _SILVER_PATH = (
     Path(__file__).parents[2] / "tests" / "fixtures" / "eval_dataset_silver.json"
 )
+_MULTITURN_PATH = (
+    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_multiturn_dataset.json"
+)
 
 
 def _has_real_credentials() -> bool:
@@ -237,3 +240,134 @@ def eval_langfuse_client(eval_settings):
         )
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# Multi-turn evaluation dataset
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def mt_dataset() -> list[dict]:
+    """Load the multi-turn conversation dataset from tests/fixtures/eval_multiturn_dataset.json."""
+    if not _MULTITURN_PATH.exists():
+        pytest.skip(
+            "Multi-turn dataset not found. Run: make generate-multiturn-data\n"
+            "  (requires real AI credentials)"
+        )
+    data = json.loads(_MULTITURN_PATH.read_text(encoding="utf-8"))
+    conversations = data.get("conversations", [])
+    if not conversations:
+        pytest.skip(
+            "eval_multiturn_dataset.json is empty — re-run 'make generate-multiturn-data'"
+        )
+    return conversations
+
+
+# ---------------------------------------------------------------------------
+# Multi-turn helpers
+# ---------------------------------------------------------------------------
+
+
+async def replay_conversation(
+    assistant, conversation: dict
+) -> dict:
+    """Replay a multi-turn conversation through the real RAGAssistant.
+
+    Returns a dict with per-turn responses, contexts, and the full message history.
+    """
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+
+    thread_id = str(uuid4())
+    config = {"configurable": {"thread_id": thread_id}}
+
+    turns_data = []
+    for turn in conversation.get("turns", []):
+        user_message = turn.get("user_message", "")
+        if not user_message:
+            continue
+
+        try:
+            state = await assistant.invoke(user_message, config=config)
+        except Exception as exc:
+            turns_data.append(
+                {
+                    "turn_number": turn.get("turn_number", 0),
+                    "user_message": user_message,
+                    "answer": "",
+                    "contexts": [],
+                    "error": str(exc),
+                    "reference_answer": turn.get("reference_answer", ""),
+                    "reference_topics": turn.get("reference_topics", []),
+                    "expected_retrieval": turn.get("expected_retrieval", True),
+                }
+            )
+            continue
+
+        messages = state.get("messages", [])
+        ai_msgs = [m for m in messages if isinstance(m, AIMessage)]
+        answer = ai_msgs[-1].content if ai_msgs else ""
+
+        # Collect retrieved contexts for this turn
+        context_index = state.get("context_index", {})
+        contexts: list[str] = []
+        if ai_msgs:
+            last_id = ai_msgs[-1].id
+            docs = context_index.get(last_id, [])
+            for doc in docs:
+                if doc.page_content:
+                    contexts.append(doc.page_content)
+
+        turns_data.append(
+            {
+                "turn_number": turn.get("turn_number", 0),
+                "user_message": user_message,
+                "answer": str(answer),
+                "contexts": contexts,
+                "error": None,
+                "reference_answer": turn.get("reference_answer", ""),
+                "reference_topics": turn.get("reference_topics", []),
+                "expected_retrieval": turn.get("expected_retrieval", True),
+            }
+        )
+
+    return {
+        "conversation_id": conversation.get("conversation_id", ""),
+        "pattern_type": conversation.get("pattern_type", ""),
+        "reference_topics": conversation.get("reference_topics", []),
+        "conversation_goal": conversation.get("conversation_goal", ""),
+        "turns": turns_data,
+    }
+
+
+def build_ragas_multiturn_sample(replayed: dict):
+    """Convert a replayed conversation into a Ragas MultiTurnSample.
+
+    Maps the conversation turns to Ragas message types.
+    """
+    from ragas.dataset_schema import MultiTurnSample
+    from ragas.messages import AIMessage as RagasAI
+    from ragas.messages import HumanMessage as RagasHuman
+
+    ragas_messages = []
+    for turn in replayed.get("turns", []):
+        if turn.get("error"):
+            continue
+        ragas_messages.append(RagasHuman(content=turn["user_message"]))
+        ragas_messages.append(RagasAI(content=turn["answer"]))
+
+    # Build reference from the last turn's reference_answer or conversation_goal
+    reference = replayed.get("conversation_goal", "")
+    turns = replayed.get("turns", [])
+    if turns:
+        last_ref = turns[-1].get("reference_answer", "")
+        if last_ref:
+            reference = last_ref
+
+    return MultiTurnSample(
+        user_input=ragas_messages,
+        reference=reference,
+        reference_topics=replayed.get("reference_topics", []),
+    )

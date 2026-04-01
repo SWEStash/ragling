@@ -9,13 +9,14 @@ dependencies = [
     "pydantic",
     "pydantic-settings",
     "sqlalchemy[asyncio]",
-    "langchain-core>=0.3",
-    "langchain-openai>=0.3",
-    "langchain-postgres>=0.0.12",
-    "langchain-text-splitters>=0.3",
-    "langgraph>=0.3",
-    "langgraph-checkpoint-postgres>=2.0",
-    "langfuse>=2.0",
+    "langchain>=1.2,<2",
+    "langchain-core>=1.2,<2",
+    "langchain-openai>=1.1,<2",
+    "langchain-postgres>=0.0.12,<1",
+    "langchain-text-splitters>=1.1,<2",
+    "langgraph>=1.0,<2",
+    "langgraph-checkpoint-postgres>=3.0,<4",
+    "langfuse>=3.14,<4",
     "psycopg[binary,pool]",
     "PyJWT",
     "python-dotenv",
@@ -27,6 +28,8 @@ dependencies = [
     "rarfile>=4.2",
     "rank-bm25>=0.2.2",
     "nltk>=3.9",
+    "torch",
+    "torchvision",
 ]
 
 [dependency-groups]
@@ -37,10 +40,6 @@ dev = [
     "pytest-mock>=3.14.0",
     "httpx>=0.27.0",
     "ragas>=0.2.0,<1.0",
-    "rouge-score>=0.1.2",
-    "bert-score>=0.3.13",
-    "sentence-transformers>=3.0.0",
-    "openai>=1.50.0",
     "langfuse>=2.0.0",
     "fpdf2>=2.8.0",
 ]
@@ -51,3 +50,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["rag_api"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
