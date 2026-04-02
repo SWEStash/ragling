@@ -100,6 +100,7 @@ The `CMS_API_TOKEN` must be a **Custom** API token with the specific permissions
 | Content | `find`, `findOne`, `update` |
 | Etiqueta | `find`, `findOne` |
 | Publicacion | `find`, `findOne` |
+| Users-permissions | `findOne` |
 
 > **Tip:** the *Custom* token type lets you grant the minimum required access. Avoid *Full access* tokens in production.
 
