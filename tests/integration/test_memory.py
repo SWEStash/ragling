@@ -12,7 +12,6 @@ real — compiled and executed for every test. Store uses InMemoryStore (no DB).
 """
 
 import importlib
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -21,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from tests.helpers import _setup_direct_answer, _setup_retrieval_path
+from tests.helpers import _setup_direct_answer
 
 pytestmark = pytest.mark.integration
 
@@ -35,7 +34,10 @@ _TEST_USER_B_ID = "test-user-mem-456"
 _MEMORY_ITEMS = [
     ("name", {"content": "The user's name is Sam", "category": "identity"}),
     ("field", {"content": "Works with sensor data", "category": "identity"}),
-    ("interest", {"content": "Is interested in decision trees", "category": "preference"}),
+    (
+        "interest",
+        {"content": "Is interested in decision trees", "category": "preference"},
+    ),
 ]
 
 
@@ -123,7 +125,9 @@ class TestLoadMemoriesNode:
     ):
         """LLM receives system message containing user memory context."""
         _setup_direct_answer(mock_chat_model, "Hello Sam!")
-        config = {"configurable": {"thread_id": "mem-prompt-1", "user_id": _TEST_USER_ID}}
+        config = {
+            "configurable": {"thread_id": "mem-prompt-1", "user_id": _TEST_USER_ID}
+        }
 
         await memory_assistant.invoke("Hello", config=config)
 
@@ -139,7 +143,9 @@ class TestLoadMemoriesNode:
     ):
         """Assistant with store=None produces empty user_memory_context."""
         _setup_direct_answer(mock_chat_model, "Hello!")
-        config = {"configurable": {"thread_id": "mem-nostore-1", "user_id": _TEST_USER_ID}}
+        config = {
+            "configurable": {"thread_id": "mem-nostore-1", "user_id": _TEST_USER_ID}
+        }
 
         await no_store_assistant.invoke("Hello", config=config)
 
@@ -163,7 +169,9 @@ class TestLoadMemoriesNode:
     ):
         """Memory context is loaded on every turn, not just the first."""
         _setup_direct_answer(mock_chat_model, "Hello Sam!")
-        config = {"configurable": {"thread_id": "mem-multi-1", "user_id": _TEST_USER_ID}}
+        config = {
+            "configurable": {"thread_id": "mem-multi-1", "user_id": _TEST_USER_ID}
+        }
 
         await memory_assistant.invoke("Hello", config=config)
 
@@ -189,11 +197,13 @@ class TestLoadMemoriesNode:
 
         store = InMemoryStore()
         await store.aput(
-            ("memory", "user-A"), "name",
+            ("memory", "user-A"),
+            "name",
             {"content": "Se llama Ana", "category": "identity"},
         )
         await store.aput(
-            ("memory", "user-B"), "name",
+            ("memory", "user-B"),
+            "name",
             {"content": "Their name is Bruno", "category": "identity"},
         )
 
@@ -252,7 +262,9 @@ async def memory_http_client(
     store = InMemoryStore()
 
     with (
-        patch("rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model),
+        patch(
+            "rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model
+        ),
         patch("rag_api.services.ai.init_chat_model", return_value=mock_chat_model),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
@@ -316,7 +328,9 @@ async def memory_http_client(
             app.dependency_overrides[get_chat_session] = _mock_get_chat_session
 
             transport = ASGITransport(app=app)
-            async with AsyncClient(transport=transport, base_url="http://test") as client:
+            async with AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
                 yield client, mock_user, store
 
             app.dependency_overrides.clear()
@@ -329,7 +343,11 @@ class TestMemoryAPIIntegration:
         client, mock_user, _ = memory_http_client
         resp = await client.put(
             "/api/v1/chat/memory/name",
-            json={"key": "name", "content": "The user's name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "The user's name is Sam",
+                "category": "identity",
+            },
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -342,7 +360,11 @@ class TestMemoryAPIIntegration:
         for key, value in _MEMORY_ITEMS:
             await client.put(
                 f"/api/v1/chat/memory/{key}",
-                json={"key": key, "content": value["content"], "category": value["category"]},
+                json={
+                    "key": key,
+                    "content": value["content"],
+                    "category": value["category"],
+                },
             )
 
         resp = await client.get("/api/v1/chat/memory/")
@@ -417,7 +439,11 @@ class TestMemoryInGraphViaAPI:
         # Seed memory via API
         await client.put(
             "/api/v1/chat/memory/name",
-            json={"key": "name", "content": "The user's name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "The user's name is Sam",
+                "category": "identity",
+            },
         )
 
         # Configure mock LLM for direct answer

@@ -6,9 +6,9 @@ coherence, tool call accuracy) and per-turn decomposed quality (faithfulness,
 relevancy, retrieval degradation) against the multi-turn eval dataset, using
 the "rag_eval" database collection seeded by scripts/seed_eval_database.py.
 
-Run:
-    make run-eval-multiturn
-    # or:
+Run (as part of the unified evaluation suite):
+    make run-eval
+    # or just this file:
     uv run pytest tests/evaluation/test_multiturn_metrics.py -m evaluation -v
 
 Prerequisites:
@@ -24,6 +24,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 import pytest
+
+from tests.evaluation.conftest import aggregate_score
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +68,7 @@ _MAX_CONVERSATIONS = 15
 # ---------------------------------------------------------------------------
 
 
-def _log_mt_score_distribution(
-    metric_name: str, scores: list[float]
-) -> None:
+def _log_mt_score_distribution(metric_name: str, scores: list[float]) -> None:
     """Log score distribution for a multi-turn metric."""
     if not scores:
         return
@@ -96,21 +96,26 @@ def _log_mt_score_distribution(
 
 
 def _log_mt_experiment_to_langfuse(
-    langfuse_client,
+    langfuse_handle,
     scores: dict,
     run_name: str,
 ) -> None:
-    """Log multi-turn evaluation scores to Langfuse."""
-    if langfuse_client is None:
+    """Log multi-turn evaluation scores to Langfuse, attached to the eval trace."""
+    if langfuse_handle is None:
         return
+    client = langfuse_handle["client"]
+    trace_id = langfuse_handle["trace_id"]
     try:
         for metric_name, value in scores.items():
-            langfuse_client.create_score(
+            if value is None:
+                continue
+            client.create_score(
+                trace_id=trace_id,
                 name=f"ragas_mt_{metric_name}",
-                value=float(value) if value is not None else 0.0,
+                value=float(value),
                 comment=f"Multi-turn evaluation run: {run_name}",
             )
-        langfuse_client.flush()
+        client.flush()
         logger.info("Langfuse multi-turn experiment run logged: %s", run_name)
     except Exception as exc:
         logger.warning("Failed to log multi-turn scores to Langfuse: %s", exc)
@@ -126,7 +131,7 @@ class TestMultiTurnQuality:
     """Multi-turn quality gate tests against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def mt_responses(self, eval_assistant, mt_dataset):
+    async def mt_responses(self, eval_assistant, mt_dataset, eval_langfuse_client):
         """
         Replay all multi-turn conversations once per test class.
         Returns a list of replayed conversation dicts.
@@ -145,10 +150,10 @@ class TestMultiTurnQuality:
                 len(conv.get("turns", [])),
             )
             try:
-                result = await replay_conversation(eval_assistant, conv)
-                successful_turns = [
-                    t for t in result["turns"] if not t.get("error")
-                ]
+                result = await replay_conversation(
+                    eval_assistant, conv, langfuse_handle=eval_langfuse_client
+                )
+                successful_turns = [t for t in result["turns"] if not t.get("error")]
                 if successful_turns:
                     replayed.append(result)
                     logger.info(
@@ -181,11 +186,14 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.60
         """
         from ragas.llms import LangchainLLMWrapper
-        from ragas.metrics.collections import TopicAdherence
+
+        # Use legacy TopicAdherenceScore: the new ragas.metrics.collections
+        # variant only accepts InstructorLLM, not LangchainLLMWrapper.
+        from ragas.metrics import TopicAdherenceScore
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
-        metric = TopicAdherence(llm=LangchainLLMWrapper(eval_chat_model))
+        metric = TopicAdherenceScore(llm=LangchainLLMWrapper(eval_chat_model))
 
         scores = []
         for replayed in mt_responses:
@@ -193,10 +201,7 @@ class TestMultiTurnQuality:
             if not sample.user_input or not sample.reference_topics:
                 continue
             try:
-                result = await metric.ascore(
-                    user_input=sample.user_input,
-                    reference_topics=sample.reference_topics,
-                )
+                result = await metric.multi_turn_ascore(sample)
                 scores.append(float(result))
             except Exception as exc:
                 logger.warning(
@@ -234,7 +239,10 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.55
         """
         from ragas.llms import LangchainLLMWrapper
-        from ragas.metrics.collections import AgentGoalAccuracyWithReference
+
+        # Use legacy AgentGoalAccuracyWithReference (top-level ragas.metrics):
+        # the collections variant only accepts InstructorLLM.
+        from ragas.metrics import AgentGoalAccuracyWithReference
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
@@ -248,10 +256,7 @@ class TestMultiTurnQuality:
             if not sample.user_input or not sample.reference:
                 continue
             try:
-                result = await metric.ascore(
-                    user_input=sample.user_input,
-                    reference=sample.reference,
-                )
+                result = await metric.multi_turn_ascore(sample)
                 scores.append(float(result))
             except Exception as exc:
                 logger.warning(
@@ -435,7 +440,7 @@ class TestMultiTurnQuality:
         )
 
         result = evaluate(dataset, metrics=[faithfulness_metric])
-        score = result["faithfulness"]
+        score = aggregate_score(result, "faithfulness")
         logger.info(
             "Per-turn Faithfulness: %.3f (threshold=%.2f)",
             score,
@@ -501,7 +506,7 @@ class TestMultiTurnQuality:
         )
 
         result = evaluate(dataset, metrics=[answer_relevancy])
-        score = result["answer_relevancy"]
+        score = aggregate_score(result, "answer_relevancy")
         logger.info(
             "Per-turn Answer Relevancy: %.3f (threshold=%.2f)",
             score,
@@ -809,9 +814,7 @@ class TestMultiTurnQuality:
         all_scores = {}
         for pattern, scores in sorted(pattern_scores.items()):
             mean = sum(scores) / len(scores) if scores else 0.0
-            logger.info(
-                "  %-30s mean=%.3f (n=%d)", pattern, mean, len(scores)
-            )
+            logger.info("  %-30s mean=%.3f (n=%d)", pattern, mean, len(scores))
             all_scores[f"pattern_{pattern}"] = mean
 
         if all_scores:

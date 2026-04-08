@@ -11,7 +11,6 @@ from langchain_core.vectorstores import VectorStore
 from langchain_openai.chat_models.base import BaseChatModel
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
-from langfuse.types import TraceContext
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -117,6 +116,23 @@ def _sanitize_messages(messages: list) -> list:
 # ----------------------------------------------------------------------------
 # Reducers for assistant state management
 # ----------------------------------------------------------------------------
+
+
+def _inject_memory_message(messages: list, memory_ctx: str) -> list:
+    """Insert user memory as a SystemMessage immediately after the first system message.
+
+    If no system message exists, prepends it. Returns a new list; the input is not mutated.
+    """
+    if not memory_ctx:
+        return messages
+    memory_msg = SystemMessage(f"Known information about this user:\n{memory_ctx}")
+    result = list(messages)
+    for i, msg in enumerate(result):
+        if msg.type == "system":
+            result.insert(i + 1, memory_msg)
+            return result
+    result.insert(0, memory_msg)
+    return result
 
 
 def _merge_context_dicts(
@@ -265,7 +281,9 @@ class RAGAssistant:
                 if not items:
                     return {"user_memory_context": ""}
                 lines = [
-                    f"- {item.value.get('content', '')}" for item in items if item.value.get("content")
+                    f"- {item.value.get('content', '')}"
+                    for item in items
+                    if item.value.get("content")
                 ]
                 return {"user_memory_context": "\n".join(lines)}
             except Exception:
@@ -277,18 +295,18 @@ class RAGAssistant:
             """
             llm_with_tools = self.chat_model.bind_tools([retrieve])
 
-            system_content = f"Your name is {self.assistant_name}, a joyful and helpful assistant."
+            system_content = (
+                f"Your name is {self.assistant_name}, a joyful and helpful assistant."
+            )
             memory_ctx = state.get("user_memory_context", "")
-            if memory_ctx:
-                system_content += f"\n\nKnown information about this user:\n{memory_ctx}"
-
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
                 self.message_window,
             )
-            response = await llm_with_tools.ainvoke(
-                [SystemMessage(system_content)] + messages
+            prompt = _inject_memory_message(
+                [SystemMessage(system_content)] + messages, memory_ctx
             )
+            response = await llm_with_tools.ainvoke(prompt)
             return {"messages": [response]}
 
         async def dense_retrieve(state: RAGAssistant.State):
@@ -437,24 +455,21 @@ class RAGAssistant:
                         {
                             "context": docs_content,
                             "conversation": conversation_messages,
-                            "user_memory": memory_ctx,
                         },
                         config=config,
                     )
-                    response = await self.chat_model.ainvoke(
-                        formatted.to_messages(), config=config
-                    )
+                    prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
+                    response = await self.chat_model.ainvoke(prompt, config=config)
                 except Exception:
                     pass
             if response is None:
                 system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
                     "{{context}}", docs_content
                 )
-                if memory_ctx:
-                    system_message_content += (
-                        "\n\nKnown information about this user:\n" + memory_ctx
-                    )
-                prompt = [SystemMessage(system_message_content)] + conversation_messages
+                prompt = _inject_memory_message(
+                    [SystemMessage(system_message_content)] + conversation_messages,
+                    memory_ctx,
+                )
                 response = await self.chat_model.ainvoke(prompt, config=config)
             context = []
             for tool_message in tool_messages:
@@ -744,8 +759,8 @@ class ChatSession:
         assistant: "RAGAssistant",
         thread_id: str = None,
         title: Optional[str] = None,
-        is_new: bool = False,
         user_id: Optional[str] = None,
+        langfuse_session_id: Optional[str] = None,
     ):
         """
         Initialize the ChatSession.
@@ -754,14 +769,16 @@ class ChatSession:
             assistant (RAGAssistant): The RAG assistant instance.
             thread_id (str, optional): The thread ID for the session. Defaults to None.
             title (str, optional): The conversation title. Defaults to None.
-            is_new (bool, optional): True when the conversation was just created. Defaults to False.
             user_id (str, optional): The user ID for cross-conversation memory. Defaults to None.
+            langfuse_session_id (str, optional): Override for the Langfuse session id used to
+                group traces. Defaults to ``thread_id``. Eval suites pass a shared run name so
+                all per-question/per-turn traces appear together in the Langfuse Sessions tab.
         """
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
         self.title = title
-        self.is_new = is_new
         self.user_id = user_id
+        self.langfuse_session_id = langfuse_session_id
         self._set_graph_config()
 
     def _set_graph_config(self):
@@ -775,7 +792,7 @@ class ChatSession:
         self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
             self.graph_config["metadata"] = {
-                "langfuse_session_id": self.thread_id,
+                "langfuse_session_id": self.langfuse_session_id or self.thread_id,
             }
 
     async def ask(
@@ -793,10 +810,17 @@ class ChatSession:
         """
         if run_id is None:
             run_id = uuid4()
-        config = {**self.graph_config, "run_id": run_id}
+        # run_name becomes the Langfuse trace name (default would be "LangGraph").
+        config = {
+            **self.graph_config,
+            "run_id": run_id,
+            "run_name": f"chat:{self.thread_id[:8]}",
+        }
+        minted_trace_id: str | None = None
         if self.assistant.callback_handler is not None:
+            minted_trace_id = Langfuse.create_trace_id()
             handler = LangfuseCallbackHandler(
-                trace_context=TraceContext(session_id=self.thread_id)
+                trace_context={"trace_id": minted_trace_id}
             )
             self._langfuse_handler = handler
             config["callbacks"] = [handler]
@@ -810,7 +834,7 @@ class ChatSession:
                 if doc.metadata.get("source_url")
             )
         )
-        trace_id = (
+        trace_id = minted_trace_id or (
             self._langfuse_handler.last_trace_id if self._langfuse_handler else None
         )
         return (last_message, sources, trace_id)
@@ -828,10 +852,14 @@ class ChatSession:
         """
         if run_id is None:
             run_id = uuid4()
-        config = {**self.graph_config, "run_id": run_id}
+        config = {
+            **self.graph_config,
+            "run_id": run_id,
+            "run_name": f"chat:{self.thread_id[:8]}",
+        }
         if self.assistant.callback_handler is not None:
             handler = LangfuseCallbackHandler(
-                trace_context=TraceContext(session_id=self.thread_id)
+                trace_context={"trace_id": Langfuse.create_trace_id()}
             )
             self._langfuse_handler = handler
             config["callbacks"] = [handler]
@@ -861,6 +889,19 @@ class ChatSession:
     async def get_all_messages(self) -> list:
         """Return all chat-visible messages for this session."""
         return await self.assistant.get_all_messages(self.graph_config)
+
+    async def get_contexts(self, message_id: str | None = None) -> list[Document]:
+        """
+        Return retrieved Documents for this session.
+
+        Args:
+            message_id (str | None): When provided, returns only the documents
+                retrieved for that specific AI message. When omitted, returns
+                the deduplicated union across all conversation turns.
+        """
+        return await self.assistant.get_context(
+            self.graph_config, message_id=message_id
+        )
 
     async def get_sources_per_message(self) -> dict[str, list[AnyUrl]]:
         """

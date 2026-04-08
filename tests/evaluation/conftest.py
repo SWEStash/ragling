@@ -6,16 +6,16 @@ the stable "rag_eval" collection seeded by scripts/seed_eval_database.py.
 No seeding or teardown happens here.
 
 Prerequisites:
-    make generate-samples      # once
-    make seed-eval-db          # once (or when content changes)
-    make generate-eval-data    # once (or when corpus changes)
-    make run-eval              # this suite
+    make generate-samples         # once
+    make seed-eval-db             # once (or when content changes)
+    make generate-eval-data       # once (or when corpus changes) — single-turn
+    make generate-multiturn-data  # once (or when corpus changes) — multi-turn
+    make run-eval                 # runs single-turn + multi-turn together
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -36,13 +36,18 @@ _MULTITURN_PATH = (
 
 
 def _has_real_credentials() -> bool:
-    key = os.environ.get("AI_SERVICE_API_KEY", "")
+    from rag_api.config import Settings
+
+    key = str(Settings().AI_SERVICE_API_KEY or "")
     return bool(key) and key != "test-key"
 
 
 def _has_real_langfuse() -> bool:
-    pub = os.environ.get("LANGFUSE_PUBLIC_KEY", "")
-    sec = os.environ.get("LANGFUSE_SECRET_KEY", "")
+    from rag_api.config import Settings
+
+    s = Settings()
+    pub = str(s.LANGFUSE_PUBLIC_KEY or "")
+    sec = str(s.LANGFUSE_SECRET_KEY or "")
     return (
         bool(pub)
         and pub != "test-public-key"
@@ -153,16 +158,34 @@ def eval_embedding_model(eval_settings):
 
 @pytest.fixture(scope="session")
 def eval_chat_model(eval_settings):
+    # max_tokens explicit + streaming off: avoids LLMDidNotFinishException from
+    # Ragas metrics (notably answer_relevancy) on Azure OpenAI deployments where
+    # max_tokens=None defaults to a low cap and streaming truncates mid-response.
     return ChatOpenAI(
         base_url=eval_settings.AI_SERVICE_ENDPOINT,
         api_key=eval_settings.AI_SERVICE_API_KEY,
         model=eval_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
         temperature=0,
-        max_tokens=None,
-        timeout=None,
+        max_tokens=2048,
+        timeout=60,
         max_retries=2,
-        streaming=True,
+        streaming=False,
     )
+
+
+def aggregate_score(result, metric_name: str) -> float:
+    """Extract a scalar mean score from a Ragas EvaluationResult.
+
+    In current Ragas, ``result[metric_name]`` returns the per-row list, not a
+    float — this helper returns the mean over non-null rows.
+    """
+    df = result.to_pandas()
+    if metric_name not in df.columns:
+        return 0.0
+    series = df[metric_name].dropna()
+    if series.empty:
+        return 0.0
+    return float(series.mean())
 
 
 # ---------------------------------------------------------------------------
@@ -183,18 +206,45 @@ async def eval_vector_store(eval_pg_engine, eval_embedding_model, eval_manifest)
 
 @pytest.fixture(scope="session")
 def eval_assistant(
-    eval_vector_store, eval_chat_model, eval_db_session_factory, eval_settings
+    eval_vector_store,
+    eval_chat_model,
+    eval_db_session_factory,
+    eval_settings,
+    eval_langfuse_client,
 ):
+    """
+    RAGAssistant configured to mirror production (rag_api/dependencies.py::lifespan).
+
+    Mirrors all params prod passes so eval measures the same system that ships:
+    Langfuse-managed prompt, message window, assistant name, etc.
+
+    Intentional omissions:
+        - checkpointer: keep default MemorySaver. Eval threads are ephemeral
+          per test; no PG checkpoint pollution.
+        - store: leave None. Eval has no user identity, so load_memories
+          short-circuits to empty user_memory_context — same as an
+          unauthenticated invoke would do in prod.
+    """
+    from langfuse.langchain import CallbackHandler
+
     from rag_api.services.chat import RAGAssistant
+
+    lf_client = eval_langfuse_client["client"] if eval_langfuse_client else None
+    callback_handler = CallbackHandler() if eval_langfuse_client else None
 
     return RAGAssistant(
         vector_store=eval_vector_store,
         chat_model=eval_chat_model,
         db_session_factory=eval_db_session_factory,
+        callback_handler=callback_handler,
         score_threshold=eval_settings.RAG_THRESHOLD_SCORE,
-        final_k=eval_settings.RAG_FINAL_K,
+        assistant_name=eval_settings.RAG_ASSISTANT_NAME,
         retrieval_k=eval_settings.RAG_RETRIEVAL_K,
         bm25_min_score=eval_settings.RAG_BM25_MIN_SCORE,
+        final_k=eval_settings.RAG_FINAL_K,
+        langfuse_client=lf_client,
+        generate_prompt_name=eval_settings.RAG_GENERATE_PROMPT_NAME,
+        message_window=eval_settings.CONVERSATION_MESSAGE_WINDOW,
     )
 
 
@@ -227,17 +277,42 @@ def eval_dataset() -> list[dict]:
 
 @pytest.fixture(scope="session")
 def eval_langfuse_client(eval_settings):
-    """Real Langfuse client for logging evaluation experiment runs, or None."""
+    """Langfuse handle for the evaluation run.
+
+    Returns a dict ``{"client", "trace_id", "run_name"}`` or ``None``.
+
+    The trace id is minted via ``Langfuse.create_trace_id()`` (a pure helper)
+    rather than ``start_as_current_span`` — the latter sets a current OTEL
+    span at session-fixture scope, and subsequent per-question CallbackHandler
+    invocations inherit it via contextvars, causing every eval question to
+    nest under the same trace. ``create_score`` only needs a valid trace_id;
+    no parent span is required.
+    """
     if not _has_real_langfuse():
         return None
     try:
+        from datetime import datetime, timezone
+
         from langfuse import Langfuse
 
-        return Langfuse(
+        # environment="eval" isolates evaluation runs in the Langfuse UI from
+        # dev / prod / e2e traffic. Built before eval_assistant constructs its
+        # CallbackHandler, so the handler inherits this environment via
+        # langfuse.get_client() (zero-arg lookup against the resource manager).
+        client = Langfuse(
             public_key=eval_settings.LANGFUSE_PUBLIC_KEY,
             secret_key=eval_settings.LANGFUSE_SECRET_KEY,
             host=str(eval_settings.LANGFUSE_HOST),
+            environment="eval",
         )
+        run_name = f"eval-run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        trace_id = Langfuse.create_trace_id(seed=run_name)
+        return {
+            "client": client,
+            "trace_id": trace_id,
+            "session_id": run_name,
+            "run_name": run_name,
+        }
     except Exception:
         return None
 
@@ -270,18 +345,30 @@ def mt_dataset() -> list[dict]:
 
 
 async def replay_conversation(
-    assistant, conversation: dict
+    assistant, conversation: dict, langfuse_handle: dict | None = None
 ) -> dict:
-    """Replay a multi-turn conversation through the real RAGAssistant.
+    """Replay a multi-turn conversation through ChatSession (the prod code path).
 
-    Returns a dict with per-turn responses, contexts, and the full message history.
+    Driving the conversation through ChatSession (rather than calling
+    RAGAssistant.invoke directly) ensures eval exercises the same composition
+    as a real HTTP request and inherits its Langfuse callback wiring for free.
+
+    When ``langfuse_handle`` is provided, the ChatSession is built with that
+    handle's ``session_id`` so all per-turn traces group under one Langfuse
+    Session in the UI.
     """
     from uuid import uuid4
 
-    from langchain_core.messages import AIMessage
+    from rag_api.services.chat import ChatSession
 
-    thread_id = str(uuid4())
-    config = {"configurable": {"thread_id": thread_id}}
+    session_id = (
+        langfuse_handle.get("session_id") if langfuse_handle is not None else None
+    )
+    chat_session = ChatSession(
+        assistant=assistant,
+        thread_id=str(uuid4()),
+        langfuse_session_id=session_id,
+    )
 
     turns_data = []
     for turn in conversation.get("turns", []):
@@ -290,7 +377,7 @@ async def replay_conversation(
             continue
 
         try:
-            state = await assistant.invoke(user_message, config=config)
+            last_message, _sources, _trace_id = await chat_session.ask(user_message)
         except Exception as exc:
             turns_data.append(
                 {
@@ -306,25 +393,14 @@ async def replay_conversation(
             )
             continue
 
-        messages = state.get("messages", [])
-        ai_msgs = [m for m in messages if isinstance(m, AIMessage)]
-        answer = ai_msgs[-1].content if ai_msgs else ""
-
-        # Collect retrieved contexts for this turn
-        context_index = state.get("context_index", {})
-        contexts: list[str] = []
-        if ai_msgs:
-            last_id = ai_msgs[-1].id
-            docs = context_index.get(last_id, [])
-            for doc in docs:
-                if doc.page_content:
-                    contexts.append(doc.page_content)
+        docs = await chat_session.get_contexts(message_id=last_message.id)
+        contexts = [d.page_content for d in docs if d.page_content]
 
         turns_data.append(
             {
                 "turn_number": turn.get("turn_number", 0),
                 "user_message": user_message,
-                "answer": str(answer),
+                "answer": str(last_message.content),
                 "contexts": contexts,
                 "error": None,
                 "reference_answer": turn.get("reference_answer", ""),

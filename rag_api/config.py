@@ -90,6 +90,15 @@ class Settings(BaseSettings):
     LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
     LANGFUSE_SECRET_KEY: Optional[str] = Field(None)
     LANGFUSE_HOST: Optional[str] = Field(None)
+    # Optional override for the Langfuse environment tag. When unset, falls
+    # back to ENV ("production" / "development"). Used to separate dev / prod /
+    # e2e / eval traffic in the Langfuse UI.
+    LANGFUSE_TRACING_ENVIRONMENT: Optional[str] = Field(None)
+
+    @computed_field
+    @property
+    def LANGFUSE_ENVIRONMENT(self) -> str:
+        return self.LANGFUSE_TRACING_ENVIRONMENT or self.ENV
     # CMS config
     CMS_URL: str
     CMS_API_TOKEN: str

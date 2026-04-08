@@ -22,7 +22,8 @@ import logging
 from datetime import datetime, timezone
 
 import pytest
-from langchain_core.messages import AIMessage
+
+from tests.evaluation.conftest import aggregate_score
 
 logger = logging.getLogger(__name__)
 
@@ -44,45 +45,46 @@ _CRITICAL_FLOOR = 0.30
 # ---------------------------------------------------------------------------
 
 
-async def _run_assistant(assistant, question: str) -> tuple[str, list[str]]:
+async def _run_assistant(
+    assistant, question: str, langfuse_handle: dict | None = None
+) -> tuple[str, list[str], str | None]:
     """
-    Invoke the RAGAssistant for a single question.
+    Run a single question through ChatSession (the prod code path).
 
     Returns:
-        (answer_text, retrieved_context_strings)
+        (answer_text, retrieved_context_strings, per_question_trace_id)
     """
-    from uuid import uuid4
+    from rag_api.services.chat import ChatSession
 
-    config = {"configurable": {"thread_id": str(uuid4())}}
-    state = await assistant.invoke(question, config=config)
+    session_id = (
+        langfuse_handle.get("session_id") if langfuse_handle is not None else None
+    )
+    chat_session = ChatSession(
+        assistant=assistant,
+        langfuse_session_id=session_id,
+    )
 
-    messages = state.get("messages", [])
-    ai_msgs = [m for m in messages if isinstance(m, AIMessage)]
-    answer = ai_msgs[-1].content if ai_msgs else ""
+    last_message, _sources, trace_id = await chat_session.ask(question)
+    docs = await chat_session.get_contexts(message_id=last_message.id)
+    contexts = [d.page_content for d in docs if d.page_content]
 
-    context_index = state.get("context_index", {})
-    contexts: list[str] = []
-    for docs in context_index.values():
-        for doc in docs:
-            if doc.page_content:
-                contexts.append(doc.page_content)
-
-    return str(answer), contexts
+    return str(last_message.content), contexts, trace_id
 
 
 async def _collect_responses(
-    assistant, pairs: list[dict], max_pairs: int = 30
-) -> tuple[list[str], list[str], list[list[str]], list[str]]:
+    assistant,
+    pairs: list[dict],
+    max_pairs: int = 30,
+    langfuse_handle: dict | None = None,
+) -> tuple[list[str], list[str], list[list[str]], list[str], list[str | None]]:
     """
     Run the assistant against the eval dataset and collect responses.
 
-    Uses at most `max_pairs` pairs to keep eval cost reasonable.
-
     Returns:
-        (questions, answers, contexts_per_question, ground_truths)
+        (questions, answers, contexts_per_question, ground_truths, trace_ids)
     """
     sample = pairs[:max_pairs]
-    questions, answers, contexts_list, ground_truths = [], [], [], []
+    questions, answers, contexts_list, ground_truths, trace_ids = [], [], [], [], []
 
     for pair in sample:
         question = pair.get("question", "")
@@ -90,11 +92,14 @@ async def _collect_responses(
         if not question or not reference:
             continue
         try:
-            answer, contexts = await _run_assistant(assistant, question)
+            answer, contexts, trace_id = await _run_assistant(
+                assistant, question, langfuse_handle=langfuse_handle
+            )
             questions.append(question)
             answers.append(answer)
             contexts_list.append(contexts if contexts else [""])
             ground_truths.append(reference)
+            trace_ids.append(trace_id)
             logger.debug(
                 "Q: %s | A (len=%d) | C count=%d",
                 question[:60],
@@ -106,7 +111,7 @@ async def _collect_responses(
                 "Failed to run assistant for question '%s': %s", question[:60], exc
             )
 
-    return questions, answers, contexts_list, ground_truths
+    return questions, answers, contexts_list, ground_truths, trace_ids
 
 
 def _build_ragas_dataset(
@@ -155,22 +160,62 @@ def _log_score_distribution(metric_name: str, df, column: str) -> None:
             logger.warning("  %.3f — %s", row[column], q)
 
 
+def _log_per_question_scores(
+    langfuse_handle,
+    df,
+    column: str,
+    trace_ids: list[str | None],
+) -> None:
+    """Attach one Langfuse score per question, on its own trace.
+
+    Lets you click into a specific question's trace in the UI and see exactly
+    which metric value it earned — invaluable for debugging quality regressions.
+    """
+    if langfuse_handle is None:
+        return
+    client = langfuse_handle["client"]
+    try:
+        for row_idx, value in enumerate(df[column].tolist()):
+            if row_idx >= len(trace_ids):
+                break
+            trace_id = trace_ids[row_idx]
+            if trace_id is None or value is None:
+                continue
+            try:
+                fvalue = float(value)
+            except (TypeError, ValueError):
+                continue
+            client.create_score(
+                trace_id=trace_id,
+                name=f"ragas_{column}",
+                value=fvalue,
+            )
+        client.flush()
+    except Exception as exc:
+        logger.warning("Failed to log per-question scores for %s: %s", column, exc)
+
+
 def _log_experiment_to_langfuse(
-    langfuse_client,
+    langfuse_handle,
     scores: dict,
     run_name: str,
 ) -> None:
-    """Log evaluation scores as a Langfuse dataset run (optional)."""
-    if langfuse_client is None:
+    """Log evaluation scores to Langfuse, attached to the eval run trace."""
+    if langfuse_handle is None:
         return
+    client = langfuse_handle["client"]
+    trace_id = langfuse_handle["trace_id"]
     try:
         for metric_name, value in scores.items():
-            langfuse_client.create_score(
+            if value is None:
+                continue
+            client.create_score(
+                trace_id=trace_id,
                 name=f"ragas_{metric_name}",
-                value=float(value) if value is not None else 0.0,
+                value=float(value),
                 comment=f"Ragas evaluation run: {run_name}",
             )
-        langfuse_client.flush()
+        client.flush()
         logger.info("Langfuse experiment run logged: %s", run_name)
     except Exception as exc:
         logger.warning("Failed to log to Langfuse: %s", exc)
@@ -186,13 +231,22 @@ class TestRagasQuality:
     """Ragas quality gate tests — all run against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def responses(self, eval_assistant, eval_dataset):
+    async def responses(self, eval_assistant, eval_dataset, eval_langfuse_client):
         """
         Collect assistant responses for all eval pairs once per test class.
         Shared across individual metric tests to avoid redundant API calls.
         """
-        questions, answers, contexts, ground_truths = await _collect_responses(
-            eval_assistant, eval_dataset, max_pairs=30
+        (
+            questions,
+            answers,
+            contexts,
+            ground_truths,
+            trace_ids,
+        ) = await _collect_responses(
+            eval_assistant,
+            eval_dataset,
+            max_pairs=30,
+            langfuse_handle=eval_langfuse_client,
         )
         assert len(questions) >= 5, (
             f"Only {len(questions)} successful responses collected (minimum 5 required) — "
@@ -203,6 +257,7 @@ class TestRagasQuality:
             "answers": answers,
             "contexts": contexts,
             "ground_truths": ground_truths,
+            "trace_ids": trace_ids,
         }
 
     async def test_faithfulness_above_threshold(
@@ -225,12 +280,18 @@ class TestRagasQuality:
             responses["ground_truths"],
         )
         result = evaluate(dataset, metrics=[faithfulness])
-        score = result["faithfulness"]
+        score = aggregate_score(result, "faithfulness")
         logger.info(
             "Faithfulness: %.3f (threshold=%.2f)", score, _FAITHFULNESS_THRESHOLD
         )
 
         _log_score_distribution("Faithfulness", result.to_pandas(), "faithfulness")
+        _log_per_question_scores(
+            eval_langfuse_client,
+            result.to_pandas(),
+            "faithfulness",
+            responses["trace_ids"],
+        )
 
         _log_experiment_to_langfuse(
             eval_langfuse_client,
@@ -265,7 +326,7 @@ class TestRagasQuality:
             responses["ground_truths"],
         )
         result = evaluate(dataset, metrics=[answer_relevancy])
-        score = result["answer_relevancy"]
+        score = aggregate_score(result, "answer_relevancy")
         logger.info(
             "Answer Relevancy: %.3f (threshold=%.2f)",
             score,
@@ -274,6 +335,12 @@ class TestRagasQuality:
 
         _log_score_distribution(
             "Answer Relevancy", result.to_pandas(), "answer_relevancy"
+        )
+        _log_per_question_scores(
+            eval_langfuse_client,
+            result.to_pandas(),
+            "answer_relevancy",
+            responses["trace_ids"],
         )
 
         _log_experiment_to_langfuse(
@@ -307,12 +374,18 @@ class TestRagasQuality:
             responses["ground_truths"],
         )
         result = evaluate(dataset, metrics=[context_recall])
-        score = result["context_recall"]
+        score = aggregate_score(result, "context_recall")
         logger.info(
             "Context Recall: %.3f (threshold=%.2f)", score, _CONTEXT_RECALL_THRESHOLD
         )
 
         _log_score_distribution("Context Recall", result.to_pandas(), "context_recall")
+        _log_per_question_scores(
+            eval_langfuse_client,
+            result.to_pandas(),
+            "context_recall",
+            responses["trace_ids"],
+        )
 
         _log_experiment_to_langfuse(
             eval_langfuse_client,
@@ -346,7 +419,7 @@ class TestRagasQuality:
             responses["ground_truths"],
         )
         result = evaluate(dataset, metrics=[context_precision])
-        score = result["context_precision"]
+        score = aggregate_score(result, "context_precision")
         logger.info(
             "Context Precision: %.3f (threshold=%.2f)",
             score,
@@ -355,6 +428,12 @@ class TestRagasQuality:
 
         _log_score_distribution(
             "Context Precision", result.to_pandas(), "context_precision"
+        )
+        _log_per_question_scores(
+            eval_langfuse_client,
+            result.to_pandas(),
+            "context_precision",
+            responses["trace_ids"],
         )
 
         _log_experiment_to_langfuse(
@@ -369,7 +448,11 @@ class TestRagasQuality:
         )
 
     async def test_answer_correctness_above_threshold(
-        self, responses, eval_chat_model, eval_langfuse_client
+        self,
+        responses,
+        eval_chat_model,
+        eval_embedding_model,
+        eval_langfuse_client,
     ):
         """
         Answer Correctness: does the answer match the ground truth?
@@ -377,6 +460,7 @@ class TestRagasQuality:
         Threshold: mean >= 0.50
         """
         from ragas import evaluate
+        from ragas.embeddings import LangchainEmbeddingsWrapper
         from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import answer_correctness
 
@@ -388,8 +472,15 @@ class TestRagasQuality:
             responses["contexts"],
             responses["ground_truths"],
         )
-        result = evaluate(dataset, metrics=[answer_correctness])
-        score = result["answer_correctness"]
+        # Pass embeddings explicitly so Ragas does not fall back to its
+        # default OpenAIEmbeddings() factory (which requires OPENAI_API_KEY,
+        # not present in our Azure-OpenAI setup).
+        result = evaluate(
+            dataset,
+            metrics=[answer_correctness],
+            embeddings=LangchainEmbeddingsWrapper(eval_embedding_model),
+        )
+        score = aggregate_score(result, "answer_correctness")
         logger.info(
             "Answer Correctness: %.3f (threshold=%.2f)",
             score,
@@ -398,6 +489,12 @@ class TestRagasQuality:
 
         _log_score_distribution(
             "Answer Correctness", result.to_pandas(), "answer_correctness"
+        )
+        _log_per_question_scores(
+            eval_langfuse_client,
+            result.to_pandas(),
+            "answer_correctness",
+            responses["trace_ids"],
         )
 
         _log_experiment_to_langfuse(

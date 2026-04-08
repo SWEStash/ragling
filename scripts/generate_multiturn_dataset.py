@@ -38,6 +38,24 @@ sys.path.insert(0, str(REPO_ROOT))
 logger = logging.getLogger(__name__)
 
 
+def _normalize(text: str) -> str:
+    """Collapse whitespace and strip leading/trailing ellipses for fuzzy verbatim matching."""
+    return " ".join(text.replace("…", "").strip(" .").split())
+
+
+def _context_in_corpus(
+    ctx: str, topics: list[str], corpus: dict[str, dict[str, str]]
+) -> bool:
+    """True if ctx (after normalization) is a substring of any expected topic's text."""
+    norm_ctx = _normalize(ctx)
+    if not norm_ctx:
+        return False
+    for topic in topics:
+        if topic in corpus and norm_ctx in _normalize(corpus[topic]["text"]):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
@@ -417,8 +435,13 @@ RULES:
 - The reference_answer must be factually grounded in the provided corpus \
 excerpts — do not invent information not present in the texts.
 - reference_contexts must contain EXACT substrings (verbatim quotes) from \
-the corpus texts that support the reference answer. Each context should be \
-50-200 characters long.
+the corpus texts that support the reference answer. Copy a contiguous span \
+of 50-200 characters CHARACTER-FOR-CHARACTER from the provided corpus excerpt.
+- Do NOT use ellipses (...). Do NOT paraphrase, summarize, translate, or \
+join non-adjacent spans. The quote must appear verbatim in the excerpt — \
+including punctuation, accents, and capitalization.
+- If you cannot find a suitable verbatim span, return an empty list rather \
+than inventing one.
 - The reference_answer should be comprehensive but concise (2-4 sentences).
 - Follow the conversation plan's user_intent for this turn.
 - If this turn has coreference_targets, the user_message MUST use the \
@@ -466,7 +489,7 @@ async def _generate_turn(
         if topic in corpus:
             data = corpus[topic]
             excerpts_parts.append(
-                f"--- {data['title']} ({topic}) ---\n{data['text'][:1500]}"
+                f"--- {data['title']} ({topic}) ---\n{data['text']}"
             )
 
     # Build prior dialogue string
@@ -491,15 +514,46 @@ async def _generate_turn(
         prior_dialogue="\n".join(dialogue_parts) or "No prior dialogue (this is the first turn).",
     )
 
-    response = await chat_model.ainvoke(
-        [SystemMessage(content=_TURN_SYSTEM_PROMPT), HumanMessage(content=user_msg)]
-    )
+    messages = [SystemMessage(content=_TURN_SYSTEM_PROMPT), HumanMessage(content=user_msg)]
+    response = await chat_model.ainvoke(messages)
+
+    def _parse(resp_content: str) -> dict | None:
+        c = resp_content.strip()
+        if c.startswith("```"):
+            c = c.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        try:
+            return json.loads(c)
+        except json.JSONDecodeError:
+            return None
 
     try:
-        content = response.content.strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-        turn_data = json.loads(content)
+        turn_data = _parse(response.content)
+        if turn_data is None:
+            raise json.JSONDecodeError("parse failed", response.content, 0)
+
+        # Verbatim retry: if any context isn't in corpus, re-prompt once.
+        from langchain_core.messages import AIMessage
+
+        contexts = turn_data.get("reference_contexts", []) or []
+        bad = [c for c in contexts if not _context_in_corpus(c, turn_plan.expected_topics, corpus)]
+        if bad:
+            retry_msg = (
+                "The following reference_contexts were NOT found verbatim in the "
+                "corpus excerpt:\n"
+                + "\n".join(f"  - {b!r}" for b in bad)
+                + "\n\nReplace them with contiguous 50-200 character spans copied "
+                "CHARACTER-FOR-CHARACTER from the corpus excerpt above. No ellipses, "
+                "no paraphrasing. If you cannot find a suitable verbatim span for a "
+                "given claim, omit it (return an empty list if none qualify). "
+                "Respond with ONLY the corrected JSON object."
+            )
+            retry_response = await chat_model.ainvoke(
+                messages
+                + [AIMessage(content=response.content), HumanMessage(content=retry_msg)]
+            )
+            retried = _parse(retry_response.content)
+            if retried is not None:
+                turn_data = retried
 
         return GeneratedTurn(
             turn_number=turn_plan.turn_number,
@@ -542,22 +596,12 @@ def _validate_conversation(
             )
         validated_contexts = []
         for ctx in turn.reference_contexts:
-            # Check if context appears as a substring in any expected topic's text
-            found = False
-            for topic in turn.reference_topics:
-                if topic in corpus:
-                    corpus_text = corpus[topic]["text"]
-                    if ctx in corpus_text:
-                        found = True
-                        break
-            if found:
+            if _context_in_corpus(ctx, turn.reference_topics, corpus):
                 validated_contexts.append(ctx)
             else:
-                # Keep it but warn — LLM may paraphrase slightly
-                validated_contexts.append(ctx)
                 warnings.append(
                     f"  Conv {conv.conversation_id} turn {turn.turn_number}: "
-                    f"context not found verbatim in corpus: "
+                    f"dropped non-verbatim context: "
                     f'"{ctx[:60]}..."'
                 )
         turn.reference_contexts = validated_contexts
@@ -711,18 +755,15 @@ def main() -> None:
     for pattern, count in sorted(patterns_count.items()):
         print(f"  {pattern}: {count} conversations")
 
-    # Count validation warnings
-    all_warnings = []
-    for c in conversations:
-        all_warnings.extend(_validate_conversation(c, corpus))
-    if all_warnings:
-        print(f"\n{len(all_warnings)} validation warnings (contexts not verbatim in corpus).")
-        print("Review the dataset and edit reference_contexts if needed.")
+    # Report dropped-context stats (validation already ran in _generate_all)
+    empty_turns = sum(1 for c in conversations for t in c.turns if not t.reference_contexts)
+    if empty_turns:
+        print(f"\n{empty_turns} turn(s) ended with empty reference_contexts after verbatim filtering.")
 
     print("\nNext steps:")
     print("  1. Review and curate the conversations")
     print("  2. Commit tests/fixtures/eval_multiturn_dataset.json")
-    print("  3. Run: make run-eval-multiturn")
+    print("  3. Run: make run-eval")
 
 
 if __name__ == "__main__":

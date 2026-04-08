@@ -96,10 +96,17 @@ async def lifespan(app: FastAPI):
         and settings.LANGFUSE_SECRET_KEY
         and settings.LANGFUSE_HOST
     ):
+        # Must be created BEFORE any LangfuseCallbackHandler() is instantiated.
+        # CallbackHandler resolves its client through langfuse.get_client(),
+        # which inherits `environment` from the first Langfuse(...) registered
+        # in the process-wide resource manager. Constructing the client here at
+        # lifespan startup guarantees per-request handlers minted in
+        # rag_api/services/chat.py inherit the correct environment tag.
         langfuse_client = Langfuse(
             public_key=settings.LANGFUSE_PUBLIC_KEY,
             secret_key=settings.LANGFUSE_SECRET_KEY,
             host=settings.LANGFUSE_HOST,
+            environment=settings.LANGFUSE_ENVIRONMENT,
         )
         callback_handler = CallbackHandler()
     else:

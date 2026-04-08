@@ -397,11 +397,20 @@ make generate-samples
 # 2. Seed the evaluation database (one-time, or when content changes)
 make seed-eval-db
 
-# 3. Generate synthetic Q&A pairs with Ragas (one-time, ~$2 in LLM costs)
+# 3. Generate single-turn synthetic Q&A pairs with Ragas (one-time, ~$2 in LLM costs)
 make generate-eval-data
 
-# 4. Run quality gate tests (faithfulness >= 0.70, relevancy >= 0.65, recall >= 0.60)
+# 4. Generate multi-turn synthetic conversations (one-time, ~$0.50 in LLM costs)
+make generate-multiturn-data
+
+# 5. Run quality gate tests — runs single-turn AND multi-turn suites together
 make run-eval
+```
+
+Or run steps 1–4 in one shot via the convenience target:
+
+```bash
+make eval-prepare && make run-eval
 ```
 
 **Cleanup / re-seeding:**
@@ -416,16 +425,6 @@ make seed-eval-db-clean
 ```bash
 # Upload the silver dataset to Langfuse as a golden dataset for manual review
 make upload-eval-langfuse
-```
-
-**Multi-turn conversation evaluation:**
-
-```bash
-# 5. Generate synthetic multi-turn conversations (~$0.50 in LLM costs)
-make generate-multiturn-data
-
-# 6. Run multi-turn quality gate tests (topic adherence, coherence, context carryover)
-make run-eval-multiturn
 ```
 
 See [docs/evaluation.md](docs/evaluation.md) for the full evaluation strategy, architecture decisions, and production feedback loop.
