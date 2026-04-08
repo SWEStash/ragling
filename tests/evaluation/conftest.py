@@ -344,31 +344,18 @@ def mt_dataset() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-async def replay_conversation(
-    assistant, conversation: dict, langfuse_handle: dict | None = None
-) -> dict:
+async def replay_conversation(assistant, conversation: dict) -> dict:
     """Replay a multi-turn conversation through ChatSession (the prod code path).
 
     Driving the conversation through ChatSession (rather than calling
     RAGAssistant.invoke directly) ensures eval exercises the same composition
     as a real HTTP request and inherits its Langfuse callback wiring for free.
-
-    When ``langfuse_handle`` is provided, the ChatSession is built with that
-    handle's ``session_id`` so all per-turn traces group under one Langfuse
-    Session in the UI.
     """
     from uuid import uuid4
 
     from rag_api.services.chat import ChatSession
 
-    session_id = (
-        langfuse_handle.get("session_id") if langfuse_handle is not None else None
-    )
-    chat_session = ChatSession(
-        assistant=assistant,
-        thread_id=str(uuid4()),
-        langfuse_session_id=session_id,
-    )
+    chat_session = ChatSession(assistant=assistant, thread_id=str(uuid4()))
 
     turns_data = []
     for turn in conversation.get("turns", []):

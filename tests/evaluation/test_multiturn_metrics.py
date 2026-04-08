@@ -131,7 +131,7 @@ class TestMultiTurnQuality:
     """Multi-turn quality gate tests against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def mt_responses(self, eval_assistant, mt_dataset, eval_langfuse_client):
+    async def mt_responses(self, eval_assistant, mt_dataset):
         """
         Replay all multi-turn conversations once per test class.
         Returns a list of replayed conversation dicts.
@@ -150,9 +150,7 @@ class TestMultiTurnQuality:
                 len(conv.get("turns", [])),
             )
             try:
-                result = await replay_conversation(
-                    eval_assistant, conv, langfuse_handle=eval_langfuse_client
-                )
+                result = await replay_conversation(eval_assistant, conv)
                 successful_turns = [t for t in result["turns"] if not t.get("error")]
                 if successful_turns:
                     replayed.append(result)

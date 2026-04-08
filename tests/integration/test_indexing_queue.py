@@ -106,9 +106,7 @@ class TestClaimNextJob:
         # (other tests may have left rows, but they should be non-pending
         # after claiming; if queue is fully empty, this is trivially true)
         # Insert a completed job to ensure non-pending rows are skipped
-        completed = _make_queue_row(
-            f"{_IDX_PREFIX}claim-done-003", status="completed"
-        )
+        completed = _make_queue_row(f"{_IDX_PREFIX}claim-done-003", status="completed")
         await _insert_job(indexing_db_session, completed)
         cleanup_queue.append(completed.id)
 
@@ -120,7 +118,12 @@ class TestClaimNextJob:
             cleanup_queue.append(claimed.id)
 
     async def test_claim_skips_locked_jobs(
-        self, indexing_db_session, indexing_vector_store, settings, pg_async_engine, cleanup_queue
+        self,
+        indexing_db_session,
+        indexing_vector_store,
+        settings,
+        pg_async_engine,
+        cleanup_queue,
     ):
         """Two concurrent claims on the same pending jobs should each get a different job."""
         from rag_api.services.indexing import IndexingService
@@ -135,8 +138,12 @@ class TestClaimNextJob:
         factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
 
         async with factory() as session1, factory() as session2:
-            svc1 = IndexingService(db=session1, vector_store=indexing_vector_store, settings=settings)
-            svc2 = IndexingService(db=session2, vector_store=indexing_vector_store, settings=settings)
+            svc1 = IndexingService(
+                db=session1, vector_store=indexing_vector_store, settings=settings
+            )
+            svc2 = IndexingService(
+                db=session2, vector_store=indexing_vector_store, settings=settings
+            )
 
             claimed1 = await svc1.claim_next_job()
             claimed2 = await svc2.claim_next_job()
@@ -168,7 +175,7 @@ class TestRetryJobIntegration:
         await _insert_job(indexing_db_session, job)
         cleanup_queue.append(job.id)
 
-        result = await retry_job(job_id=job.id, db=indexing_db_session, _=None)
+        await retry_job(job_id=job.id, db=indexing_db_session, _=None)
 
         # Re-fetch to verify DB state
         row = await indexing_db_session.execute(
@@ -194,7 +201,9 @@ class TestRetryJobIntegration:
         refreshed = row.scalar_one()
         assert refreshed.status == "pending"
 
-    async def test_retry_completed_returns_409(self, indexing_db_session, cleanup_queue):
+    async def test_retry_completed_returns_409(
+        self, indexing_db_session, cleanup_queue
+    ):
         from rag_api.routers.indexing import retry_job
 
         job = _make_queue_row(f"{_IDX_PREFIX}retry-done-003", status="completed")
@@ -221,9 +230,7 @@ class TestRetryJobIntegration:
 class TestListQueueIntegration:
     """list_queue() router function against real PostgreSQL."""
 
-    async def test_list_returns_inserted_jobs(
-        self, indexing_db_session, cleanup_queue
-    ):
+    async def test_list_returns_inserted_jobs(self, indexing_db_session, cleanup_queue):
         from rag_api.routers.indexing import list_queue
 
         ids = []
@@ -266,9 +273,7 @@ class TestListQueueIntegration:
         mid = _make_queue_row(
             f"{_IDX_PREFIX}list-mid", created_at=now - timedelta(hours=1)
         )
-        new = _make_queue_row(
-            f"{_IDX_PREFIX}list-new", created_at=now
-        )
+        new = _make_queue_row(f"{_IDX_PREFIX}list-new", created_at=now)
         for job in [old, mid, new]:
             await _insert_job(indexing_db_session, job)
             cleanup_queue.append(job.id)

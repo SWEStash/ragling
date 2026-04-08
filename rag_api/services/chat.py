@@ -760,7 +760,6 @@ class ChatSession:
         thread_id: str = None,
         title: Optional[str] = None,
         user_id: Optional[str] = None,
-        langfuse_session_id: Optional[str] = None,
     ):
         """
         Initialize the ChatSession.
@@ -770,15 +769,11 @@ class ChatSession:
             thread_id (str, optional): The thread ID for the session. Defaults to None.
             title (str, optional): The conversation title. Defaults to None.
             user_id (str, optional): The user ID for cross-conversation memory. Defaults to None.
-            langfuse_session_id (str, optional): Override for the Langfuse session id used to
-                group traces. Defaults to ``thread_id``. Eval suites pass a shared run name so
-                all per-question/per-turn traces appear together in the Langfuse Sessions tab.
         """
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
         self.title = title
         self.user_id = user_id
-        self.langfuse_session_id = langfuse_session_id
         self._set_graph_config()
 
     def _set_graph_config(self):
@@ -791,9 +786,10 @@ class ChatSession:
         self.graph_config = {"configurable": configurable}
         self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
-            self.graph_config["metadata"] = {
-                "langfuse_session_id": self.langfuse_session_id or self.thread_id,
-            }
+            metadata = {"langfuse_session_id": self.thread_id}
+            if self.user_id is not None:
+                metadata["langfuse_user_id"] = self.user_id
+            self.graph_config["metadata"] = metadata
 
     async def ask(
         self, message: str, run_id: Optional[str] = None

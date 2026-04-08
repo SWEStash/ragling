@@ -45,9 +45,7 @@ _CRITICAL_FLOOR = 0.30
 # ---------------------------------------------------------------------------
 
 
-async def _run_assistant(
-    assistant, question: str, langfuse_handle: dict | None = None
-) -> tuple[str, list[str], str | None]:
+async def _run_assistant(assistant, question: str) -> tuple[str, list[str], str | None]:
     """
     Run a single question through ChatSession (the prod code path).
 
@@ -56,13 +54,7 @@ async def _run_assistant(
     """
     from rag_api.services.chat import ChatSession
 
-    session_id = (
-        langfuse_handle.get("session_id") if langfuse_handle is not None else None
-    )
-    chat_session = ChatSession(
-        assistant=assistant,
-        langfuse_session_id=session_id,
-    )
+    chat_session = ChatSession(assistant=assistant)
 
     last_message, _sources, trace_id = await chat_session.ask(question)
     docs = await chat_session.get_contexts(message_id=last_message.id)
@@ -75,7 +67,6 @@ async def _collect_responses(
     assistant,
     pairs: list[dict],
     max_pairs: int = 30,
-    langfuse_handle: dict | None = None,
 ) -> tuple[list[str], list[str], list[list[str]], list[str], list[str | None]]:
     """
     Run the assistant against the eval dataset and collect responses.
@@ -92,9 +83,7 @@ async def _collect_responses(
         if not question or not reference:
             continue
         try:
-            answer, contexts, trace_id = await _run_assistant(
-                assistant, question, langfuse_handle=langfuse_handle
-            )
+            answer, contexts, trace_id = await _run_assistant(assistant, question)
             questions.append(question)
             answers.append(answer)
             contexts_list.append(contexts if contexts else [""])
@@ -231,7 +220,7 @@ class TestRagasQuality:
     """Ragas quality gate tests — all run against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def responses(self, eval_assistant, eval_dataset, eval_langfuse_client):
+    async def responses(self, eval_assistant, eval_dataset):
         """
         Collect assistant responses for all eval pairs once per test class.
         Shared across individual metric tests to avoid redundant API calls.
@@ -246,7 +235,6 @@ class TestRagasQuality:
             eval_assistant,
             eval_dataset,
             max_pairs=30,
-            langfuse_handle=eval_langfuse_client,
         )
         assert len(questions) >= 5, (
             f"Only {len(questions)} successful responses collected (minimum 5 required) — "

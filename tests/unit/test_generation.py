@@ -14,8 +14,6 @@ Modules under test:
 All external services (Azure OpenAI, PostgreSQL, Langfuse) are mocked.
 """
 
-import json
-from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -23,7 +21,6 @@ import pytest
 from langchain_core.documents import Document
 from langchain_core.messages import (
     AIMessage,
-    AIMessageChunk,
     HumanMessage,
     SystemMessage,
     ToolMessage,
@@ -984,6 +981,20 @@ class TestChatSessionConfig:
         session = ChatSession(assistant=assistant, thread_id="cb-thread")
 
         assert "callbacks" not in session.graph_config
+        assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
+
+    def test_graph_config_with_callback_and_user_id_includes_langfuse_user_id(self):
+        """When user_id is provided, metadata should include langfuse_user_id."""
+        from rag_api.services.chat import ChatSession
+
+        handler = MagicMock()
+        assistant = MagicMock()
+        assistant.callback_handler = handler
+        session = ChatSession(
+            assistant=assistant, thread_id="cb-thread", user_id="user-42"
+        )
+
+        assert session.graph_config["metadata"]["langfuse_user_id"] == "user-42"
         assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
 
     def test_auto_generated_thread_id(self):
