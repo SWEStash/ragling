@@ -26,7 +26,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_postgres import PGEngine, PGVectorStore
 from langfuse.langchain import CallbackHandler
 from langgraph.store.postgres.aio import AsyncPostgresStore
@@ -63,7 +62,27 @@ def _set_test_env():
 
 
 @pytest.fixture(autouse=True, scope="session")
-def _require_e2e_prerequisites():
+def _override_settings_for_e2e():
+    """Bind e2e-specific settings to the pytest session (not the Makefile).
+
+    Tags all Langfuse traces with environment="e2e". Must run before any
+    fixture that imports rag_api.services.ai (which builds module-level
+    chat/embedding model singletons from Settings at import time), so this
+    fixture is session-scoped + autouse and is ordered before
+    `_require_e2e_prerequisites` by alphabetical name.
+    """
+    mp = pytest.MonkeyPatch()
+    mp.setenv("LANGFUSE_TRACING_ENVIRONMENT", "e2e")
+    from rag_api.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    mp.undo()
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _require_e2e_prerequisites(_override_settings_for_e2e):
     """Skip all e2e tests if prerequisites are not met."""
     if not _has_real_credentials():
         pytest.skip("E2E requires real AI service credentials (AI_SERVICE_API_KEY)")
@@ -108,31 +127,6 @@ def e2e_settings():
 @pytest.fixture(scope="session")
 def e2e_manifest() -> dict:
     return json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
-
-
-@pytest.fixture(scope="session")
-def e2e_embedding_model(e2e_settings):
-    """Real OpenAI embedding model."""
-    return OpenAIEmbeddings(
-        base_url=e2e_settings.AI_SERVICE_ENDPOINT,
-        model=e2e_settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        api_key=e2e_settings.AI_SERVICE_API_KEY,
-    )
-
-
-@pytest.fixture(scope="session")
-def e2e_chat_model(e2e_settings):
-    """Real OpenAI chat model."""
-    return ChatOpenAI(
-        base_url=e2e_settings.AI_SERVICE_ENDPOINT,
-        api_key=e2e_settings.AI_SERVICE_API_KEY,
-        model=e2e_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        temperature=0,
-        max_tokens=None,
-        timeout=None,
-        max_retries=2,
-        streaming=True,
-    )
 
 
 @pytest.fixture(scope="session")
@@ -194,10 +188,16 @@ async def e2e_store(e2e_pg_pool):
 
 
 @pytest_asyncio.fixture(loop_scope="session", scope="session")
-async def e2e_vector_store(e2e_pg_engine, e2e_embedding_model, e2e_manifest):
-    """Real PGVectorStore connected to the dedicated rag_e2e collection."""
+async def e2e_vector_store(e2e_pg_engine, e2e_manifest):
+    """Real PGVectorStore connected to the dedicated rag_e2e collection.
+
+    Uses the prod embedding_model singleton — only the collection name
+    differs from prod.
+    """
+    from rag_api.services.ai import embedding_model
+
     collection = e2e_manifest.get("collection", "rag_e2e")
-    return await PGVectorStore.create(e2e_pg_engine, e2e_embedding_model, collection)
+    return await PGVectorStore.create(e2e_pg_engine, embedding_model, collection)
 
 
 def _e2e_has_real_langfuse() -> bool:
@@ -212,30 +212,13 @@ def _e2e_has_real_langfuse() -> bool:
 
 
 @pytest.fixture(scope="session")
-def e2e_langfuse_handler(e2e_langfuse_client):
-    """
-    Real Langfuse callback handler if credentials are real, disabled otherwise.
-
-    Depends on e2e_langfuse_client so the Langfuse client (with environment="e2e")
-    is registered in the resource manager BEFORE this CallbackHandler resolves
-    its client via langfuse.get_client(). Otherwise the handler would inherit a
-    default-environment client.
-    """
-    if _e2e_has_real_langfuse():
-        return CallbackHandler()
-    return CallbackHandler(enabled=False)
-
-
-@pytest.fixture(scope="session")
 def e2e_langfuse_client(e2e_settings):
-    """
-    Real Langfuse client used by RAGAssistant.generate to fetch the
-    Langfuse-managed prompt. Returns None when credentials are absent so e2e
-    falls back to the hardcoded prompt — same behavior as prod without
-    Langfuse.
+    """Real Langfuse client for RAGAssistant.generate to fetch the managed prompt.
 
-    Tagged with environment="e2e" so all e2e traces are isolated in the
-    Langfuse UI from dev / prod / eval traffic.
+    Returns None when credentials are absent (same fallback as prod without Langfuse).
+    Environment tag comes from LANGFUSE_TRACING_ENVIRONMENT=e2e (set by the
+    autouse _override_settings_for_e2e fixture), so the client is built via
+    exactly the same code path as prod's lifespan.
     """
     if not _e2e_has_real_langfuse():
         return None
@@ -245,41 +228,34 @@ def e2e_langfuse_client(e2e_settings):
         public_key=e2e_settings.LANGFUSE_PUBLIC_KEY,
         secret_key=e2e_settings.LANGFUSE_SECRET_KEY,
         host=str(e2e_settings.LANGFUSE_HOST),
-        environment="e2e",
+        environment=e2e_settings.LANGFUSE_TRACING_ENVIRONMENT,
     )
 
 
 @pytest.fixture
 def e2e_assistant(
     e2e_vector_store,
-    e2e_chat_model,
-    e2e_langfuse_handler,
     e2e_langfuse_client,
     e2e_db_session_factory,
     e2e_store,
-    e2e_settings,
 ):
-    """Real RAGAssistant configured to mirror production (rag_api/dependencies.py::lifespan).
+    """Real RAGAssistant built through the same helper prod uses.
 
-    Mirrors all params prod passes so e2e exercises the same system that ships:
-    Langfuse-managed prompt, message window, assistant name, etc.
+    Only the vector store differs from prod (rag_e2e collection). Every other
+    parameter — chat model, db session factory, store, Langfuse env tag — comes
+    from the prod wiring via build_rag_assistant, guaranteeing parity.
     """
-    from rag_api.services.chat import RAGAssistant
+    from rag_api.dependencies import build_rag_assistant
 
-    return RAGAssistant(
+    callback_handler = (
+        CallbackHandler() if _e2e_has_real_langfuse() else CallbackHandler(enabled=False)
+    )
+    return build_rag_assistant(
         vector_store=e2e_vector_store,
-        chat_model=e2e_chat_model,
         db_session_factory=e2e_db_session_factory,
         store=e2e_store,
-        callback_handler=e2e_langfuse_handler,
-        score_threshold=e2e_settings.RAG_THRESHOLD_SCORE,
-        assistant_name=e2e_settings.RAG_ASSISTANT_NAME,
-        retrieval_k=e2e_settings.RAG_RETRIEVAL_K,
-        bm25_min_score=e2e_settings.RAG_BM25_MIN_SCORE,
-        final_k=e2e_settings.RAG_FINAL_K,
+        callback_handler=callback_handler,
         langfuse_client=e2e_langfuse_client,
-        generate_prompt_name=e2e_settings.RAG_GENERATE_PROMPT_NAME,
-        message_window=e2e_settings.CONVERSATION_MESSAGE_WINDOW,
     )
 
 

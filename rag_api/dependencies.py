@@ -22,10 +22,53 @@ from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
 from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
-from rag_api.services.ai import chat_model, embedding_model, generate_title
+from langchain_core.language_models.chat_models import BaseChatModel
+
+from rag_api.services.ai import chat_model_general, embedding_model, generate_title
 from rag_api.services.auth import validate_api_key, validate_internal_jwt
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
+
+
+# ---------------------------------------------------------------------------
+# RAGAssistant construction helper
+# ---------------------------------------------------------------------------
+
+
+def build_rag_assistant(
+    *,
+    vector_store: PGVectorStore,
+    db_session_factory,
+    chat_model: BaseChatModel | None = None,
+    checkpointer=None,
+    store=None,
+    callback_handler=None,
+    langfuse_client=None,
+) -> RAGAssistant:
+    """Single source of truth for constructing a RAGAssistant.
+
+    Both prod (``lifespan``) and the e2e / evaluation test fixtures call this
+    so their wiring cannot drift. Only the parameters that legitimately vary
+    between environments are accepted; everything else is read from Settings.
+    """
+    settings = get_settings()
+    return RAGAssistant(
+        vector_store=vector_store,
+        chat_model=chat_model or chat_model_general,
+        db_session_factory=db_session_factory,
+        checkpointer=checkpointer,
+        store=store,
+        callback_handler=callback_handler,
+        score_threshold=settings.RAG_THRESHOLD_SCORE,
+        assistant_name=settings.RAG_ASSISTANT_NAME,
+        retrieval_k=settings.RAG_RETRIEVAL_K,
+        bm25_min_score=settings.RAG_BM25_MIN_SCORE,
+        final_k=settings.RAG_FINAL_K,
+        langfuse_client=langfuse_client,
+        generate_prompt_name=settings.RAG_GENERATE_PROMPT_NAME,
+        message_window=settings.CONVERSATION_MESSAGE_WINDOW,
+    )
+
 
 # ---------------------------------------------------------------------------
 # Lifespan function to set up resources on startup and clean up on shutdown
@@ -106,28 +149,20 @@ async def lifespan(app: FastAPI):
             public_key=settings.LANGFUSE_PUBLIC_KEY,
             secret_key=settings.LANGFUSE_SECRET_KEY,
             host=settings.LANGFUSE_HOST,
-            environment=settings.LANGFUSE_ENVIRONMENT,
+            environment=settings.LANGFUSE_TRACING_ENVIRONMENT,
         )
         callback_handler = CallbackHandler()
     else:
         langfuse_client = None
         callback_handler = None
 
-    app.state.assistant = RAGAssistant(
+    app.state.assistant = build_rag_assistant(
         vector_store=vector_store,
-        chat_model=chat_model,
         db_session_factory=AsyncSessionDB,
         checkpointer=checkpointer,
         store=store,
         callback_handler=callback_handler,
-        score_threshold=settings.RAG_THRESHOLD_SCORE,
-        assistant_name=settings.RAG_ASSISTANT_NAME,
-        retrieval_k=settings.RAG_RETRIEVAL_K,
-        bm25_min_score=settings.RAG_BM25_MIN_SCORE,
-        final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
-        generate_prompt_name=settings.RAG_GENERATE_PROMPT_NAME,
-        message_window=settings.CONVERSATION_MESSAGE_WINDOW,
     )
     app.state.vector_store = vector_store
     app.state.store = store

@@ -45,16 +45,31 @@ _CRITICAL_FLOOR = 0.30
 # ---------------------------------------------------------------------------
 
 
-async def _run_assistant(assistant, question: str) -> tuple[str, list[str], str | None]:
+async def _run_assistant(
+    assistant, question: str, eval_run_name: str | None = None
+) -> tuple[str, list[str], str | None]:
     """
     Run a single question through ChatSession (the prod code path).
+
+    If ``eval_run_name`` is provided, the LangGraph invocation is tagged with
+    ``eval_run:<name>`` so the resulting Langfuse trace is filterable alongside
+    every other trace from the same eval run.
 
     Returns:
         (answer_text, retrieved_context_strings, per_question_trace_id)
     """
     from rag_api.services.chat import ChatSession
 
-    chat_session = ChatSession(assistant=assistant)
+    extra_metadata = {"eval_run": eval_run_name} if eval_run_name else None
+    extra_tags = (
+        [f"eval_run:{eval_run_name}", "eval"] if eval_run_name else None
+    )
+
+    chat_session = ChatSession(
+        assistant=assistant,
+        extra_metadata=extra_metadata,
+        extra_tags=extra_tags,
+    )
 
     last_message, _sources, trace_id = await chat_session.ask(question)
     docs = await chat_session.get_contexts(message_id=last_message.id)
@@ -67,6 +82,7 @@ async def _collect_responses(
     assistant,
     pairs: list[dict],
     max_pairs: int = 30,
+    eval_run_name: str | None = None,
 ) -> tuple[list[str], list[str], list[list[str]], list[str], list[str | None]]:
     """
     Run the assistant against the eval dataset and collect responses.
@@ -83,7 +99,9 @@ async def _collect_responses(
         if not question or not reference:
             continue
         try:
-            answer, contexts, trace_id = await _run_assistant(assistant, question)
+            answer, contexts, trace_id = await _run_assistant(
+                assistant, question, eval_run_name=eval_run_name
+            )
             questions.append(question)
             answers.append(answer)
             contexts_list.append(contexts if contexts else [""])
@@ -189,20 +207,26 @@ def _log_experiment_to_langfuse(
     scores: dict,
     run_name: str,
 ) -> None:
-    """Log evaluation scores to Langfuse, attached to the eval run trace."""
+    """Log evaluation scores to Langfuse.
+
+    Scores are attached to both the real run-level trace and the run session,
+    so they're discoverable from the run trace drill-down and from the
+    Sessions view.
+    """
     if langfuse_handle is None:
         return
     client = langfuse_handle["client"]
-    trace_id = langfuse_handle["trace_id"]
+    run_span = langfuse_handle.get("run_span")
+    if run_span is None:
+        return
     try:
         for metric_name, value in scores.items():
             if value is None:
                 continue
-            client.create_score(
-                trace_id=trace_id,
+            run_span.score_trace(
                 name=f"ragas_{metric_name}",
                 value=float(value),
-                comment=f"Ragas evaluation run: {run_name}",
+                comment=f"Eval run: {run_name}",
             )
         client.flush()
         logger.info("Langfuse experiment run logged: %s", run_name)
@@ -220,11 +244,14 @@ class TestRagasQuality:
     """Ragas quality gate tests — all run against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def responses(self, eval_assistant, eval_dataset):
+    async def responses(self, eval_assistant, eval_dataset, eval_langfuse_client):
         """
         Collect assistant responses for all eval pairs once per test class.
         Shared across individual metric tests to avoid redundant API calls.
         """
+        eval_run_name = (
+            eval_langfuse_client["run_name"] if eval_langfuse_client else None
+        )
         (
             questions,
             answers,
@@ -235,6 +262,7 @@ class TestRagasQuality:
             eval_assistant,
             eval_dataset,
             max_pairs=30,
+            eval_run_name=eval_run_name,
         )
         assert len(questions) >= 5, (
             f"Only {len(questions)} successful responses collected (minimum 5 required) — "
@@ -249,17 +277,16 @@ class TestRagasQuality:
         }
 
     async def test_faithfulness_above_threshold(
-        self, responses, eval_chat_model, eval_langfuse_client
+        self, responses, eval_ragas_llm, eval_langfuse_client
     ):
         """
         Faithfulness: does the answer contain only claims supported by the retrieved context?
         Threshold: mean >= 0.70
         """
         from ragas import evaluate
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import faithfulness
 
-        faithfulness.llm = LangchainLLMWrapper(eval_chat_model)
+        faithfulness.llm = eval_ragas_llm
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -293,19 +320,17 @@ class TestRagasQuality:
         )
 
     async def test_answer_relevancy_above_threshold(
-        self, responses, eval_chat_model, eval_embedding_model, eval_langfuse_client
+        self, responses, eval_ragas_llm, eval_ragas_embeddings, eval_langfuse_client
     ):
         """
         Answer Relevancy: is the answer relevant to the question (not evasive or off-topic)?
         Threshold: mean >= 0.65
         """
         from ragas import evaluate
-        from ragas.embeddings import LangchainEmbeddingsWrapper
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import answer_relevancy
 
-        answer_relevancy.llm = LangchainLLMWrapper(eval_chat_model)
-        answer_relevancy.embeddings = LangchainEmbeddingsWrapper(eval_embedding_model)
+        answer_relevancy.llm = eval_ragas_llm
+        answer_relevancy.embeddings = eval_ragas_embeddings
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -343,17 +368,16 @@ class TestRagasQuality:
         )
 
     async def test_context_recall_above_threshold(
-        self, responses, eval_chat_model, eval_langfuse_client
+        self, responses, eval_ragas_llm, eval_langfuse_client
     ):
         """
         Context Recall: does the retrieved context contain the information needed to answer?
         Threshold: mean >= 0.60
         """
         from ragas import evaluate
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import context_recall
 
-        context_recall.llm = LangchainLLMWrapper(eval_chat_model)
+        context_recall.llm = eval_ragas_llm
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -387,7 +411,7 @@ class TestRagasQuality:
         )
 
     async def test_context_precision_above_threshold(
-        self, responses, eval_chat_model, eval_langfuse_client
+        self, responses, eval_ragas_llm, eval_langfuse_client
     ):
         """
         Context Precision: are the retrieved documents actually relevant to the question?
@@ -395,10 +419,9 @@ class TestRagasQuality:
         Threshold: mean >= 0.55
         """
         from ragas import evaluate
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import context_precision
 
-        context_precision.llm = LangchainLLMWrapper(eval_chat_model)
+        context_precision.llm = eval_ragas_llm
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -438,8 +461,8 @@ class TestRagasQuality:
     async def test_answer_correctness_above_threshold(
         self,
         responses,
-        eval_chat_model,
-        eval_embedding_model,
+        eval_ragas_llm,
+        eval_ragas_embeddings,
         eval_langfuse_client,
     ):
         """
@@ -448,11 +471,9 @@ class TestRagasQuality:
         Threshold: mean >= 0.50
         """
         from ragas import evaluate
-        from ragas.embeddings import LangchainEmbeddingsWrapper
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import answer_correctness
 
-        answer_correctness.llm = LangchainLLMWrapper(eval_chat_model)
+        answer_correctness.llm = eval_ragas_llm
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -460,13 +481,10 @@ class TestRagasQuality:
             responses["contexts"],
             responses["ground_truths"],
         )
-        # Pass embeddings explicitly so Ragas does not fall back to its
-        # default OpenAIEmbeddings() factory (which requires OPENAI_API_KEY,
-        # not present in our Azure-OpenAI setup).
         result = evaluate(
             dataset,
             metrics=[answer_correctness],
-            embeddings=LangchainEmbeddingsWrapper(eval_embedding_model),
+            embeddings=eval_ragas_embeddings,
         )
         score = aggregate_score(result, "answer_correctness")
         logger.info(
@@ -500,8 +518,8 @@ class TestRagasQuality:
         self,
         responses,
         eval_dataset,
-        eval_chat_model,
-        eval_embedding_model,
+        eval_ragas_llm,
+        eval_ragas_embeddings,
         eval_langfuse_client,
     ):
         """
@@ -511,16 +529,12 @@ class TestRagasQuality:
         where the RAG pipeline struggles before tightening thresholds.
         """
         from ragas import evaluate
-        from ragas.embeddings import LangchainEmbeddingsWrapper
-        from ragas.llms import LangchainLLMWrapper
         from ragas.metrics import answer_relevancy, context_recall, faithfulness
 
-        llm_wrapper = LangchainLLMWrapper(eval_chat_model)
-        emb_wrapper = LangchainEmbeddingsWrapper(eval_embedding_model)
-        faithfulness.llm = llm_wrapper
-        answer_relevancy.llm = llm_wrapper
-        answer_relevancy.embeddings = emb_wrapper
-        context_recall.llm = llm_wrapper
+        faithfulness.llm = eval_ragas_llm
+        answer_relevancy.llm = eval_ragas_llm
+        answer_relevancy.embeddings = eval_ragas_embeddings
+        context_recall.llm = eval_ragas_llm
 
         type_map = {
             p["question"]: p.get("metadata", {}).get("type", "simple")

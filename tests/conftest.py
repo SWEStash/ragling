@@ -378,16 +378,11 @@ def mock_chat_session(mock_rag_assistant):
     """A ChatSession wired to the mocked assistant."""
     from rag_api.services.chat import ChatSession
 
-    session = ChatSession.__new__(ChatSession)
-    session.assistant = mock_rag_assistant
-    session.thread_id = str(uuid4())
-    session.title = "Test session"
-    session.user_id = None
-    session.langfuse_session_id = None
-    session.graph_config = {
-        "configurable": {"thread_id": session.thread_id},
-    }
-    session._langfuse_handler = None
+    session = ChatSession(
+        assistant=mock_rag_assistant,
+        thread_id=str(uuid4()),
+        title="Test session",
+    )
     return session
 
 

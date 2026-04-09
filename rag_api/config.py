@@ -2,7 +2,14 @@ import re
 from functools import lru_cache
 from typing import List, Optional, Union
 
-from pydantic import AnyHttpUrl, Field, PostgresDsn, computed_field, field_validator
+from pydantic import (
+    AnyHttpUrl,
+    Field,
+    PostgresDsn,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings
 
 from rag_api.version import __version__
@@ -80,11 +87,17 @@ class Settings(BaseSettings):
     # LangChain model provider (e.g. "openai", "anthropic", "azure_openai", "google_vertexai").
     # See langchain init_chat_model docs for supported providers.
     AI_SERVICE_CHAT_MODEL_PROVIDER: str = Field("openai")
+    # General-tier chat model (RAG generation, tool calling). Required.
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
-    # Optional lighter/cheaper model for summaries and titles.
-    # Falls back to AI_SERVICE_CHAT_DEPLOYMENT_NAME when unset.
-    AI_SERVICE_CHAT_LITE_DEPLOYMENT_NAME: Optional[str] = Field(None)
-    # AI_SERVICE_CHAT_MODEL_VERSION: str
+    # Optional mid-tier model. Falls back to general.
+    AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    # Optional cheapest tier — used for simple tasks (titles, summaries).
+    # Falls back to mini → general.
+    AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    # Optional model for evaluation (Ragas metrics + dataset generation).
+    # Falls back to mini → general. Lets teams run eval on a different tier
+    # than prod without touching eval code.
+    AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME: Optional[str] = Field(None)
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
     # Langfuse config (all optional — NullBackend is used when unset)
     LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
@@ -95,10 +108,6 @@ class Settings(BaseSettings):
     # e2e / eval traffic in the Langfuse UI.
     LANGFUSE_TRACING_ENVIRONMENT: Optional[str] = Field(None)
 
-    @computed_field
-    @property
-    def LANGFUSE_ENVIRONMENT(self) -> str:
-        return self.LANGFUSE_TRACING_ENVIRONMENT or self.ENV
     # CMS config
     CMS_URL: str
     CMS_API_TOKEN: str
@@ -165,6 +174,25 @@ class Settings(BaseSettings):
     ASSISTANT_JWT_SECRET: Optional[str] = Field(None)
     # Service key for Trusted service (X-Service-Key header)
     TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
+
+    @model_validator(mode="after")
+    def _resolve_chat_model_tiers(self) -> "Settings":
+        if self.LANGFUSE_TRACING_ENVIRONMENT is None:
+            self.LANGFUSE_TRACING_ENVIRONMENT = self.ENV
+        # Fallback chain: mini → general, nano → mini → general, eval → mini → general.
+        if self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME is None:
+            self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME = (
+                self.AI_SERVICE_CHAT_DEPLOYMENT_NAME
+            )
+        if self.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME is None:
+            self.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME = (
+                self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME
+            )
+        if self.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME is None:
+            self.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME = (
+                self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME
+            )
+        return self
 
     class Config:
         case_sensitive = True

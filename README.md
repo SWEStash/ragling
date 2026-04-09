@@ -51,9 +51,10 @@ Edit `.env` with the real values:
 | `AI_SERVICE_API_KEY` | Azure OpenAI API key |
 | `AI_SERVICE_ENDPOINT` | Azure OpenAI endpoint |
 | `AI_SERVICE_CHAT_MODEL_PROVIDER` | LangChain model provider (default: `openai`). See [supported providers](https://python.langchain.com/docs/integrations/chat/) |
-| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name (e.g. `gpt-4o-mini`) |
-| `AI_SERVICE_CHAT_LITE_DEPLOYMENT_NAME` | _(optional)_ Lighter model for summaries and titles; falls back to `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
-| `AI_SERVICE_CHAT_MODEL_VERSION` | Model version (used for cost calculation) |
+| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name — used for RAG generation and tool calling (e.g. `gpt-4o`) |
+| `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` | _(optional)_ Mid-tier model; falls back to `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` | _(optional)_ Cheapest tier — used for titles and indexing summaries; fallback: nano → mini → general |
+| `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` | _(optional)_ Model for Ragas eval metrics and dataset generation; fallback: eval → mini → general |
 | `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` | Embedding model deployment name |
 | `LANGFUSE_PUBLIC_KEY` | Langfuse public key |
 | `LANGFUSE_SECRET_KEY` | Langfuse secret key |

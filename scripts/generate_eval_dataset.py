@@ -18,6 +18,7 @@ Output:
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -30,54 +31,72 @@ TARGET_LANGUAGE = "spanish"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+_MANIFEST_PATH = REPO_ROOT / "tests" / "fixtures" / "eval_db_manifest.json"
+
 
 # ---------------------------------------------------------------------------
 # Corpus loading
 # ---------------------------------------------------------------------------
 
 
-def _load_corpus():
-    """Load MEDIUM-size text corpus from sample content modules as LangChain Documents."""
+def _load_manifest() -> dict:
+    """Load the eval DB seed manifest or fail fast with a clear message."""
+    if not _MANIFEST_PATH.exists():
+        print(f"ERROR: Eval DB manifest not found at {_MANIFEST_PATH}")
+        print("       Seed the eval DB first: make seed-eval-db")
+        sys.exit(1)
+    return json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _parse_size_from_filename(filename: str) -> str | None:
+    """Extract the size suffix (small|medium|large) from '<topic>_<size>.<ext>'."""
+    stem = Path(filename).stem  # strip extension
+    _, _, size = stem.rpartition("_")
+    if size in {"small", "medium", "large"}:
+        return size
+    return None
+
+
+def _load_corpus(manifest: dict):
+    """
+    Load the eval corpus from content modules, driven entirely by the seed manifest.
+
+    For each source indexed into the eval DB, pick the content module text
+    constant (SMALL/MEDIUM/LARGE) that matches the size suffix of the seeded
+    filename. This guarantees the silver dataset is generated from the same
+    size of content that the vector DB actually holds, eliminating drift.
+    """
     from langchain_core.documents import Document
 
-    from tests.samples.content import (
-        feature_engineering,
-        embeddings,
-        mlops_lifecycle,
-        neural_architectures,
-        gradient_descent,
-        model_evaluation,
-        ensemble_methods,
-        transfer_learning,
-        bias_variance,
-    )
-
-    modules = [
-        feature_engineering,
-        embeddings,
-        mlops_lifecycle,
-        neural_architectures,
-        gradient_descent,
-        model_evaluation,
-        ensemble_methods,
-        transfer_learning,
-        bias_variance,
-    ]
-
     docs = []
-    for mod in modules:
-        # Prefer MEDIUM text for richer evaluation corpus
-        text = getattr(mod, "MEDIUM", None) or getattr(mod, "SMALL", None)
-        if not text or not isinstance(text, str):
-            print(f"  Skipping {mod.TOPIC}: no text content")
+    for entry in manifest.get("sources", []):
+        topic = entry.get("topic")
+        filename = entry.get("file", "")
+        size = _parse_size_from_filename(filename)
+        if not topic or not size:
+            print(f"  Skipping manifest entry (cannot parse size): {entry}")
             continue
+
+        try:
+            mod = importlib.import_module(f"tests.samples.content.{topic}")
+        except ImportError as exc:
+            print(f"  Skipping {topic}: content module not found ({exc})")
+            continue
+
+        text = getattr(mod, size.upper(), None)
+        if not text or not isinstance(text, str):
+            print(f"  Skipping {topic}: no {size.upper()} text on content module")
+            continue
+
         docs.append(
             Document(
                 page_content=text,
                 metadata={
-                    "topic": mod.TOPIC,
-                    "title": mod.TITLE,
-                    "source_url": f"tests/samples/content/{mod.TOPIC}.py",
+                    "topic": topic,
+                    "title": getattr(mod, "TITLE", topic),
+                    "source_url": f"tests/samples/content/{topic}.py",
+                    "size": size,
+                    "seeded_file": filename,
                 },
             )
         )
@@ -100,57 +119,37 @@ def main() -> None:
         sys.exit(1)
 
     try:
-        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-        from ragas.embeddings import LangchainEmbeddingsWrapper
-        from ragas.llms import LangchainLLMWrapper
         from ragas.run_config import RunConfig
         from ragas.testset import TestsetGenerator
         from ragas.testset.graph import KnowledgeGraph, Node, NodeType
         from ragas.testset.persona import generate_personas_from_kg
         from ragas.testset.synthesizers import default_query_distribution
         from ragas.testset.transforms import apply_transforms, default_transforms
+
+        from rag_api.services.ai import (
+            get_ragas_eval_embeddings,
+            get_ragas_eval_llm,
+        )
     except ImportError as exc:
         print(f"ERROR: Missing dependency — {exc}")
         print("       Install dev dependencies: uv sync --group dev")
         sys.exit(1)
 
-    # langchain_openai uses an lru_cached default httpx.AsyncClient keyed by
-    # (base_url, timeout), so every ChatOpenAI sharing those args reuses the
-    # *same* client. Its connections get bound to whichever event loop first
-    # touched it; ragas opens new asyncio.run() per phase, so on the next
-    # phase the cached client tries to clean up old connections on a closed
-    # loop and fails with "Event loop is closed".
-    #
-    # Fix: build a fresh httpx.AsyncClient (and sync counterpart) per phase
-    # and pass them explicitly, bypassing langchain_openai's cache.
-    import httpx
+    ragas_llm = get_ragas_eval_llm()
+    ragas_embeddings = get_ragas_eval_embeddings()
 
-    def _make_llm_and_embeddings():
-        http_async_client = httpx.AsyncClient()
-        http_client = httpx.Client()
-        chat_model = ChatOpenAI(
-            base_url=settings.AI_SERVICE_ENDPOINT,
-            api_key=settings.AI_SERVICE_API_KEY,
-            model=settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-            temperature=0,
-            max_retries=2,
-            http_client=http_client,
-            http_async_client=http_async_client,
-        )
-        embedding_model = OpenAIEmbeddings(
-            base_url=settings.AI_SERVICE_ENDPOINT,
-            model=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-            api_key=settings.AI_SERVICE_API_KEY,
-            http_client=http_client,
-            http_async_client=http_async_client,
-        )
-        return (
-            LangchainLLMWrapper(chat_model),
-            LangchainEmbeddingsWrapper(embedding_model),
-        )
+    print(f"Loading eval DB manifest from {_MANIFEST_PATH}...")
+    manifest = _load_manifest()
+    print(
+        f"  Manifest seeded_at={manifest.get('seeded_at')} "
+        f"sources={len(manifest.get('sources', []))}"
+    )
 
-    print("Loading corpus from sample content modules...")
-    docs = _load_corpus()
+    print("Loading corpus from sample content modules (driven by manifest)...")
+    docs = _load_corpus(manifest)
+    if not docs:
+        print("ERROR: No documents loaded from manifest — cannot generate dataset.")
+        sys.exit(1)
     print(
         f"  Loaded {len(docs)} documents ({sum(len(d.page_content) for d in docs):,} chars)"
     )
@@ -173,29 +172,25 @@ def main() -> None:
         ]
     )
 
-    # build transforms + synthesizers with their own LLM instances,
-    # and adapt their prompts to Spanish using a *separate* adapter LLM.
-    # Each phase below uses its own fresh ChatOpenAI so async clients don't
-    # leak across event loops.
-    transforms_llm, transforms_embeddings = _make_llm_and_embeddings()
+    # Build transforms and synthesizers using the shared ragas LLM/embeddings.
+    # The native openai.OpenAI client underneath ragas_llm is not bound to any
+    # event loop, so reusing it across ragas' per-phase asyncio.run() calls is
+    # safe (unlike langchain_openai's lru-cached httpx.AsyncClient).
     transforms = default_transforms(
-        documents=docs, llm=transforms_llm, embedding_model=transforms_embeddings
+        documents=docs, llm=ragas_llm, embedding_model=ragas_embeddings
     )
 
-    generation_llm, generation_embeddings = _make_llm_and_embeddings()
-    query_distribution = default_query_distribution(generation_llm, kg)
-
-    adapter_llm, _ = _make_llm_and_embeddings()
+    query_distribution = default_query_distribution(ragas_llm, kg)
 
     async def _adapt_prompts() -> None:
         for tr in transforms:
             if hasattr(tr, "adapt_prompts"):
-                adapted = await tr.adapt_prompts(TARGET_LANGUAGE, llm=adapter_llm)
+                adapted = await tr.adapt_prompts(TARGET_LANGUAGE, llm=ragas_llm)
                 tr.set_prompts(**adapted)
         for synthesizer, _ in query_distribution:
             if hasattr(synthesizer, "adapt_prompts"):
                 adapted = await synthesizer.adapt_prompts(
-                    TARGET_LANGUAGE, llm=adapter_llm
+                    TARGET_LANGUAGE, llm=ragas_llm
                 )
                 synthesizer.set_prompts(**adapted)
 
@@ -207,14 +202,11 @@ def main() -> None:
 
     # Generate Spanish personas from the (now Spanish) KG summaries.
     print("Generating personas from knowledge graph...")
-    persona_llm, _ = _make_llm_and_embeddings()
-    persona_list = generate_personas_from_kg(
-        kg=kg, llm=persona_llm, num_personas=3
-    )
+    persona_list = generate_personas_from_kg(kg=kg, llm=ragas_llm, num_personas=3)
 
     generator = TestsetGenerator(
-        llm=generation_llm,
-        embedding_model=generation_embeddings,
+        llm=ragas_llm,
+        embedding_model=ragas_embeddings,
         knowledge_graph=kg,
     )
     generator.persona_list = persona_list
@@ -254,7 +246,15 @@ def main() -> None:
 
     output = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "model": settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
+        "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT,
+        "corpus_manifest": {
+            "seeded_at": manifest.get("seeded_at"),
+            "collection": manifest.get("collection"),
+            "sources": [
+                {"topic": s.get("topic"), "file": s.get("file")}
+                for s in manifest.get("sources", [])
+            ],
+        },
         "pairs": pairs,
     }
 

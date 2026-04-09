@@ -252,8 +252,10 @@ All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
 
 | Component | Description | Config |
 |-----------|-------------|--------|
-| `chat_model` | Full-capability model (RAG generation, tool calling) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
-| `chat_model_lite` | Lighter model for summaries and titles (falls back to `chat_model` when unset) | `AI_SERVICE_CHAT_LITE_DEPLOYMENT_NAME` |
+| `chat_model_general` | Full-capability model (RAG generation, tool calling) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| `chat_model_mini` | Mid-tier model (reserved; falls back to general) | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` |
+| `chat_model_nano` | Cheapest tier — used by `generate_title` and `generate_summary` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
+| `get_ragas_eval_llm()` | Ragas-native LLM for eval metrics + dataset generation (falls back: eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
 | `embedding_model` | `OpenAIEmbeddings` | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 
 Switching chat providers requires only changing `AI_SERVICE_CHAT_MODEL_PROVIDER`

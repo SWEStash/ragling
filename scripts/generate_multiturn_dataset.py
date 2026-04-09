@@ -399,7 +399,9 @@ async def _plan_conversation(
 
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    response = await chat_model.ainvoke([SystemMessage(content=system_msg), HumanMessage(content=user_msg)])
+    response = await chat_model.ainvoke(
+        [SystemMessage(content=system_msg), HumanMessage(content=user_msg)]
+    )
 
     try:
         content = response.content.strip()
@@ -488,17 +490,13 @@ async def _generate_turn(
     for topic in turn_plan.expected_topics:
         if topic in corpus:
             data = corpus[topic]
-            excerpts_parts.append(
-                f"--- {data['title']} ({topic}) ---\n{data['text']}"
-            )
+            excerpts_parts.append(f"--- {data['title']} ({topic}) ---\n{data['text']}")
 
     # Build prior dialogue string
     dialogue_parts = []
     for t in prior_turns:
         dialogue_parts.append(f"User (turn {t.turn_number}): {t.user_message}")
-        dialogue_parts.append(
-            f"Assistant (turn {t.turn_number}): {t.reference_answer}"
-        )
+        dialogue_parts.append(f"Assistant (turn {t.turn_number}): {t.reference_answer}")
 
     from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -509,12 +507,19 @@ async def _generate_turn(
         user_intent=turn_plan.user_intent,
         expected_topics=", ".join(turn_plan.expected_topics),
         coreference_targets=", ".join(turn_plan.coreference_targets or []) or "None",
-        requires_context_from=", ".join(str(x) for x in (turn_plan.requires_context_from or [])) or "None",
+        requires_context_from=", ".join(
+            str(x) for x in (turn_plan.requires_context_from or [])
+        )
+        or "None",
         corpus_excerpts="\n\n".join(excerpts_parts) or "No corpus excerpts available.",
-        prior_dialogue="\n".join(dialogue_parts) or "No prior dialogue (this is the first turn).",
+        prior_dialogue="\n".join(dialogue_parts)
+        or "No prior dialogue (this is the first turn).",
     )
 
-    messages = [SystemMessage(content=_TURN_SYSTEM_PROMPT), HumanMessage(content=user_msg)]
+    messages = [
+        SystemMessage(content=_TURN_SYSTEM_PROMPT),
+        HumanMessage(content=user_msg),
+    ]
     response = await chat_model.ainvoke(messages)
 
     def _parse(resp_content: str) -> dict | None:
@@ -535,7 +540,11 @@ async def _generate_turn(
         from langchain_core.messages import AIMessage
 
         contexts = turn_data.get("reference_contexts", []) or []
-        bad = [c for c in contexts if not _context_in_corpus(c, turn_plan.expected_topics, corpus)]
+        bad = [
+            c
+            for c in contexts
+            if not _context_in_corpus(c, turn_plan.expected_topics, corpus)
+        ]
         if bad:
             retry_msg = (
                 "The following reference_contexts were NOT found verbatim in the "
@@ -616,7 +625,9 @@ _CONVERSATIONS_PER_PATTERN = 4
 _TOTAL_CONVERSATIONS = _CONVERSATIONS_PER_PATTERN * len(_PATTERN_CONFIGS)
 
 
-async def _generate_all(chat_model, corpus, shared_terms) -> list[GeneratedConversation]:
+async def _generate_all(
+    chat_model, corpus, shared_terms
+) -> list[GeneratedConversation]:
     """Run the full two-phase generation pipeline."""
     conversations: list[GeneratedConversation] = []
     conv_index = 0
@@ -638,7 +649,11 @@ async def _generate_all(chat_model, corpus, shared_terms) -> list[GeneratedConve
                 print("FAILED (arc planning)")
                 continue
 
-            print(f"{plan.num_turns} turns planned. Generating turns...", end=" ", flush=True)
+            print(
+                f"{plan.num_turns} turns planned. Generating turns...",
+                end=" ",
+                flush=True,
+            )
 
             # Phase B: Generate turns
             generated_turns: list[GeneratedTurn] = []
@@ -689,6 +704,7 @@ def main() -> None:
     import asyncio
 
     from rag_api.config import Settings
+    from rag_api.services.ai import get_ragas_eval_llm
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
@@ -699,27 +715,16 @@ def main() -> None:
         print("       Set AI_SERVICE_API_KEY (and related vars) in your .env file.")
         sys.exit(1)
 
-    try:
-        from langchain_openai import ChatOpenAI
-    except ImportError as exc:
-        print(f"ERROR: Missing dependency — {exc}")
-        print("       Install dev dependencies: uv sync --group dev")
-        sys.exit(1)
-
-    chat_model = ChatOpenAI(
-        base_url=settings.AI_SERVICE_ENDPOINT,
-        api_key=settings.AI_SERVICE_API_KEY,
-        model=settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
-        temperature=0.7,  # Higher temp for more diverse conversations
-        max_retries=2,
-    )
+    # Use the same model as Ragas eval llm to ensure consistency with evaluation conditions.
+    # temperature=0.7 for more diverse conversations; max_retries=2 for transient errors.
+    # Kwargs must be passed here — InstructorLLM.generate reads from model_args, not
+    # from instance attributes (mutating the returned object has no effect).
+    chat_model = get_ragas_eval_llm(temperature=0.7, max_retries=2)
 
     print("Loading corpus from sample content modules...")
     corpus = _load_corpus()
     shared_terms = _load_shared_terms()
-    print(
-        f"  Loaded {len(corpus)} topics, {len(shared_terms)} shared terms"
-    )
+    print(f"  Loaded {len(corpus)} topics, {len(shared_terms)} shared terms")
 
     print(
         f"\nGenerating {_TOTAL_CONVERSATIONS} multi-turn conversations "
@@ -740,7 +745,7 @@ def main() -> None:
 
     output = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "model": settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
+        "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
         "generator_version": "1.0",
         "conversations": [c.model_dump() for c in conversations],
     }
@@ -750,15 +755,21 @@ def main() -> None:
         json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8"
     )
 
-    print(f"\nSaved {len(conversations)} conversations ({total_turns} turns) → {out_path}")
+    print(
+        f"\nSaved {len(conversations)} conversations ({total_turns} turns) → {out_path}"
+    )
     print("\nPattern breakdown:")
     for pattern, count in sorted(patterns_count.items()):
         print(f"  {pattern}: {count} conversations")
 
     # Report dropped-context stats (validation already ran in _generate_all)
-    empty_turns = sum(1 for c in conversations for t in c.turns if not t.reference_contexts)
+    empty_turns = sum(
+        1 for c in conversations for t in c.turns if not t.reference_contexts
+    )
     if empty_turns:
-        print(f"\n{empty_turns} turn(s) ended with empty reference_contexts after verbatim filtering.")
+        print(
+            f"\n{empty_turns} turn(s) ended with empty reference_contexts after verbatim filtering."
+        )
 
     print("\nNext steps:")
     print("  1. Review and curate the conversations")

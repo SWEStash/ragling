@@ -8,7 +8,7 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import tool
 from langchain_core.vectorstores import VectorStore
-from langchain_openai.chat_models.base import BaseChatModel
+from langchain_core.language_models.chat_models import BaseChatModel
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -760,6 +760,8 @@ class ChatSession:
         thread_id: str = None,
         title: Optional[str] = None,
         user_id: Optional[str] = None,
+        extra_metadata: Optional[dict] = None,
+        extra_tags: Optional[list[str]] = None,
     ):
         """
         Initialize the ChatSession.
@@ -769,11 +771,17 @@ class ChatSession:
             thread_id (str, optional): The thread ID for the session. Defaults to None.
             title (str, optional): The conversation title. Defaults to None.
             user_id (str, optional): The user ID for cross-conversation memory. Defaults to None.
+            extra_metadata (dict, optional): Extra metadata merged into the LangGraph
+                invocation config (picked up by Langfuse CallbackHandler as trace metadata).
+            extra_tags (list[str], optional): Extra tags merged into the LangGraph
+                invocation config (stamped on the Langfuse trace).
         """
         self.assistant = assistant
         self.thread_id = str(uuid4()) if thread_id is None else thread_id
         self.title = title
         self.user_id = user_id
+        self.extra_metadata = extra_metadata
+        self.extra_tags = extra_tags
         self._set_graph_config()
 
     def _set_graph_config(self):
@@ -789,7 +797,11 @@ class ChatSession:
             metadata = {"langfuse_session_id": self.thread_id}
             if self.user_id is not None:
                 metadata["langfuse_user_id"] = self.user_id
+            if self.extra_metadata:
+                metadata.update(self.extra_metadata)
             self.graph_config["metadata"] = metadata
+            if self.extra_tags:
+                self.graph_config["tags"] = list(self.extra_tags)
 
     async def ask(
         self, message: str, run_id: Optional[str] = None

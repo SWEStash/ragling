@@ -44,6 +44,56 @@ class TestCORSOriginsValidator:
         assert len(s.BACKEND_CORS_ORIGINS) == 1
 
 
+class TestChatModelTierResolution:
+    """Fallback chain: mini → general, nano → mini → general, eval → mini → general."""
+
+    def test_all_unset_falls_back_to_general(self):
+        s = fake_settings(
+            AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-general",
+            AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME=None,
+            AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME=None,
+            AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME=None,
+        )
+        assert s.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME == "gpt-general"
+        assert s.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME == "gpt-general"
+        assert s.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME == "gpt-general"
+
+    def test_mini_set_cascades_to_nano_and_eval(self):
+        s = fake_settings(
+            AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-general",
+            AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME="gpt-mini",
+            AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME=None,
+            AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME=None,
+        )
+        assert s.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME == "gpt-mini"
+        assert s.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME == "gpt-mini"
+        assert s.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME == "gpt-mini"
+
+    def test_all_tiers_set_explicitly(self):
+        s = fake_settings(
+            AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-general",
+            AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME="gpt-mini",
+            AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME="gpt-nano",
+            AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME="gpt-eval",
+        )
+        assert s.AI_SERVICE_CHAT_DEPLOYMENT_NAME == "gpt-general"
+        assert s.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME == "gpt-mini"
+        assert s.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME == "gpt-nano"
+        assert s.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME == "gpt-eval"
+
+    def test_nano_set_but_mini_unset_uses_general_for_mini(self):
+        s = fake_settings(
+            AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-general",
+            AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME=None,
+            AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME="gpt-nano",
+            AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME=None,
+        )
+        assert s.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME == "gpt-general"
+        assert s.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME == "gpt-nano"
+        # eval falls through mini → general
+        assert s.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME == "gpt-general"
+
+
 class TestComputedFields:
     def test_is_production_true_when_env_production(self):
         s = fake_settings(ENV="production")

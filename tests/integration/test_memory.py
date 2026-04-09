@@ -31,6 +31,11 @@ pytestmark = pytest.mark.integration
 _TEST_USER_ID = "test-user-mem-123"
 _TEST_USER_B_ID = "test-user-mem-456"
 
+
+def _system_contents(prompt) -> str:
+    """Concatenate content of all SystemMessages in a prompt list."""
+    return "\n".join(m.content for m in prompt if m.type == "system")
+
 _MEMORY_ITEMS = [
     ("name", {"content": "The user's name is Sam", "category": "identity"}),
     ("field", {"content": "Works with sensor data", "category": "identity"}),
@@ -133,10 +138,10 @@ class TestLoadMemoriesNode:
 
         # Capture the args passed to bind_tools().ainvoke
         model_with_tools = mock_chat_model.bind_tools.return_value
-        call_args = model_with_tools.ainvoke.call_args[0][0]
-        system_msg = call_args[0]
-        assert "Known information about this user" in system_msg.content
-        assert "The user's name is Sam" in system_msg.content
+        prompt = model_with_tools.ainvoke.call_args[0][0]
+        system_text = _system_contents(prompt)
+        assert "Known information about this user" in system_text
+        assert "The user's name is Sam" in system_text
 
     async def test_no_store_returns_empty_memory_context(
         self, no_store_assistant, mock_chat_model
@@ -177,8 +182,8 @@ class TestLoadMemoriesNode:
 
         # Capture first turn's system prompt
         model_with_tools = mock_chat_model.bind_tools.return_value
-        turn1_system = model_with_tools.ainvoke.call_args[0][0][0]
-        assert "The user's name is Sam" in turn1_system.content
+        turn1_prompt = model_with_tools.ainvoke.call_args[0][0]
+        assert "The user's name is Sam" in _system_contents(turn1_prompt)
 
         # Reset mock for second turn
         _setup_direct_answer(mock_chat_model, "Sure, Sam.")
@@ -186,8 +191,8 @@ class TestLoadMemoriesNode:
 
         # Second turn also has memory in system prompt
         model_with_tools = mock_chat_model.bind_tools.return_value
-        turn2_system = model_with_tools.ainvoke.call_args[0][0][0]
-        assert "The user's name is Sam" in turn2_system.content
+        turn2_prompt = model_with_tools.ainvoke.call_args[0][0]
+        assert "The user's name is Sam" in _system_contents(turn2_prompt)
 
     async def test_different_users_get_different_memories(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
@@ -458,7 +463,7 @@ class TestMemoryInGraphViaAPI:
 
         # Verify LLM received memory in system prompt
         model_with_tools = mock_chat_model.bind_tools.return_value
-        call_args = model_with_tools.ainvoke.call_args[0][0]
-        system_msg = call_args[0]
-        assert "Known information about this user" in system_msg.content
-        assert "The user's name is Sam" in system_msg.content
+        prompt = model_with_tools.ainvoke.call_args[0][0]
+        system_text = _system_contents(prompt)
+        assert "Known information about this user" in system_text
+        assert "The user's name is Sam" in system_text

@@ -856,9 +856,13 @@ class TestModelConfiguration:
         assert mock.call_args.kwargs.get("temperature") == 0
 
     def test_chat_model_streaming_enabled(self):
-        """Chat model should have streaming=True."""
+        """General chat model should have streaming=True (first init_chat_model call).
+
+        mini and nano tiers are built after and use streaming=False; assert
+        against the first call explicitly.
+        """
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("streaming") is True
+        assert mock.call_args_list[0].kwargs.get("streaming") is True
 
     def test_chat_model_max_retries(self):
         """Chat model should be configured with max_retries=2."""
