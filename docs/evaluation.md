@@ -180,7 +180,7 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 | Answer Correctness | ≥ 0.50 | Does the answer match the ground truth? |
 
 6. Logs per-pair score distribution and warns on individual pairs below a critical floor (0.30)
-7. Logs scores to a Langfuse experiment run (if credentials are real)
+7. Logs scores to Langfuse (if credentials are real): per-question scores to each question's trace (`ragas_*`) and aggregated means to the shared eval run span
 8. Generates a per-question-type breakdown (single-hop vs multi-hop)
 
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
@@ -212,7 +212,10 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 | Context Carryover | ≥ 0.55 | Uses prior turns' info without redundant retrieval |
 | Coreference Resolution | ≥ 0.50 | Resolves pronouns/references to earlier entities |
 
-4. Logs all multi-turn scores to Langfuse with `ragas_mt_` prefix
+4. Logs scores to Langfuse at three granularities (see [Langfuse Integration](#langfuse-integration)):
+   - Aggregated means → shared eval run span (`ragas_mt_*`)
+   - Per-conversation scores → each conversation's last turn trace (`ragas_mt_*`)
+   - Per-turn scores → each turn's own trace (`ragas_mt_turn_*`)
 5. Generates a per-pattern breakdown (informational, never fails)
 
 **The eval suite is stateless**: it never seeds or cleans the database.
@@ -240,6 +243,60 @@ This script:
 2. Prints a Markdown report: question, generated answer, retrieved sources, feedback comment
 3. Saves the report to `reports/low_scoring_traces_<date>.md`
 4. Prompts to promote selected traces to `rag-eval-golden` for regression testing
+
+---
+
+## Langfuse Integration
+
+`make run-eval` logs scores to Langfuse at three granularities. All require real Langfuse credentials in `.env`; if credentials are absent or test keys are detected, logging is silently skipped and tests still pass.
+
+### Eval run span (shared across both suites)
+
+The `eval_langfuse_client` session fixture (scope: `session`) creates one top-level span for the entire `pytest` invocation:
+
+```
+Trace: eval-run-20260409-120000   ← run_span (kind: eval-run-aggregate)
+  session_id = "eval-run-20260409-120000"
+  tags = ["eval_run:eval-run-20260409-120000", "eval"]
+  environment = "eval"
+```
+
+Both single-turn and multi-turn tests attach their aggregated means to **this same span** via `run_span.score_trace()`. This means a single trace in Langfuse shows the full picture: `ragas_faithfulness`, `ragas_mt_topic_adherence`, etc. side by side.
+
+### Score granularity levels
+
+Langfuse scores are trace-level only — there is no session-level score API. The three levels used:
+
+| Level | What it covers | Attachment point | Naming |
+|---|---|---|---|
+| **Run aggregate** | Mean over all samples in a test | `run_span` trace | `ragas_*` / `ragas_mt_*` |
+| **Per conversation** | Score for one replayed conversation | Last turn's `trace_id` | `ragas_mt_*` |
+| **Per turn** | Score for one individual turn | That turn's `trace_id` | `ragas_mt_turn_*` |
+
+For single-turn tests, the "per conversation" and "per turn" levels collapse to one: each question produces one trace, and its score is attached there (naming: `ragas_*`).
+
+### Score naming conventions
+
+| Prefix | Where it appears | Examples |
+|---|---|---|
+| `ragas_` | Single-turn per-question traces + run aggregate | `ragas_faithfulness`, `ragas_answer_relevancy` |
+| `ragas_mt_` | Multi-turn per-conversation (last turn trace) + run aggregate | `ragas_mt_topic_adherence`, `ragas_mt_conversation_coherence` |
+| `ragas_mt_turn_` | Multi-turn per-turn traces | `ragas_mt_turn_faithfulness`, `ragas_mt_turn_answer_relevancy`, `ragas_mt_turn_faithfulness_degradation` |
+
+The `ragas_mt_*` name is shared between the per-conversation trace score and the run-aggregate score. This means you can filter Langfuse by score name `ragas_mt_topic_adherence` and see both the distribution across individual conversations and the overall mean in the same view.
+
+### Trace tagging and discoverability
+
+Every LangGraph invocation in an eval run is tagged with `eval_run:<run_name>` and `"eval"`, and carries `eval_run` in its metadata. This makes all traces from a run filterable via a single tag in the Langfuse UI, independently of which score names you query.
+
+Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`), so all turns of a conversation are grouped under the same Langfuse session. The eval run itself uses `session_id = run_name` so the aggregate span is also discoverable via Sessions view.
+
+### Navigating scores in the Langfuse UI
+
+- **Eval run overview**: filter traces by tag `eval_run:<run_name>`, then open the `eval-run-*` aggregate trace to see all `ragas_*` and `ragas_mt_*` means.
+- **Per-conversation drill-down**: open the last turn's trace of any conversation to see its `ragas_mt_*` scores (topic adherence, coherence, goal accuracy, etc.).
+- **Per-turn drill-down**: open any individual turn trace to see `ragas_mt_turn_faithfulness` and `ragas_mt_turn_answer_relevancy`.
+- **Cross-run comparison**: Langfuse Sessions view groups all runs by `session_id`; each `eval-run-*` session holds its aggregate scores.
 
 ---
 

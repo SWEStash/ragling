@@ -158,6 +158,39 @@ def _log_mt_per_turn_scores(
         logger.warning("Failed to log per-turn scores to Langfuse: %s", exc)
 
 
+def _log_mt_per_conversation_scores(
+    langfuse_handle,
+    metric_name: str,
+    entries: list[tuple[str | None, float | None]],
+) -> None:
+    """Attach one Langfuse score per conversation to its last turn's trace.
+
+    ``entries`` is a list of ``(last_turn_trace_id, value)`` pairs — one per
+    replayed conversation. Uses ``ragas_mt_{metric_name}`` naming (same as the
+    aggregated run-level score) so both the per-conversation and aggregate
+    scores share a name and are comparable in the Langfuse UI.
+    """
+    if langfuse_handle is None:
+        return
+    client = langfuse_handle["client"]
+    try:
+        for trace_id, value in entries:
+            if not trace_id or value is None:
+                continue
+            try:
+                fvalue = float(value)
+            except (TypeError, ValueError):
+                continue
+            client.create_score(
+                trace_id=trace_id,
+                name=f"ragas_mt_{metric_name}",
+                value=fvalue,
+            )
+        client.flush()
+    except Exception as exc:
+        logger.warning("Failed to log per-conversation scores to Langfuse: %s", exc)
+
+
 # ---------------------------------------------------------------------------
 # Test class
 # ---------------------------------------------------------------------------
@@ -232,13 +265,21 @@ class TestMultiTurnQuality:
         metric = TopicAdherenceScore(llm=eval_ragas_llm)
 
         scores = []
+        per_conv_entries: list[tuple[str | None, float | None]] = []
         for replayed in mt_responses:
             sample = build_ragas_multiturn_sample(replayed)
             if not sample.user_input or not sample.reference_topics:
                 continue
             try:
                 result = await metric.multi_turn_ascore(sample)
-                scores.append(float(result))
+                score = float(result)
+                scores.append(score)
+                valid_turns = [
+                    t for t in replayed.get("turns", [])
+                    if not t.get("error") and t.get("trace_id")
+                ]
+                last_trace_id = valid_turns[-1]["trace_id"] if valid_turns else None
+                per_conv_entries.append((last_trace_id, score))
             except Exception as exc:
                 logger.warning(
                     "TopicAdherence failed for %s: %s",
@@ -254,6 +295,9 @@ class TestMultiTurnQuality:
             _TOPIC_ADHERENCE_THRESHOLD,
         )
         _log_mt_score_distribution("Topic Adherence", scores)
+        _log_mt_per_conversation_scores(
+            eval_langfuse_client, "topic_adherence", per_conv_entries
+        )
         _log_mt_experiment_to_langfuse(
             eval_langfuse_client,
             {"topic_adherence": mean_score},
@@ -271,23 +315,44 @@ class TestMultiTurnQuality:
     ):
         """
         Goal Accuracy: did the conversation achieve the user's information goal?
-        Uses Ragas AgentGoalAccuracyWithReference.
+        Uses Ragas AspectCritic with a goal-achievement definition.
+        AgentGoalAccuracyWithReference is designed for tool-calling agent benchmarks
+        and requires ToolCall/ToolOutput messages — our samples only have
+        HumanMessage/AIMessage pairs, so it scores 0 on every sample.
         Threshold: mean >= 0.55
         """
-        from ragas.metrics import AgentGoalAccuracyWithReference
+        from ragas.metrics import AspectCritic
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
-        metric = AgentGoalAccuracyWithReference(llm=eval_ragas_llm)
+        metric = AspectCritic(
+            name="goal_accuracy",
+            definition=(
+                "By the end of the conversation, the AI assistant has provided "
+                "information that fully addresses the user's information goal. "
+                "The final response (or the cumulative answers across turns) covers "
+                "the key facts the user was seeking. Incomplete, evasive, or "
+                "off-topic final responses should lower the score."
+            ),
+            llm=eval_ragas_llm,
+        )
 
         scores = []
+        per_conv_entries: list[tuple[str | None, float | None]] = []
         for replayed in mt_responses:
             sample = build_ragas_multiturn_sample(replayed)
-            if not sample.user_input or not sample.reference:
+            if not sample.user_input:
                 continue
             try:
                 result = await metric.multi_turn_ascore(sample)
-                scores.append(float(result))
+                score = float(result)
+                scores.append(score)
+                valid_turns = [
+                    t for t in replayed.get("turns", [])
+                    if not t.get("error") and t.get("trace_id")
+                ]
+                last_trace_id = valid_turns[-1]["trace_id"] if valid_turns else None
+                per_conv_entries.append((last_trace_id, score))
             except Exception as exc:
                 logger.warning(
                     "GoalAccuracy failed for %s: %s",
@@ -303,6 +368,9 @@ class TestMultiTurnQuality:
             _GOAL_ACCURACY_THRESHOLD,
         )
         _log_mt_score_distribution("Goal Accuracy", scores)
+        _log_mt_per_conversation_scores(
+            eval_langfuse_client, "goal_accuracy", per_conv_entries
+        )
         _log_mt_experiment_to_langfuse(
             eval_langfuse_client,
             {"goal_accuracy": mean_score},
@@ -342,13 +410,21 @@ class TestMultiTurnQuality:
         )
 
         scores = []
+        per_conv_entries: list[tuple[str | None, float | None]] = []
         for replayed in mt_responses:
             sample = build_ragas_multiturn_sample(replayed)
             if len(sample.user_input) < 4:  # Need at least 2 turns
                 continue
             try:
                 score = await metric.multi_turn_ascore(sample)
-                scores.append(float(score))
+                fval = float(score)
+                scores.append(fval)
+                valid_turns = [
+                    t for t in replayed.get("turns", [])
+                    if not t.get("error") and t.get("trace_id")
+                ]
+                last_trace_id = valid_turns[-1]["trace_id"] if valid_turns else None
+                per_conv_entries.append((last_trace_id, fval))
             except Exception as exc:
                 logger.warning(
                     "Coherence failed for %s: %s",
@@ -364,6 +440,9 @@ class TestMultiTurnQuality:
             _COHERENCE_THRESHOLD,
         )
         _log_mt_score_distribution("Conversation Coherence", scores)
+        _log_mt_per_conversation_scores(
+            eval_langfuse_client, "conversation_coherence", per_conv_entries
+        )
         _log_mt_experiment_to_langfuse(
             eval_langfuse_client,
             {"conversation_coherence": mean_score},
@@ -591,6 +670,7 @@ class TestMultiTurnQuality:
 
         # Group turns by position
         turn_scores: dict[int, list[float]] = defaultdict(list)
+        degradation_entries: list[tuple[str | None, float]] = []
 
         for replayed in mt_responses:
             for turn in replayed["turns"]:
@@ -612,18 +692,19 @@ class TestMultiTurnQuality:
 
                 try:
                     score = await faithfulness_metric.single_turn_ascore(sample)
-                    turn_scores[turn_num].append(float(score))
-                    _log_mt_per_turn_scores(
-                        eval_langfuse_client,
-                        "faithfulness_degradation",
-                        [(turn.get("trace_id"), float(score))],
-                    )
+                    fval = float(score)
+                    turn_scores[turn_num].append(fval)
+                    degradation_entries.append((turn.get("trace_id"), fval))
                 except Exception as exc:
                     logger.warning(
                         "Faithfulness scoring failed for turn %d: %s",
                         turn_num,
                         exc,
                     )
+
+        _log_mt_per_turn_scores(
+            eval_langfuse_client, "faithfulness_degradation", degradation_entries
+        )
 
         if not turn_scores:
             pytest.skip("No turns with contexts available for degradation analysis")
@@ -707,13 +788,21 @@ class TestMultiTurnQuality:
         )
 
         scores = []
+        per_conv_entries: list[tuple[str | None, float | None]] = []
         for replayed in mt_responses:
             sample = build_ragas_multiturn_sample(replayed)
             if len(sample.user_input) < 4:  # Need at least 2 turns
                 continue
             try:
                 score = await metric.multi_turn_ascore(sample)
-                scores.append(float(score))
+                fval = float(score)
+                scores.append(fval)
+                valid_turns = [
+                    t for t in replayed.get("turns", [])
+                    if not t.get("error") and t.get("trace_id")
+                ]
+                last_trace_id = valid_turns[-1]["trace_id"] if valid_turns else None
+                per_conv_entries.append((last_trace_id, fval))
             except Exception as exc:
                 logger.warning(
                     "Context Carryover failed for %s: %s",
@@ -729,6 +818,9 @@ class TestMultiTurnQuality:
             _CONTEXT_CARRYOVER_THRESHOLD,
         )
         _log_mt_score_distribution("Context Carryover", scores)
+        _log_mt_per_conversation_scores(
+            eval_langfuse_client, "context_carryover", per_conv_entries
+        )
         _log_mt_experiment_to_langfuse(
             eval_langfuse_client,
             {"context_carryover": mean_score},
@@ -786,13 +878,21 @@ class TestMultiTurnQuality:
             ]
 
         scores = []
+        per_conv_entries: list[tuple[str | None, float | None]] = []
         for replayed in coref_conversations:
             sample = build_ragas_multiturn_sample(replayed)
             if len(sample.user_input) < 4:
                 continue
             try:
                 score = await metric.multi_turn_ascore(sample)
-                scores.append(float(score))
+                fval = float(score)
+                scores.append(fval)
+                valid_turns = [
+                    t for t in replayed.get("turns", [])
+                    if not t.get("error") and t.get("trace_id")
+                ]
+                last_trace_id = valid_turns[-1]["trace_id"] if valid_turns else None
+                per_conv_entries.append((last_trace_id, fval))
             except Exception as exc:
                 logger.warning(
                     "Coreference Resolution failed for %s: %s",
@@ -808,6 +908,9 @@ class TestMultiTurnQuality:
             _COREFERENCE_RESOLUTION_THRESHOLD,
         )
         _log_mt_score_distribution("Coreference Resolution", scores)
+        _log_mt_per_conversation_scores(
+            eval_langfuse_client, "coreference_resolution", per_conv_entries
+        )
         _log_mt_experiment_to_langfuse(
             eval_langfuse_client,
             {"coreference_resolution": mean_score},

@@ -93,6 +93,7 @@ class GeneratedTurn(BaseModel):
     expected_retrieval: bool = True
     requires_context_from: list[int] | None = None
     coreference_targets: list[str] | None = None
+    conversation_goal: str = ""
 
 
 class GeneratedConversation(BaseModel):
@@ -573,6 +574,7 @@ async def _generate_turn(
             expected_retrieval=turn_plan.expected_retrieval,
             requires_context_from=turn_plan.requires_context_from,
             coreference_targets=turn_plan.coreference_targets,
+            conversation_goal=turn_data.get("conversation_goal", ""),
         )
     except (json.JSONDecodeError, KeyError) as exc:
         logger.warning(
@@ -669,6 +671,8 @@ async def _generate_all(
                     all_turns_ok = False
                     break
                 generated_turns.append(turn)
+                if turn.conversation_goal:
+                    conversation_goal = turn.conversation_goal
 
             if not all_turns_ok or not generated_turns:
                 continue
@@ -704,7 +708,7 @@ def main() -> None:
     import asyncio
 
     from rag_api.config import Settings
-    from rag_api.services.ai import get_ragas_eval_llm
+    from rag_api.services.ai import create_chat_model
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
@@ -715,11 +719,15 @@ def main() -> None:
         print("       Set AI_SERVICE_API_KEY (and related vars) in your .env file.")
         sys.exit(1)
 
-    # Use the same model as Ragas eval llm to ensure consistency with evaluation conditions.
-    # temperature=0.7 for more diverse conversations; max_retries=2 for transient errors.
-    # Kwargs must be passed here — InstructorLLM.generate reads from model_args, not
-    # from instance attributes (mutating the returned object has no effect).
-    chat_model = get_ragas_eval_llm(temperature=0.7, max_retries=2)
+    # Use the LangChain chat model factory (ainvoke-compatible) with the eval
+    # deployment. get_ragas_eval_llm() returns an InstructorLLM — a Ragas-only
+    # wrapper — which has no ainvoke and can't drive the generation pipeline.
+    chat_model = create_chat_model(
+        settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
+        temperature=0.7,
+        max_retries=2,
+        streaming=False,
+    )
 
     print("Loading corpus from sample content modules...")
     corpus = _load_corpus()
