@@ -72,10 +72,12 @@ app.include_router(root_router)
 if __name__ == "__main__":
     import uvicorn
 
+    logging.info(f"Starting RAG API in {settings.ENV} mode...")
     uvicorn.run(
         "__main__:app",
         host="0.0.0.0",
         port=settings.API_PORT,
         log_level="info" if settings.IS_PRODUCTION else settings.LOG_LEVEL,
-        reload=True,
+        reload=settings.ENV == "development",
+        reload_includes=["**/*.py"] if settings.ENV == "development" else None,
     )

@@ -3,12 +3,12 @@ from typing import Annotated, Optional
 from uuid import uuid4
 
 from langchain_core.documents import Document
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.runnables.config import RunnableConfig
 from langchain_core.tools import tool
 from langchain_core.vectorstores import VectorStore
-from langchain_core.language_models.chat_models import BaseChatModel
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -54,7 +54,7 @@ def _tokenize_spanish(text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Fallback system prompt for the generate node.
+# Fallback system prompt for the generate and query_or_respond nodes.
 #
 # Uses Langfuse {{variable}} syntax so the same template can be pasted into
 # the Langfuse prompt editor without modification.  When langfuse_client is
@@ -68,6 +68,10 @@ _GENERATE_SYSTEM_PROMPT = (
     "if they wish to paraphrase the question or ask another one. "
     "If you need more context, ask for it."
     "\n\n{{context}}"
+)
+
+_QUERY_RESPOND_SYSTEM_PROMPT = (
+    "Your name is {{assistant_name}}, a joyful and helpful assistant. "
 )
 
 # ---------------------------------------------------------------------------
@@ -200,8 +204,9 @@ class RAGAssistant:
         bm25_min_score: float = 0.0,
         final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
-        generate_prompt_name: str = "rag-generate",
-        message_window: int = 20,
+        generate_prompt_name: Optional[str] = "rag-generate",
+        query_respond_prompt_name: Optional[str] = "rag-query-or-respond",
+        message_window: Optional[int] = 20,
     ):
         """
         Initialize the RAGAssistant.
@@ -219,6 +224,7 @@ class RAGAssistant:
             final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
             langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
             generate_prompt_name (str, optional): Name of the Langfuse text prompt used by the generate node. Defaults to "rag-generate".
+            query_respond_prompt_name (str, optional): Name of the Langfuse text prompt used by the query_or_respond node. Defaults to "rag-query_respond".
             message_window (int, optional): Max recent messages sent to the LLM. 0 = unlimited. Defaults to 20.
         """
         self.vector_store = vector_store
@@ -239,6 +245,7 @@ class RAGAssistant:
         self.final_k = final_k
         self.langfuse_client = langfuse_client
         self.generate_prompt_name = generate_prompt_name
+        self.query_respond_prompt_name = query_respond_prompt_name
         self.message_window = message_window
         self.graph = self._create_assistant()
 
@@ -289,24 +296,70 @@ class RAGAssistant:
             except Exception:
                 return {"user_memory_context": ""}
 
-        async def query_or_respond(state: RAGAssistant.State):
+        async def query_or_respond(state: RAGAssistant.State, config: RunnableConfig):
             """
             Generate tool call for retrieval or respond if there is enough context.
+
+            The system prompt is fetched from Langfuse when langfuse_client is
+            set, enabling versioning and evaluation in the Langfuse UI.  On
+            network failure or when the client is absent, _QUERY_RESPOND_SYSTEM_PROMPT
+            is used as a fallback.  The resolved Langfuse prompt object is
+            forwarded as ``langfuse_prompt`` metadata so the Langfuse callback
+            handler can link this generation to the correct prompt version.
+
+            Args:
+                state (RAGAssistant.State): The current state of the assistant.
+                config (RunnableConfig): Injected by LangGraph; carries callbacks
+                    and session metadata.
             """
             llm_with_tools = self.chat_model.bind_tools([retrieve])
 
-            system_content = (
-                f"Your name is {self.assistant_name}, a joyful and helpful assistant."
-            )
             memory_ctx = state.get("user_memory_context", "")
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
                 self.message_window,
             )
-            prompt = _inject_memory_message(
-                [SystemMessage(system_content)] + messages, memory_ctx
-            )
-            response = await llm_with_tools.ainvoke(prompt)
+
+            response = None
+            if self.langfuse_client is not None:
+                try:
+                    lf_prompt = self.langfuse_client.get_prompt(
+                        self.query_respond_prompt_name,
+                        cache_ttl_seconds=3600,
+                    )
+                    # Build a ChatPromptTemplate with langfuse_prompt in its metadata
+                    # so the Langfuse callback handler can link this generation to the
+                    # fetched prompt version (the handler reads from template metadata,
+                    # not from the LLM invocation config).
+                    langchain_template = ChatPromptTemplate(
+                        messages=[
+                            ("system", lf_prompt.get_langchain_prompt()),
+                            MessagesPlaceholder("conversation"),
+                        ],
+                        metadata={"langfuse_prompt": lf_prompt},
+                    )
+                    # Invoke the template first so the callback handler emits the
+                    # prompt-link event, then call the LLM with the formatted messages.
+                    formatted = await langchain_template.ainvoke(
+                        {
+                            "assistant_name": self.assistant_name,
+                            "conversation": messages,
+                        },
+                        config=config,
+                    )
+                    prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
+                    response = await llm_with_tools.ainvoke(prompt, config=config)
+                except Exception:
+                    pass
+            if response is None:
+                system_message_content = _QUERY_RESPOND_SYSTEM_PROMPT.replace(
+                    "{{assistant_name}}", self.assistant_name
+                )
+                prompt = _inject_memory_message(
+                    [SystemMessage(system_message_content)] + messages,
+                    memory_ctx,
+                )
+                response = await llm_with_tools.ainvoke(prompt, config=config)
             return {"messages": [response]}
 
         async def dense_retrieve(state: RAGAssistant.State):
@@ -412,16 +465,6 @@ class RAGAssistant:
 
             docs_content = "\n\n".join(tm.content for tm in tool_messages)
 
-            lf_prompt = None
-            if self.langfuse_client is not None:
-                try:
-                    lf_prompt = self.langfuse_client.get_prompt(
-                        self.generate_prompt_name,
-                        cache_ttl_seconds=300,
-                    )
-                except Exception:
-                    pass
-
             conversation_messages = _apply_window(
                 [
                     message
@@ -436,8 +479,12 @@ class RAGAssistant:
             memory_ctx = state.get("user_memory_context", "")
 
             response = None
-            if lf_prompt is not None:
+            if self.langfuse_client is not None:
                 try:
+                    lf_prompt = self.langfuse_client.get_prompt(
+                        self.generate_prompt_name,
+                        cache_ttl_seconds=3600,
+                    )
                     # Build a ChatPromptTemplate with langfuse_prompt in its metadata
                     # so the Langfuse callback handler can link this generation to the
                     # fetched prompt version (the handler reads from template metadata,

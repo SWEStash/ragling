@@ -720,8 +720,7 @@ def main() -> None:
         sys.exit(1)
 
     # Use the LangChain chat model factory (ainvoke-compatible) with the eval
-    # deployment. get_ragas_eval_llm() returns an InstructorLLM — a Ragas-only
-    # wrapper — which has no ainvoke and can't drive the generation pipeline.
+    # deployment and custom temperature for diverse generation.
     chat_model = create_chat_model(
         settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
         temperature=0.7,

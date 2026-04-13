@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     API_VERSION: str = __version__
 
     # Development mode
-    ENV: str = Field("production")
+    ENV: str = Field("development")
 
     @computed_field
     @property

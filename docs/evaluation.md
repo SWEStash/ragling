@@ -186,16 +186,14 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
 1. Loads `eval_multiturn_dataset.json` (skips if missing)
 2. Replays each conversation through the real `RAGAssistant` with LangGraph checkpointing
-3. Runs three groups of metrics:
+3. Runs two groups of metrics:
 
-*Conversation-level (Ragas native multi-turn):*
+*Conversation-level:*
 
 | Metric | Threshold | What it measures |
 |---|---|---|
 | Topic Adherence | ≥ 0.60 | Does the system address topics raised across all turns? |
-| Goal Accuracy | ≥ 0.55 | Did the conversation achieve the user's information goal? |
-| Coherence | ≥ 0.60 | Non-contradictory, builds on prior context? |
-| Tool Call Accuracy | ≥ 0.55 | Correct retrieval decisions (retrieve vs reuse)? |
+| Conversation Quality | ≥ 0.55 | Goal achievement + coherence (combined AspectCritic) |
 
 *Per-turn decomposed (averaged across all turns):*
 
@@ -205,18 +203,10 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 | Turn Relevancy | ≥ 0.60 | Per-turn answer addresses the question |
 | Retrieval Degradation | ≤ 0.15 | Quality drop from turn 1 to last turn |
 
-*Custom LLM-as-judge:*
-
-| Metric | Threshold | What it measures |
-|---|---|---|
-| Context Carryover | ≥ 0.55 | Uses prior turns' info without redundant retrieval |
-| Coreference Resolution | ≥ 0.50 | Resolves pronouns/references to earlier entities |
-
 4. Logs scores to Langfuse at three granularities (see [Langfuse Integration](#langfuse-integration)):
    - Aggregated means → shared eval run span (`ragas_mt_*`)
    - Per-conversation scores → each conversation's last turn trace (`ragas_mt_*`)
    - Per-turn scores → each turn's own trace (`ragas_mt_turn_*`)
-5. Generates a per-pattern breakdown (informational, never fails)
 
 **The eval suite is stateless**: it never seeds or cleans the database.
 
@@ -280,7 +270,7 @@ For single-turn tests, the "per conversation" and "per turn" levels collapse to 
 | Prefix | Where it appears | Examples |
 |---|---|---|
 | `ragas_` | Single-turn per-question traces + run aggregate | `ragas_faithfulness`, `ragas_answer_relevancy` |
-| `ragas_mt_` | Multi-turn per-conversation (last turn trace) + run aggregate | `ragas_mt_topic_adherence`, `ragas_mt_conversation_coherence` |
+| `ragas_mt_` | Multi-turn per-conversation (last turn trace) + run aggregate | `ragas_mt_topic_adherence`, `ragas_mt_conversation_quality` |
 | `ragas_mt_turn_` | Multi-turn per-turn traces | `ragas_mt_turn_faithfulness`, `ragas_mt_turn_answer_relevancy`, `ragas_mt_turn_faithfulness_degradation` |
 
 The `ragas_mt_*` name is shared between the per-conversation trace score and the run-aggregate score. This means you can filter Langfuse by score name `ragas_mt_topic_adherence` and see both the distribution across individual conversations and the overall mean in the same view.
@@ -294,7 +284,7 @@ Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`
 ### Navigating scores in the Langfuse UI
 
 - **Eval run overview**: filter traces by tag `eval_run:<run_name>`, then open the `eval-run-*` aggregate trace to see all `ragas_*` and `ragas_mt_*` means.
-- **Per-conversation drill-down**: open the last turn's trace of any conversation to see its `ragas_mt_*` scores (topic adherence, coherence, goal accuracy, etc.).
+- **Per-conversation drill-down**: open the last turn's trace of any conversation to see its `ragas_mt_*` scores (topic adherence, conversation quality).
 - **Per-turn drill-down**: open any individual turn trace to see `ragas_mt_turn_faithfulness` and `ragas_mt_turn_answer_relevancy`.
 - **Cross-run comparison**: Langfuse Sessions view groups all runs by `session_id`; each `eval-run-*` session holds its aggregate scores.
 
@@ -323,6 +313,46 @@ The evaluation suite is **not** part of the default CI run — it requires real 
 Recommended CI strategy:
 - `pytest -m "not evaluation and not e2e"` — runs on every PR (fast, no external services)
 - `make run-eval` — runs in a scheduled job (single-turn + multi-turn metrics, e.g. weekly)
+
+---
+
+## Expected LLM Call Budget
+
+A full `make run-eval` triggers two categories of LLM calls: **RAG inference** (the assistant answering questions via the eval chat model) and **Ragas scoring** (the eval LLM judging quality). The table below assumes the default dataset sizes (60 silver pairs, 20 multi-turn conversations) and sampling limits (30 single-turn, 15 multi-turn).
+
+| Phase | RAG calls | Eval LLM calls | Notes |
+|---|---|---|---|
+| Single-turn response collection | 60 | — | 30 questions × 2 (query_or_respond + generate) |
+| Ragas single-turn evaluate() | — | ~210 | 5 metrics × 30 rows; faithfulness ≈ 2 calls/row |
+| Multi-turn conversation replay | ~112 | — | ~56 turns × 2 |
+| Topic Adherence | — | 15 | 1 per conversation |
+| Conversation Quality | — | 15 | 1 per conversation (combined goal + coherence) |
+| Turn Faithfulness (fixture) | — | ~56 | 1 per turn with contexts |
+| Turn Answer Relevancy | — | ~56 | ragas.evaluate() on ~56 turns |
+| Retrieval Degradation | — | 0 | Reuses faithfulness fixture |
+| **Total** | **~172** | **~352** | **~524 LLM calls** |
+
+Cost estimate: ~$0.50–$1.50 per run (Azure OpenAI GPT-4o-mini pricing).
+
+---
+
+## Traceability
+
+The summary CSV (`reports/eval_summary_*.csv`) includes traceability columns to verify eval completeness:
+
+| Column | Meaning |
+|---|---|
+| `expected_llm_calls` | How many scoring LLM calls the metric expected |
+| `actual_traces` | How many scores were successfully computed |
+| `failed_traces` | Traces that failed (returned None) |
+| `scoring_errors` | Ragas metric calls that raised exceptions |
+
+A special `suite=metadata` row at the end of the CSV records dataset sizes and run totals:
+- `dataset_single_turn_pairs`, `dataset_single_turn_sampled`
+- `dataset_multiturn_conversations`, `dataset_multiturn_sampled`, `dataset_multiturn_total_turns`
+- `single_turn_rag_llm_calls`, `multiturn_rag_llm_calls`
+
+Use these to confirm that a run completed fully. If `scoring_errors` is non-zero for a metric, some scores were lost to timeouts or rate limits — the mean may be unreliable.
 
 ---
 

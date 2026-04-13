@@ -127,15 +127,15 @@ def main() -> None:
         from ragas.testset.transforms import apply_transforms, default_transforms
 
         from rag_api.services.ai import (
+            chat_model_eval,
             get_ragas_eval_embeddings,
-            get_ragas_eval_llm,
         )
     except ImportError as exc:
         print(f"ERROR: Missing dependency — {exc}")
         print("       Install dev dependencies: uv sync --group dev")
         sys.exit(1)
 
-    ragas_llm = get_ragas_eval_llm()
+    ragas_llm = chat_model_eval
     ragas_embeddings = get_ragas_eval_embeddings()
 
     print(f"Loading eval DB manifest from {_MANIFEST_PATH}...")

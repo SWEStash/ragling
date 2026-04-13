@@ -18,8 +18,8 @@ Prerequisites:
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime, timezone
 
 import pytest
 
@@ -38,6 +38,9 @@ _ANSWER_CORRECTNESS_THRESHOLD = 0.50
 
 # Minimum critical floor for individual pairs (warning only)
 _CRITICAL_FLOOR = 0.30
+
+# Concurrency limit for parallel RAG inference (Azure OpenAI rate-limit guard)
+_INFERENCE_CONCURRENCY = 5
 
 
 # ---------------------------------------------------------------------------
@@ -61,9 +64,7 @@ async def _run_assistant(
     from rag_api.services.chat import ChatSession
 
     extra_metadata = {"eval_run": eval_run_name} if eval_run_name else None
-    extra_tags = (
-        [f"eval_run:{eval_run_name}", "eval"] if eval_run_name else None
-    )
+    extra_tags = [f"eval_run:{eval_run_name}", "eval"] if eval_run_name else None
 
     chat_session = ChatSession(
         assistant=assistant,
@@ -83,40 +84,60 @@ async def _collect_responses(
     pairs: list[dict],
     max_pairs: int = 30,
     eval_run_name: str | None = None,
+    concurrency: int = _INFERENCE_CONCURRENCY,
 ) -> tuple[list[str], list[str], list[list[str]], list[str], list[str | None]]:
     """
-    Run the assistant against the eval dataset and collect responses.
+    Run the assistant against the eval dataset and collect responses concurrently.
+
+    Questions are run in parallel (bounded by ``concurrency``) to reduce wall
+    time — same pattern as multi-turn replay.
 
     Returns:
         (questions, answers, contexts_per_question, ground_truths, trace_ids)
     """
     sample = pairs[:max_pairs]
-    questions, answers, contexts_list, ground_truths, trace_ids = [], [], [], [], []
+    semaphore = asyncio.Semaphore(concurrency)
 
-    for pair in sample:
+    async def _run_one(pair):
         question = pair.get("question", "")
         reference = pair.get("reference", "")
         if not question or not reference:
-            continue
-        try:
-            answer, contexts, trace_id = await _run_assistant(
-                assistant, question, eval_run_name=eval_run_name
-            )
-            questions.append(question)
-            answers.append(answer)
-            contexts_list.append(contexts if contexts else [""])
-            ground_truths.append(reference)
-            trace_ids.append(trace_id)
-            logger.debug(
-                "Q: %s | A (len=%d) | C count=%d",
-                question[:60],
-                len(answer),
-                len(contexts),
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed to run assistant for question '%s': %s", question[:60], exc
-            )
+            return None
+        async with semaphore:
+            try:
+                answer, contexts, trace_id = await _run_assistant(
+                    assistant, question, eval_run_name=eval_run_name
+                )
+                logger.debug(
+                    "Q: %s | A (len=%d) | C count=%d",
+                    question[:60],
+                    len(answer),
+                    len(contexts),
+                )
+                return (
+                    question,
+                    answer,
+                    contexts if contexts else [""],
+                    reference,
+                    trace_id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to run assistant for question '%s': %s", question[:60], exc
+                )
+                return None
+
+    # asyncio.gather preserves input order so lists stay aligned
+    raw = await asyncio.gather(*[_run_one(pair) for pair in sample])
+    questions, answers, contexts_list, ground_truths, trace_ids = [], [], [], [], []
+    for r in raw:
+        if r is not None:
+            q, a, c, gt, tid = r
+            questions.append(q)
+            answers.append(a)
+            contexts_list.append(c)
+            ground_truths.append(gt)
+            trace_ids.append(tid)
 
     return questions, answers, contexts_list, ground_truths, trace_ids
 
@@ -154,7 +175,7 @@ def _log_score_distribution(metric_name: str, df, column: str) -> None:
         scores.std(),
         len(scores),
     )
-    below_floor = df[scores < _CRITICAL_FLOOR]
+    below_floor = df[df[column].notna() & (df[column] < _CRITICAL_FLOOR)]
     if not below_floor.empty:
         logger.warning(
             "%d pair(s) scored below critical floor %.2f for %s:",
@@ -178,6 +199,8 @@ def _log_per_question_scores(
     Lets you click into a specific question's trace in the UI and see exactly
     which metric value it earned — invaluable for debugging quality regressions.
     """
+    from pandas import isna
+
     if langfuse_handle is None:
         return
     client = langfuse_handle["client"]
@@ -186,7 +209,7 @@ def _log_per_question_scores(
             if row_idx >= len(trace_ids):
                 break
             trace_id = trace_ids[row_idx]
-            if trace_id is None or value is None:
+            if trace_id is None or value is None or isna(value):
                 continue
             try:
                 fvalue = float(value)
@@ -202,17 +225,14 @@ def _log_per_question_scores(
         logger.warning("Failed to log per-question scores for %s: %s", column, exc)
 
 
-def _log_experiment_to_langfuse(
-    langfuse_handle,
-    scores: dict,
-    run_name: str,
-) -> None:
+def _log_experiment_to_langfuse(langfuse_handle, scores: dict, eval_run_name) -> None:
     """Log evaluation scores to Langfuse.
 
     Scores are attached to both the real run-level trace and the run session,
     so they're discoverable from the run trace drill-down and from the
     Sessions view.
     """
+    run_name = eval_run_name
     if langfuse_handle is None:
         return
     client = langfuse_handle["client"]
@@ -244,7 +264,9 @@ class TestRagasQuality:
     """Ragas quality gate tests — all run against the seeded 'rag_eval' collection."""
 
     @pytest.fixture(scope="class")
-    async def responses(self, eval_assistant, eval_dataset, eval_langfuse_client):
+    async def responses(
+        self, eval_assistant, eval_dataset, eval_langfuse_client, eval_csv_exporter
+    ):
         """
         Collect assistant responses for all eval pairs once per test class.
         Shared across individual metric tests to avoid redundant API calls.
@@ -268,6 +290,22 @@ class TestRagasQuality:
             f"Only {len(questions)} successful responses collected (minimum 5 required) — "
             "check eval_assistant and eval dataset"
         )
+        if eval_csv_exporter:
+            type_map = {
+                p["question"]: p.get("metadata", {}).get("type", "simple")
+                for p in eval_dataset
+            }
+            question_types = [type_map.get(q, "simple") for q in questions]
+            eval_csv_exporter.record_single_turn_base(
+                questions, ground_truths, answers, trace_ids, question_types
+            )
+            n_failed = len([t for t in trace_ids if t is None])
+            eval_csv_exporter.record_metadata(
+                dataset_single_turn_pairs=len(eval_dataset),
+                dataset_single_turn_sampled=len(questions),
+                single_turn_failed_traces=n_failed,
+                single_turn_rag_llm_calls=len(questions) * 2,
+            )
         return {
             "questions": questions,
             "answers": answers,
@@ -276,17 +314,31 @@ class TestRagasQuality:
             "trace_ids": trace_ids,
         }
 
-    async def test_faithfulness_above_threshold(
-        self, responses, eval_ragas_llm, eval_langfuse_client
-    ):
+    @pytest.fixture(scope="class")
+    def ragas_results(self, responses, eval_ragas_llm, eval_ragas_embeddings):
         """
-        Faithfulness: does the answer contain only claims supported by the retrieved context?
-        Threshold: mean >= 0.70
+        Run ALL five Ragas metrics in a single evaluate() call.
+
+        Batching avoids five separate API-call loops over the same dataset and
+        eliminates the redundant re-evaluation in test_per_question_type_breakdown.
+        Each individual metric test reads its slice from this shared result.
         """
         from ragas import evaluate
-        from ragas.metrics import faithfulness
+        from ragas.metrics import (
+            answer_correctness,
+            answer_relevancy,
+            context_precision,
+            context_recall,
+            faithfulness,
+        )
+        from ragas.run_config import RunConfig
 
         faithfulness.llm = eval_ragas_llm
+        answer_relevancy.llm = eval_ragas_llm
+        answer_relevancy.embeddings = eval_ragas_embeddings
+        context_recall.llm = eval_ragas_llm
+        context_precision.llm = eval_ragas_llm
+        answer_correctness.llm = eval_ragas_llm
 
         dataset = _build_ragas_dataset(
             responses["questions"],
@@ -294,25 +346,62 @@ class TestRagasQuality:
             responses["contexts"],
             responses["ground_truths"],
         )
-        result = evaluate(dataset, metrics=[faithfulness])
-        score = aggregate_score(result, "faithfulness")
+        return evaluate(
+            dataset,
+            metrics=[
+                faithfulness,
+                answer_relevancy,
+                context_recall,
+                context_precision,
+                answer_correctness,
+            ],
+            embeddings=eval_ragas_embeddings,
+            run_config=RunConfig(max_workers=2, timeout=600),
+        )
+
+    async def test_faithfulness_above_threshold(
+        self,
+        responses,
+        ragas_results,
+        eval_langfuse_client,
+        eval_csv_exporter,
+        eval_run_name,
+    ):
+        """
+        Faithfulness: does the answer contain only claims supported by the retrieved context?
+        Threshold: mean >= 0.70
+        """
+        score = aggregate_score(ragas_results, "faithfulness")
         logger.info(
             "Faithfulness: %.3f (threshold=%.2f)", score, _FAITHFULNESS_THRESHOLD
         )
 
-        _log_score_distribution("Faithfulness", result.to_pandas(), "faithfulness")
+        df = ragas_results.to_pandas()
+        _log_score_distribution("Faithfulness", df, "faithfulness")
         _log_per_question_scores(
             eval_langfuse_client,
-            result.to_pandas(),
+            df,
             "faithfulness",
             responses["trace_ids"],
         )
-
         _log_experiment_to_langfuse(
-            eval_langfuse_client,
-            {"faithfulness": score},
-            run_name=f"eval-faithfulness-{datetime.now(timezone.utc).date()}",
+            eval_langfuse_client, {"faithfulness": score}, eval_run_name
         )
+        if eval_csv_exporter:
+            eval_csv_exporter.record_single_turn_metric(
+                "faithfulness", df["faithfulness"].tolist()
+            )
+            n = len(responses["questions"])
+            n_valid = df["faithfulness"].notna().sum()
+            eval_csv_exporter.record_summary(
+                "single_turn",
+                "faithfulness",
+                score,
+                _FAITHFULNESS_THRESHOLD,
+                expected_llm_calls=n,
+                actual_traces=int(n_valid),
+                scoring_errors=n - int(n_valid),
+            )
 
         assert score >= _FAITHFULNESS_THRESHOLD, (
             f"Faithfulness {score:.3f} is below threshold {_FAITHFULNESS_THRESHOLD}. "
@@ -320,47 +409,50 @@ class TestRagasQuality:
         )
 
     async def test_answer_relevancy_above_threshold(
-        self, responses, eval_ragas_llm, eval_ragas_embeddings, eval_langfuse_client
+        self,
+        responses,
+        ragas_results,
+        eval_langfuse_client,
+        eval_csv_exporter,
+        eval_run_name,
     ):
         """
         Answer Relevancy: is the answer relevant to the question (not evasive or off-topic)?
         Threshold: mean >= 0.65
         """
-        from ragas import evaluate
-        from ragas.metrics import answer_relevancy
-
-        answer_relevancy.llm = eval_ragas_llm
-        answer_relevancy.embeddings = eval_ragas_embeddings
-
-        dataset = _build_ragas_dataset(
-            responses["questions"],
-            responses["answers"],
-            responses["contexts"],
-            responses["ground_truths"],
-        )
-        result = evaluate(dataset, metrics=[answer_relevancy])
-        score = aggregate_score(result, "answer_relevancy")
+        score = aggregate_score(ragas_results, "answer_relevancy")
         logger.info(
             "Answer Relevancy: %.3f (threshold=%.2f)",
             score,
             _ANSWER_RELEVANCY_THRESHOLD,
         )
 
-        _log_score_distribution(
-            "Answer Relevancy", result.to_pandas(), "answer_relevancy"
-        )
+        df = ragas_results.to_pandas()
+        _log_score_distribution("Answer Relevancy", df, "answer_relevancy")
         _log_per_question_scores(
             eval_langfuse_client,
-            result.to_pandas(),
+            df,
             "answer_relevancy",
             responses["trace_ids"],
         )
-
         _log_experiment_to_langfuse(
-            eval_langfuse_client,
-            {"answer_relevancy": score},
-            run_name=f"eval-relevancy-{datetime.now(timezone.utc).date()}",
+            eval_langfuse_client, {"answer_relevancy": score}, eval_run_name
         )
+        if eval_csv_exporter:
+            eval_csv_exporter.record_single_turn_metric(
+                "answer_relevancy", df["answer_relevancy"].tolist()
+            )
+            n = len(responses["questions"])
+            n_valid = df["answer_relevancy"].notna().sum()
+            eval_csv_exporter.record_summary(
+                "single_turn",
+                "answer_relevancy",
+                score,
+                _ANSWER_RELEVANCY_THRESHOLD,
+                expected_llm_calls=n,
+                actual_traces=int(n_valid),
+                scoring_errors=n - int(n_valid),
+            )
 
         assert score >= _ANSWER_RELEVANCY_THRESHOLD, (
             f"Answer relevancy {score:.3f} is below threshold {_ANSWER_RELEVANCY_THRESHOLD}. "
@@ -368,42 +460,48 @@ class TestRagasQuality:
         )
 
     async def test_context_recall_above_threshold(
-        self, responses, eval_ragas_llm, eval_langfuse_client
+        self,
+        responses,
+        ragas_results,
+        eval_langfuse_client,
+        eval_csv_exporter,
+        eval_run_name,
     ):
         """
         Context Recall: does the retrieved context contain the information needed to answer?
         Threshold: mean >= 0.60
         """
-        from ragas import evaluate
-        from ragas.metrics import context_recall
-
-        context_recall.llm = eval_ragas_llm
-
-        dataset = _build_ragas_dataset(
-            responses["questions"],
-            responses["answers"],
-            responses["contexts"],
-            responses["ground_truths"],
-        )
-        result = evaluate(dataset, metrics=[context_recall])
-        score = aggregate_score(result, "context_recall")
+        score = aggregate_score(ragas_results, "context_recall")
         logger.info(
             "Context Recall: %.3f (threshold=%.2f)", score, _CONTEXT_RECALL_THRESHOLD
         )
 
-        _log_score_distribution("Context Recall", result.to_pandas(), "context_recall")
+        df = ragas_results.to_pandas()
+        _log_score_distribution("Context Recall", df, "context_recall")
         _log_per_question_scores(
             eval_langfuse_client,
-            result.to_pandas(),
+            df,
             "context_recall",
             responses["trace_ids"],
         )
-
         _log_experiment_to_langfuse(
-            eval_langfuse_client,
-            {"context_recall": score},
-            run_name=f"eval-recall-{datetime.now(timezone.utc).date()}",
+            eval_langfuse_client, {"context_recall": score}, eval_run_name
         )
+        if eval_csv_exporter:
+            eval_csv_exporter.record_single_turn_metric(
+                "context_recall", df["context_recall"].tolist()
+            )
+            n = len(responses["questions"])
+            n_valid = df["context_recall"].notna().sum()
+            eval_csv_exporter.record_summary(
+                "single_turn",
+                "context_recall",
+                score,
+                _CONTEXT_RECALL_THRESHOLD,
+                expected_llm_calls=n,
+                actual_traces=int(n_valid),
+                scoring_errors=n - int(n_valid),
+            )
 
         assert score >= _CONTEXT_RECALL_THRESHOLD, (
             f"Context recall {score:.3f} is below threshold {_CONTEXT_RECALL_THRESHOLD}. "
@@ -411,47 +509,51 @@ class TestRagasQuality:
         )
 
     async def test_context_precision_above_threshold(
-        self, responses, eval_ragas_llm, eval_langfuse_client
+        self,
+        responses,
+        ragas_results,
+        eval_langfuse_client,
+        eval_csv_exporter,
+        eval_run_name,
     ):
         """
         Context Precision: are the retrieved documents actually relevant to the question?
         Complements Context Recall — measures retrieval precision.
         Threshold: mean >= 0.55
         """
-        from ragas import evaluate
-        from ragas.metrics import context_precision
-
-        context_precision.llm = eval_ragas_llm
-
-        dataset = _build_ragas_dataset(
-            responses["questions"],
-            responses["answers"],
-            responses["contexts"],
-            responses["ground_truths"],
-        )
-        result = evaluate(dataset, metrics=[context_precision])
-        score = aggregate_score(result, "context_precision")
+        score = aggregate_score(ragas_results, "context_precision")
         logger.info(
             "Context Precision: %.3f (threshold=%.2f)",
             score,
             _CONTEXT_PRECISION_THRESHOLD,
         )
 
-        _log_score_distribution(
-            "Context Precision", result.to_pandas(), "context_precision"
-        )
+        df = ragas_results.to_pandas()
+        _log_score_distribution("Context Precision", df, "context_precision")
         _log_per_question_scores(
             eval_langfuse_client,
-            result.to_pandas(),
+            df,
             "context_precision",
             responses["trace_ids"],
         )
-
         _log_experiment_to_langfuse(
-            eval_langfuse_client,
-            {"context_precision": score},
-            run_name=f"eval-precision-{datetime.now(timezone.utc).date()}",
+            eval_langfuse_client, {"context_precision": score}, eval_run_name
         )
+        if eval_csv_exporter:
+            eval_csv_exporter.record_single_turn_metric(
+                "context_precision", df["context_precision"].tolist()
+            )
+            n = len(responses["questions"])
+            n_valid = df["context_precision"].notna().sum()
+            eval_csv_exporter.record_summary(
+                "single_turn",
+                "context_precision",
+                score,
+                _CONTEXT_PRECISION_THRESHOLD,
+                expected_llm_calls=n,
+                actual_traces=int(n_valid),
+                scoring_errors=n - int(n_valid),
+            )
 
         assert score >= _CONTEXT_PRECISION_THRESHOLD, (
             f"Context precision {score:.3f} is below threshold {_CONTEXT_PRECISION_THRESHOLD}. "
@@ -461,53 +563,49 @@ class TestRagasQuality:
     async def test_answer_correctness_above_threshold(
         self,
         responses,
-        eval_ragas_llm,
-        eval_ragas_embeddings,
+        ragas_results,
         eval_langfuse_client,
+        eval_csv_exporter,
+        eval_run_name,
     ):
         """
         Answer Correctness: does the answer match the ground truth?
         Direct factual accuracy check, not just faithfulness to context.
         Threshold: mean >= 0.50
         """
-        from ragas import evaluate
-        from ragas.metrics import answer_correctness
-
-        answer_correctness.llm = eval_ragas_llm
-
-        dataset = _build_ragas_dataset(
-            responses["questions"],
-            responses["answers"],
-            responses["contexts"],
-            responses["ground_truths"],
-        )
-        result = evaluate(
-            dataset,
-            metrics=[answer_correctness],
-            embeddings=eval_ragas_embeddings,
-        )
-        score = aggregate_score(result, "answer_correctness")
+        score = aggregate_score(ragas_results, "answer_correctness")
         logger.info(
             "Answer Correctness: %.3f (threshold=%.2f)",
             score,
             _ANSWER_CORRECTNESS_THRESHOLD,
         )
 
-        _log_score_distribution(
-            "Answer Correctness", result.to_pandas(), "answer_correctness"
-        )
+        df = ragas_results.to_pandas()
+        _log_score_distribution("Answer Correctness", df, "answer_correctness")
         _log_per_question_scores(
             eval_langfuse_client,
-            result.to_pandas(),
+            df,
             "answer_correctness",
             responses["trace_ids"],
         )
-
         _log_experiment_to_langfuse(
-            eval_langfuse_client,
-            {"answer_correctness": score},
-            run_name=f"eval-correctness-{datetime.now(timezone.utc).date()}",
+            eval_langfuse_client, {"answer_correctness": score}, eval_run_name
         )
+        if eval_csv_exporter:
+            eval_csv_exporter.record_single_turn_metric(
+                "answer_correctness", df["answer_correctness"].tolist()
+            )
+            n = len(responses["questions"])
+            n_valid = df["answer_correctness"].notna().sum()
+            eval_csv_exporter.record_summary(
+                "single_turn",
+                "answer_correctness",
+                score,
+                _ANSWER_CORRECTNESS_THRESHOLD,
+                expected_llm_calls=n,
+                actual_traces=int(n_valid),
+                scoring_errors=n - int(n_valid),
+            )
 
         assert score >= _ANSWER_CORRECTNESS_THRESHOLD, (
             f"Answer correctness {score:.3f} is below threshold {_ANSWER_CORRECTNESS_THRESHOLD}. "
@@ -515,44 +613,22 @@ class TestRagasQuality:
         )
 
     async def test_per_question_type_breakdown(
-        self,
-        responses,
-        eval_dataset,
-        eval_ragas_llm,
-        eval_ragas_embeddings,
-        eval_langfuse_client,
+        self, ragas_results, eval_dataset, eval_langfuse_client, eval_run_name
     ):
         """
         Informational breakdown: compare metric scores for single-hop vs multi-hop questions.
 
         This test never fails — it logs results for observability. Useful for understanding
         where the RAG pipeline struggles before tightening thresholds.
+
+        Reuses the already-computed ragas_results (no extra LLM calls).
         """
-        from ragas import evaluate
-        from ragas.metrics import answer_relevancy, context_recall, faithfulness
-
-        faithfulness.llm = eval_ragas_llm
-        answer_relevancy.llm = eval_ragas_llm
-        answer_relevancy.embeddings = eval_ragas_embeddings
-        context_recall.llm = eval_ragas_llm
-
-        type_map = {
-            p["question"]: p.get("metadata", {}).get("type", "simple")
-            for p in eval_dataset
-        }
-
-        dataset = _build_ragas_dataset(
-            responses["questions"],
-            responses["answers"],
-            responses["contexts"],
-            responses["ground_truths"],
-        )
-
         try:
-            result = evaluate(
-                dataset, metrics=[faithfulness, answer_relevancy, context_recall]
-            )
-            df = result.to_pandas()
+            df = ragas_results.to_pandas()
+            type_map = {
+                p["question"]: p.get("metadata", {}).get("type", "simple")
+                for p in eval_dataset
+            }
             df["question_type"] = df["question"].map(type_map).fillna("simple")
 
             metric_cols = ["faithfulness", "answer_relevancy", "context_recall"]
@@ -573,10 +649,6 @@ class TestRagasQuality:
                 for k, v in breakdown.items():
                     all_scores[f"{metric}_{k}"] = v
 
-            _log_experiment_to_langfuse(
-                eval_langfuse_client,
-                all_scores,
-                run_name=f"eval-breakdown-{datetime.now(timezone.utc).date()}",
-            )
+            _log_experiment_to_langfuse(eval_langfuse_client, all_scores, eval_run_name)
         except Exception as exc:
             logger.warning("Per-type breakdown failed (non-fatal): %s", exc)
