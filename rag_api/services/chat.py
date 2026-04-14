@@ -4,10 +4,9 @@ from uuid import uuid4
 
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.runnables.config import RunnableConfig
-from langchain_core.tools import tool
 from langchain_core.vectorstores import VectorStore
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler as LangfuseCallbackHandler
@@ -23,7 +22,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.models.chat import RetrievalTrace, ScoredDocument
+from rag_api.models.chat import RetrievalTrace, RouterOutput, ScoredDocument
 
 # Stemmer for Python-side BM25 tokenization (Stage 2).
 # NOTE: websearch_to_tsquery('spanish', ...) applies PostgreSQL's Spanish FTS config
@@ -54,24 +53,35 @@ def _tokenize_spanish(text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Fallback system prompt for the generate and query_or_respond nodes.
+# Fallback system prompts for the RAG graph nodes.
 #
 # Uses Langfuse {{variable}} syntax so the same template can be pasted into
 # the Langfuse prompt editor without modification.  When langfuse_client is
-# None (or the remote fetch fails) this constant is used as the prompt.
+# None (or the remote fetch fails) these constants are used as the prompt.
 # ---------------------------------------------------------------------------
 
-_GENERATE_SYSTEM_PROMPT = (
-    "You are a helpful assistant for question-answering tasks. "
+# Base prompt shared by respond_casual and generate nodes (persona, tone, guardrails).
+_BASE_SYSTEM_PROMPT = (
+    "Your name is {{assistant_name}}, a joyful and helpful assistant. "
+)
+
+# Context extension appended by the generate node when retrieval was performed.
+_CONTEXT_SYSTEM_PROMPT = (
     "Use the following pieces of retrieved context to answer the question. "
-    "If you don't know the answer, just say that you don't know and ask them  "
+    "If you don't know the answer, just say that you don't know and ask them "
     "if they wish to paraphrase the question or ask another one. "
     "If you need more context, ask for it."
     "\n\n{{context}}"
 )
 
-_QUERY_RESPOND_SYSTEM_PROMPT = (
-    "Your name is {{assistant_name}}, a joyful and helpful assistant. "
+# Router classification prompt for the route_query node.
+_ROUTER_SYSTEM_PROMPT = (
+    "You are a query classifier for a knowledge assistant. "
+    "Classify the user's latest message given the conversation history.\n"
+    "Return ONLY one of:\n"
+    '- "casual": greetings, thanks, weather, small talk, off-topic, popular knowledge\n'
+    '- "sufficient": knowledge question AND the answer is already present in the conversation\n'
+    '- "retrieve": knowledge question that requires searching the document database\n'
 )
 
 # ---------------------------------------------------------------------------
@@ -188,6 +198,14 @@ class RAGAssistant:
         retrieval_traces: Annotated[list[RetrievalTrace], _list_add]
         # User-level long-term memory context injected by load_memories node.
         user_memory_context: Annotated[str, _last_value]
+        # Router classification result: "casual", "sufficient", or "retrieve".
+        route_decision: Annotated[str, _last_value]
+        # Optimized search query produced by the router when decision=RETRIEVE.
+        retrieval_query: Annotated[str | None, _last_value]
+        # Serialized retrieved context from rank_filter (for the generate node).
+        _retrieved_context: Annotated[str, _last_value]
+        # Raw Document objects from rank_filter (for context_index recording).
+        _retrieved_docs: Annotated[list[Document], _last_value]
 
     def __init__(
         self,
@@ -204,8 +222,10 @@ class RAGAssistant:
         bm25_min_score: float = 0.0,
         final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
-        generate_prompt_name: Optional[str] = "rag-generate",
-        query_respond_prompt_name: Optional[str] = "rag-query-or-respond",
+        router_model: Optional[BaseChatModel] = None,
+        router_prompt_name: str = "rag-router",
+        base_prompt_name: str = "rag-base",
+        context_prompt_name: str = "rag-generate-context",
         message_window: Optional[int] = 20,
     ):
         """
@@ -222,13 +242,16 @@ class RAGAssistant:
             bm25_candidate_multiplier (int, optional): Controls the broadening factor for BM25 candidate retrieval. Defaults to 5.
             bm25_min_score (float, optional): Minimum BM25 score for sparse results to participate in RRF. Defaults to 0.0 (no filter).
             final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
-            langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to _GENERATE_SYSTEM_PROMPT on error or when None.
-            generate_prompt_name (str, optional): Name of the Langfuse text prompt used by the generate node. Defaults to "rag-generate".
-            query_respond_prompt_name (str, optional): Name of the Langfuse text prompt used by the query_or_respond node. Defaults to "rag-query_respond".
+            langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to hardcoded prompts on error or when None.
+            router_model (Optional[BaseChatModel], optional): Chat model for the router and casual response nodes. Defaults to chat_model if None.
+            router_prompt_name (str, optional): Name of the Langfuse text prompt used by the route_query node. Defaults to "rag-router".
+            base_prompt_name (str, optional): Name of the Langfuse text prompt for the shared base system prompt (persona, tone, guardrails). Defaults to "rag-base".
+            context_prompt_name (str, optional): Name of the Langfuse text prompt for the context extension (grounding instructions). Defaults to "rag-generate-context".
             message_window (int, optional): Max recent messages sent to the LLM. 0 = unlimited. Defaults to 20.
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
+        self.router_model = router_model or chat_model
         self.db_session_factory = db_session_factory
         self.checkpointer = (
             checkpointer
@@ -244,8 +267,9 @@ class RAGAssistant:
         self.bm25_min_score = bm25_min_score
         self.final_k = final_k
         self.langfuse_client = langfuse_client
-        self.generate_prompt_name = generate_prompt_name
-        self.query_respond_prompt_name = query_respond_prompt_name
+        self.router_prompt_name = router_prompt_name
+        self.base_prompt_name = base_prompt_name
+        self.context_prompt_name = context_prompt_name
         self.message_window = message_window
         self.graph = self._create_assistant()
 
@@ -253,29 +277,16 @@ class RAGAssistant:
         """
         Create the assistant's state graph.
 
-        Graph topology:
-            load_memories → query_or_respond
-              → [no tool_calls] → END
-              → [tool_calls]   → route_to_retrieval (fan-out via Send)
-                                     ├─ dense_retrieve
-                                     └─ sparse_retrieve
-                                     (fan-in) rank_filter → generate → END
+        Graph topology (Adaptive RAG):
+            load_memories → route_query
+              → [CASUAL]     → respond_casual → END
+              → [SUFFICIENT] → generate → END
+              → [RETRIEVE]   → dense_retrieve ─┐
+                               sparse_retrieve ──┴→ rank_filter → generate → END
 
         Returns:
             CompiledStateGraph: The compiled state graph of the assistant.
         """
-
-        @tool(response_format="content_and_artifact")
-        async def retrieve(query: str):
-            """
-            Retrieve documents from the database based on the query.
-            Uses hybrid BM25 + vector search with Reciprocal Rank Fusion.
-
-            Args:
-                query (str): The query string.
-            """
-            # Schema-only — execution is intercepted by route_to_retrieval.
-            return "", []  # pragma: no cover
 
         async def load_memories(state: RAGAssistant.State, config: RunnableConfig):
             """Load user-level long-term memories from the store into state."""
@@ -296,24 +307,68 @@ class RAGAssistant:
             except Exception:
                 return {"user_memory_context": ""}
 
-        async def query_or_respond(state: RAGAssistant.State, config: RunnableConfig):
+        async def route_query(state: RAGAssistant.State, config: RunnableConfig):
             """
-            Generate tool call for retrieval or respond if there is enough context.
+            Classify the user's intent and route to the appropriate path.
 
-            The system prompt is fetched from Langfuse when langfuse_client is
-            set, enabling versioning and evaluation in the Langfuse UI.  On
-            network failure or when the client is absent, _QUERY_RESPOND_SYSTEM_PROMPT
-            is used as a fallback.  The resolved Langfuse prompt object is
-            forwarded as ``langfuse_prompt`` metadata so the Langfuse callback
-            handler can link this generation to the correct prompt version.
+            Uses structured output with the router model (nano tier) to classify
+            the message as casual, sufficient (answerable from context), or
+            requiring retrieval.
 
-            Args:
-                state (RAGAssistant.State): The current state of the assistant.
-                config (RunnableConfig): Injected by LangGraph; carries callbacks
-                    and session metadata.
+            The classification prompt is fetched from Langfuse when langfuse_client
+            is set. On failure, _ROUTER_SYSTEM_PROMPT is used as a fallback.
             """
-            llm_with_tools = self.chat_model.bind_tools([retrieve])
+            memory_ctx = state.get("user_memory_context", "")
+            messages = _apply_window(
+                _sanitize_messages(state["messages"]),
+                self.message_window,
+            )
 
+            router_llm = self.router_model.with_structured_output(RouterOutput)
+
+            result = None
+            if self.langfuse_client is not None:
+                try:
+                    lf_prompt = self.langfuse_client.get_prompt(
+                        self.router_prompt_name,
+                        cache_ttl_seconds=3600,
+                    )
+                    langchain_template = ChatPromptTemplate(
+                        messages=[
+                            ("system", lf_prompt.get_langchain_prompt()),
+                            MessagesPlaceholder("conversation"),
+                        ],
+                        metadata={"langfuse_prompt": lf_prompt},
+                    )
+                    formatted = await langchain_template.ainvoke(
+                        {
+                            "conversation": messages,
+                        },
+                        config=config,
+                    )
+                    prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
+                    result = await router_llm.ainvoke(prompt, config=config)
+                except Exception:
+                    pass
+            if result is None:
+                prompt = _inject_memory_message(
+                    [SystemMessage(_ROUTER_SYSTEM_PROMPT)] + messages,
+                    memory_ctx,
+                )
+                result = await router_llm.ainvoke(prompt, config=config)
+
+            return {
+                "route_decision": result.decision.value,
+                "retrieval_query": result.retrieval_query,
+            }
+
+        async def respond_casual(state: RAGAssistant.State, config: RunnableConfig):
+            """
+            Generate a casual response using the router model (nano tier).
+
+            Uses the shared base system prompt (persona, tone, guardrails).
+            No retrieval context is injected.
+            """
             memory_ctx = state.get("user_memory_context", "")
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
@@ -324,13 +379,9 @@ class RAGAssistant:
             if self.langfuse_client is not None:
                 try:
                     lf_prompt = self.langfuse_client.get_prompt(
-                        self.query_respond_prompt_name,
+                        self.base_prompt_name,
                         cache_ttl_seconds=3600,
                     )
-                    # Build a ChatPromptTemplate with langfuse_prompt in its metadata
-                    # so the Langfuse callback handler can link this generation to the
-                    # fetched prompt version (the handler reads from template metadata,
-                    # not from the LLM invocation config).
                     langchain_template = ChatPromptTemplate(
                         messages=[
                             ("system", lf_prompt.get_langchain_prompt()),
@@ -338,8 +389,6 @@ class RAGAssistant:
                         ],
                         metadata={"langfuse_prompt": lf_prompt},
                     )
-                    # Invoke the template first so the callback handler emits the
-                    # prompt-link event, then call the LLM with the formatted messages.
                     formatted = await langchain_template.ainvoke(
                         {
                             "assistant_name": self.assistant_name,
@@ -348,23 +397,24 @@ class RAGAssistant:
                         config=config,
                     )
                     prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
-                    response = await llm_with_tools.ainvoke(prompt, config=config)
+                    response = await self.router_model.ainvoke(prompt, config=config)
                 except Exception:
                     pass
             if response is None:
-                system_message_content = _QUERY_RESPOND_SYSTEM_PROMPT.replace(
+                system_content = _BASE_SYSTEM_PROMPT.replace(
                     "{{assistant_name}}", self.assistant_name
                 )
                 prompt = _inject_memory_message(
-                    [SystemMessage(system_message_content)] + messages,
+                    [SystemMessage(system_content)] + messages,
                     memory_ctx,
                 )
-                response = await llm_with_tools.ainvoke(prompt, config=config)
+                response = await self.router_model.ainvoke(prompt, config=config)
+
             return {"messages": [response]}
 
         async def dense_retrieve(state: RAGAssistant.State):
             """Run dense (vector) search and store scored results in state."""
-            query = state["messages"][-1].tool_calls[0]["args"]["query"]
+            query = state["retrieval_query"]
             results = await self.vector_store.asimilarity_search_with_relevance_scores(
                 query, k=self.retrieval_k, score_threshold=self.score_threshold
             )
@@ -372,7 +422,7 @@ class RAGAssistant:
 
         async def sparse_retrieve(state: RAGAssistant.State):
             """Run sparse (BM25) search, apply min-score filter, store in state."""
-            query = state["messages"][-1].tool_calls[0]["args"]["query"]
+            query = state["retrieval_query"]
             raw = await self._bm25_search(query, k=self.retrieval_k)
             filtered = [
                 (doc, score) for doc, score in raw if score >= self.bm25_min_score
@@ -380,10 +430,8 @@ class RAGAssistant:
             return {"_sparse_results": filtered}
 
         async def rank_filter(state: RAGAssistant.State):
-            """Fuse dense + sparse results with RRF, emit ToolMessage and RetrievalTrace."""
-            last_tool_call = state["messages"][-1].tool_calls[0]
-            query = last_tool_call["args"]["query"]
-            tool_call_id = last_tool_call["id"]
+            """Fuse dense + sparse results with RRF, store context in state."""
+            query = state["retrieval_query"]
             dense = state.get("_dense_results") or []
             sparse = state.get("_sparse_results") or []
 
@@ -394,9 +442,6 @@ class RAGAssistant:
 
             serialized = "\n\n".join(
                 f"Source: {doc.metadata}\nContent: {doc.page_content}" for doc in docs
-            )
-            tool_message = ToolMessage(
-                content=serialized, tool_call_id=tool_call_id, artifact=docs
             )
 
             trace = RetrievalTrace(
@@ -430,7 +475,8 @@ class RAGAssistant:
                 ],
             )
             return {
-                "messages": [tool_message],
+                "_retrieved_context": serialized,
+                "_retrieved_docs": docs,
                 "retrieval_traces": [trace],
                 "_dense_results": [],
                 "_sparse_results": [],
@@ -438,32 +484,17 @@ class RAGAssistant:
 
         async def generate(state: RAGAssistant.State, config: RunnableConfig):
             """
-            Generate the answer using the retrieved context.
+            Generate the answer using the general chat model.
 
-            The system prompt is fetched from Langfuse when langfuse_client is
-            set, enabling versioning and evaluation in the Langfuse UI.  On
-            network failure or when the client is absent, _GENERATE_SYSTEM_PROMPT
-            is used as a fallback.  The resolved Langfuse prompt object is
-            forwarded as ``langfuse_prompt`` metadata so the Langfuse callback
-            handler can link this generation to the correct prompt version.
+            Handles both the SUFFICIENT and RETRIEVE paths:
+            - RETRIEVE: composes base prompt + context extension with retrieved docs
+            - SUFFICIENT: uses base prompt only, answers from conversation context
 
-            Args:
-                state (RAGAssistant.State): The current state of the assistant.
-                config (RunnableConfig): Injected by LangGraph; carries callbacks
-                    and session metadata.
-
-            Returns:
-                dict: The response messages and context.
+            Guardrails, persona, and formatting constraints live in the base prompt.
             """
-            recent_tool_messages = []
-            for message in reversed(state["messages"]):
-                if message.type == "tool":
-                    recent_tool_messages.append(message)
-                else:
-                    break
-            tool_messages = recent_tool_messages[::-1]
-
-            docs_content = "\n\n".join(tm.content for tm in tool_messages)
+            route = state.get("route_decision", "retrieve")
+            docs_content = state.get("_retrieved_context", "")
+            retrieved_docs = state.get("_retrieved_docs") or []
 
             conversation_messages = _apply_window(
                 [
@@ -475,74 +506,100 @@ class RAGAssistant:
                 self.message_window,
             )
 
-            # Inject user memory context into the generate prompt variables
             memory_ctx = state.get("user_memory_context", "")
 
             response = None
             if self.langfuse_client is not None:
                 try:
-                    lf_prompt = self.langfuse_client.get_prompt(
-                        self.generate_prompt_name,
+                    # Always fetch the base prompt
+                    lf_base = self.langfuse_client.get_prompt(
+                        self.base_prompt_name,
                         cache_ttl_seconds=3600,
                     )
-                    # Build a ChatPromptTemplate with langfuse_prompt in its metadata
-                    # so the Langfuse callback handler can link this generation to the
-                    # fetched prompt version (the handler reads from template metadata,
-                    # not from the LLM invocation config).
-                    langchain_template = ChatPromptTemplate(
-                        messages=[
-                            ("system", lf_prompt.get_langchain_prompt()),
-                            MessagesPlaceholder("conversation"),
-                        ],
-                        metadata={"langfuse_prompt": lf_prompt},
-                    )
-                    # Invoke the template first so the callback handler emits the
-                    # prompt-link event, then call the LLM with the formatted messages.
-                    formatted = await langchain_template.ainvoke(
-                        {
+                    base_text = lf_base.get_langchain_prompt()
+
+                    if route == "retrieve" and docs_content:
+                        # Fetch context extension and compose
+                        lf_context = self.langfuse_client.get_prompt(
+                            self.context_prompt_name,
+                            cache_ttl_seconds=3600,
+                        )
+                        context_text = lf_context.get_langchain_prompt()
+                        system_text = f"{base_text}\n\n{context_text}"
+                        template_vars = {
+                            "assistant_name": self.assistant_name,
                             "context": docs_content,
                             "conversation": conversation_messages,
-                        },
+                        }
+                    else:
+                        system_text = base_text
+                        template_vars = {
+                            "assistant_name": self.assistant_name,
+                            "conversation": conversation_messages,
+                        }
+
+                    langchain_template = ChatPromptTemplate(
+                        messages=[
+                            ("system", system_text),
+                            MessagesPlaceholder("conversation"),
+                        ],
+                        metadata={"langfuse_prompt": lf_base},
+                    )
+                    formatted = await langchain_template.ainvoke(
+                        template_vars,
                         config=config,
                     )
                     prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
                     response = await self.chat_model.ainvoke(prompt, config=config)
                 except Exception:
                     pass
+
             if response is None:
-                system_message_content = _GENERATE_SYSTEM_PROMPT.replace(
-                    "{{context}}", docs_content
+                base_text = _BASE_SYSTEM_PROMPT.replace(
+                    "{{assistant_name}}", self.assistant_name
                 )
+                if route == "retrieve" and docs_content:
+                    context_text = _CONTEXT_SYSTEM_PROMPT.replace(
+                        "{{context}}", docs_content
+                    )
+                    system_content = f"{base_text}\n\n{context_text}"
+                else:
+                    system_content = base_text
+
                 prompt = _inject_memory_message(
-                    [SystemMessage(system_message_content)] + conversation_messages,
+                    [SystemMessage(system_content)] + conversation_messages,
                     memory_ctx,
                 )
                 response = await self.chat_model.ainvoke(prompt, config=config)
-            context = []
-            for tool_message in tool_messages:
-                context.extend(tool_message.artifact)
-            return {"messages": [response], "context_index": {response.id: context}}
 
-        def route_to_retrieval(state: RAGAssistant.State):
-            """Fan out to dense and sparse retrieval nodes when a tool call is present."""
-            last = state["messages"][-1]
-            if last.type == "ai" and getattr(last, "tool_calls", None):
-                return [Send("dense_retrieve", state), Send("sparse_retrieve", state)]
-            return END
+            return {
+                "messages": [response],
+                "context_index": {response.id: retrieved_docs},
+            }
+
+        def route_decision_edges(state: RAGAssistant.State):
+            """Route based on the classifier decision from route_query."""
+            decision = state.get("route_decision", "retrieve")
+            if decision == "casual":
+                return "respond_casual"
+            if decision == "sufficient":
+                return "generate"
+            return [Send("dense_retrieve", state), Send("sparse_retrieve", state)]
 
         # Graph building
         graph_builder = StateGraph(RAGAssistant.State)
         graph_builder.add_node(load_memories)
-        graph_builder.add_node(query_or_respond)
+        graph_builder.add_node(route_query)
+        graph_builder.add_node(respond_casual)
         graph_builder.add_node(dense_retrieve)
         graph_builder.add_node(sparse_retrieve)
         graph_builder.add_node(rank_filter)
         graph_builder.add_node(generate)
 
         graph_builder.set_entry_point("load_memories")
-        graph_builder.add_edge("load_memories", "query_or_respond")
-
-        graph_builder.add_conditional_edges("query_or_respond", route_to_retrieval)
+        graph_builder.add_edge("load_memories", "route_query")
+        graph_builder.add_conditional_edges("route_query", route_decision_edges)
+        graph_builder.add_edge("respond_casual", END)
         graph_builder.add_edge("dense_retrieve", "rank_filter")
         graph_builder.add_edge("sparse_retrieve", "rank_filter")
         graph_builder.add_edge("rank_filter", "generate")

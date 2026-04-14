@@ -24,7 +24,7 @@ from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from rag_api.services.ai import chat_model_general, embedding_model, generate_title
+from rag_api.services.ai import chat_model_general, chat_model_nano, embedding_model, generate_title
 from rag_api.services.auth import validate_api_key, validate_internal_jwt
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
@@ -40,6 +40,7 @@ def build_rag_assistant(
     vector_store: PGVectorStore,
     db_session_factory,
     chat_model: BaseChatModel | None = None,
+    router_model: BaseChatModel | None = None,
     checkpointer=None,
     store=None,
     callback_handler=None,
@@ -65,7 +66,10 @@ def build_rag_assistant(
         bm25_min_score=settings.RAG_BM25_MIN_SCORE,
         final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
-        generate_prompt_name=settings.RAG_GENERATE_PROMPT_NAME,
+        router_model=router_model or chat_model_nano,
+        router_prompt_name=settings.RAG_ROUTER_PROMPT_NAME,
+        base_prompt_name=settings.RAG_BASE_PROMPT_NAME,
+        context_prompt_name=settings.RAG_CONTEXT_PROMPT_NAME,
         message_window=settings.CONVERSATION_MESSAGE_WINDOW,
     )
 

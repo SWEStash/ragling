@@ -1,6 +1,28 @@
+from enum import Enum
 from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
 from pydantic import AnyUrl, BaseModel, Field
+
+
+# ---------------------------------------------------------------------------
+# Router models for Adaptive RAG
+# ---------------------------------------------------------------------------
+
+
+class RouteDecision(str, Enum):
+    """Classification of user intent for routing in the RAG graph."""
+
+    CASUAL = "casual"  # greetings, thanks, smalltalk, off-topic
+    SUFFICIENT = "sufficient"  # knowledge query, answer already in conversation window
+    RETRIEVE = "retrieve"  # knowledge query, needs document retrieval
+
+
+class RouterOutput(BaseModel):
+    """Structured output from the route_query node."""
+
+    decision: RouteDecision
+    reasoning: str  # short justification for observability
+    retrieval_query: str | None = None  # optimized search query when decision=RETRIEVE
 
 
 # ---------------------------------------------------------------------------

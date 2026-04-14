@@ -118,9 +118,15 @@ class Settings(BaseSettings):
     # RAG_TUNING
     RAG_THRESHOLD_SCORE: float = Field(0.5)
     RAG_ASSISTANT_NAME: str = Field("Asistente")
-    # Name of the Langfuse text prompt used by the generate node.
-    # Create this prompt in the Langfuse UI with a {{context}} variable.
-    RAG_GENERATE_PROMPT_NAME: str = Field("rag-generate")
+    # Name of the Langfuse text prompt used by the router node.
+    RAG_ROUTER_PROMPT_NAME: str = Field("rag-router")
+    # Name of the Langfuse text prompt for the shared base system prompt
+    # (persona, tone, guardrails). Used by respond_casual and generate nodes.
+    RAG_BASE_PROMPT_NAME: str = Field("rag-base")
+    # Name of the Langfuse text prompt for the context extension
+    # (grounding instructions + {{context}} variable). Appended by generate node
+    # when retrieval was performed.
+    RAG_CONTEXT_PROMPT_NAME: str = Field("rag-generate-context")
     # Minimum BM25 score for sparse results to participate in RRF.
     # BM25 scores are unnormalized; 0.0 means no filtering (conservative default).
     RAG_BM25_MIN_SCORE: float = Field(0.0)

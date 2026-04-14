@@ -1,3 +1,4 @@
+import logging
 from functools import lru_cache
 from typing import Optional
 
@@ -7,6 +8,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import OpenAIEmbeddings
 
 from rag_api.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -33,7 +36,7 @@ def create_chat_model(deployment_name: str, **overrides) -> BaseChatModel:
         temperature=0,
         max_tokens=None,
         timeout=None,
-        max_retries=2,
+        max_retries=3,
         streaming=True,
     )
     kwargs.update(overrides)
@@ -66,7 +69,17 @@ chat_model_nano = create_chat_model(
 # Ragas PydanticPrompt detects BaseChatModel via is_langchain_llm() and
 # calls agenerate_prompt() directly — always async, no wrapper needed.
 chat_model_eval = create_chat_model(
-    settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME, streaming=False
+    settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
+    streaming=False,
+    max_retries=5,
+    timeout=180,
+)
+
+logger.info(
+    "Evaluation chat model initialized (deployment: %s, max_retries: %d, timeout: %ds)",
+    settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME or "fallback",
+    5,
+    180,
 )
 
 
