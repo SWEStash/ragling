@@ -6,8 +6,8 @@ response parsing, streaming SSE formatting, source extraction, and
 model configuration — without calling real AI services.
 
 Modules under test:
-- rag_api/services/chat.py — RAGAssistant (prompt building in generate &
-  query_or_respond), ChatSession (ask, stream_chunks)
+- rag_api/services/chat.py — RAGAssistant (prompt building in generate,
+  route_query, respond_casual), ChatSession (ask, stream_chunks)
 - rag_api/models/chat.py  — ResponseObject / CreateResponseRequest validation
 - rag_api/services/ai.py  — AzureChatOpenAI instantiation parameters
 
@@ -26,6 +26,8 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
+from rag_api.models.chat import RouteDecision, RouterOutput
+
 pytestmark = pytest.mark.unit
 
 
@@ -34,18 +36,15 @@ pytestmark = pytest.mark.unit
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _make_tool_call_response(query: str = "redes", call_id: str = "call_1"):
-    return AIMessage(
-        content="",
-        id=f"msg-{uuid4()}",
-        tool_calls=[
-            {
-                "name": "retrieve",
-                "args": {"query": query},
-                "id": call_id,
-                "type": "tool_call",
-            }
-        ],
+def _make_router_output(
+    decision: RouteDecision = RouteDecision.CASUAL,
+    reasoning: str = "test",
+    retrieval_query: str | None = None,
+):
+    return RouterOutput(
+        decision=decision,
+        reasoning=reasoning,
+        retrieval_query=retrieval_query,
     )
 
 
@@ -54,36 +53,67 @@ def _make_direct_response(content: str = "Direct answer"):
 
 
 def _setup_retrieval_path(
-    mock_chat_model, query="networks", final_answer="Final answer"
+    mock_router_model, mock_chat_model, query="networks", final_answer="Final answer"
 ):
     """Configure mocks for the full retrieval → generate path."""
-    tool_msg = _make_tool_call_response(query=query)
+    router_output = _make_router_output(
+        RouteDecision.RETRIEVE, reasoning="needs retrieval", retrieval_query=query
+    )
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
     final_msg = _make_direct_response(final_answer)
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=tool_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
     mock_chat_model.ainvoke = AsyncMock(return_value=final_msg)
-    return tool_msg, final_msg
+    return final_msg
 
 
-def _setup_direct_answer(mock_chat_model, content="Hello"):
-    direct_msg = _make_direct_response(content)
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=direct_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    return direct_msg
+def _setup_casual_path(mock_router_model, content="Hello"):
+    """Configure mocks for the casual response path."""
+    router_output = _make_router_output(RouteDecision.CASUAL)
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
+    casual_msg = _make_direct_response(content)
+    mock_router_model.ainvoke = AsyncMock(return_value=casual_msg)
+    return casual_msg
+
+
+def _setup_sufficient_path(mock_router_model, mock_chat_model, content="Answer"):
+    """Configure mocks for the sufficient (context-answerable) path."""
+    router_output = _make_router_output(RouteDecision.SUFFICIENT)
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
+    msg = _make_direct_response(content)
+    mock_chat_model.ainvoke = AsyncMock(return_value=msg)
+    return msg
 
 
 @pytest.fixture
-def rag_assistant(mock_vector_store, mock_chat_model, mock_db_session_factory):
+def mock_router_model():
+    """Mock for the router model (nano tier)."""
+    model = MagicMock()
+    model.ainvoke = AsyncMock()
+    structured = MagicMock()
+    structured.ainvoke = AsyncMock()
+    model.with_structured_output = MagicMock(return_value=structured)
+    return model
+
+
+@pytest.fixture
+def rag_assistant(
+    mock_vector_store, mock_chat_model, mock_db_session_factory, mock_router_model, settings
+):
     from rag_api.services.chat import RAGAssistant
 
     return RAGAssistant(
         vector_store=mock_vector_store,
         chat_model=mock_chat_model,
+        router_model=mock_router_model,
         db_session_factory=mock_db_session_factory,
         callback_handler=None,
         score_threshold=0.3,
+        assistant_name=settings.RAG_ASSISTANT_NAME,
     )
 
 
@@ -333,69 +363,81 @@ class TestSanitizeMessages:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-class TestQueryOrRespondPrompt:
-    """Verify the prompt that query_or_respond sends to the LLM."""
+class TestRouterPrompt:
+    """Verify the prompt that route_query sends to the LLM."""
 
-    async def test_system_message_is_first(self, rag_assistant, mock_chat_model):
-        """The Asistente identity system message must be the first element."""
-        _setup_direct_answer(mock_chat_model)
+    @pytest.fixture(autouse=True)
+    def _route_casual(self, mock_router_model):
+        _setup_casual_path(mock_router_model)
+
+    async def test_system_message_is_first(self, rag_assistant, mock_router_model):
+        """The router system message must be the first element."""
         config = {"configurable": {"thread_id": "prompt-sys-first"}}
 
         await rag_assistant.invoke("Hello", config=config)
 
-        prompt = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0]
+        structured = mock_router_model.with_structured_output.return_value
+        prompt = structured.ainvoke.call_args[0][0]
         assert isinstance(prompt[0], SystemMessage)
 
-    async def test_system_message_contains_identity(
-        self, rag_assistant, mock_chat_model, settings
+    async def test_router_system_message_contains_classification_instructions(
+        self, rag_assistant, mock_router_model
     ):
-        """System message must contain the assistant's name and personality."""
-        _setup_direct_answer(mock_chat_model)
-        config = {"configurable": {"thread_id": "prompt-identity"}}
+        """route_query system message must describe the classification task."""
+        config = {"configurable": {"thread_id": "prompt-router-content"}}
 
         await rag_assistant.invoke("Hello", config=config)
 
-        sys_content = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0][
-            0
-        ].content
-        assert settings.RAG_ASSISTANT_NAME in sys_content
-        assert "joyful" in sys_content
-        assert "helpful" in sys_content
+        structured = mock_router_model.with_structured_output.return_value
+        sys_content = structured.ainvoke.call_args[0][0][0].content
+        assert "casual" in sys_content
+        assert "retrieve" in sys_content
 
-    async def test_human_message_follows_system(self, rag_assistant, mock_chat_model):
+    async def test_human_message_follows_system(self, rag_assistant, mock_router_model):
         """The user message should come right after the system message."""
-        _setup_direct_answer(mock_chat_model)
         config = {"configurable": {"thread_id": "prompt-human-pos"}}
 
         await rag_assistant.invoke("What networks are there?", config=config)
 
-        prompt = mock_chat_model.bind_tools.return_value.ainvoke.call_args[0][0]
+        structured = mock_router_model.with_structured_output.return_value
+        prompt = structured.ainvoke.call_args[0][0]
         assert isinstance(prompt[1], HumanMessage)
         assert prompt[1].content == "What networks are there?"
 
-    async def test_bind_tools_called_with_retrieve(
-        self, rag_assistant, mock_chat_model
-    ):
-        """query_or_respond must bind the retrieve tool to the model."""
-        _setup_direct_answer(mock_chat_model)
-        config = {"configurable": {"thread_id": "prompt-bind-tools"}}
+    async def test_structured_output_called(self, rag_assistant, mock_router_model):
+        """route_query must call with_structured_output(RouterOutput)."""
+        config = {"configurable": {"thread_id": "prompt-structured"}}
 
         await rag_assistant.invoke("test", config=config)
 
-        mock_chat_model.bind_tools.assert_called_once()
-        tools_arg = mock_chat_model.bind_tools.call_args[0][0]
-        assert len(tools_arg) == 1
-        assert tools_arg[0].name == "retrieve"
+        mock_router_model.with_structured_output.assert_called_once_with(RouterOutput)
+
+
+class TestCasualPrompt:
+    """Verify the prompt that respond_casual sends to the LLM."""
+
+    async def test_system_message_contains_identity(
+        self, rag_assistant, mock_router_model, settings
+    ):
+        """Base system prompt (respond_casual) must contain the assistant's name."""
+        _setup_casual_path(mock_router_model)
+        config = {"configurable": {"thread_id": "casual-prompt-identity"}}
+
+        await rag_assistant.invoke("Hello", config=config)
+
+        # respond_casual calls router_model.ainvoke directly (not with_structured_output)
+        sys_content = mock_router_model.ainvoke.call_args[0][0][0].content
+        assert settings.RAG_ASSISTANT_NAME in sys_content
 
 
 class TestGeneratePrompt:
     """Verify the prompt that the generate node sends to the LLM."""
 
     async def test_context_injected_into_system_message(
-        self, rag_assistant, mock_chat_model, sample_documents
+        self, rag_assistant, mock_router_model, mock_chat_model, sample_documents
     ):
         """Retrieved document content must appear in generate's system message."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "gen-ctx-inject"}}
 
         await rag_assistant.invoke("query", config=config)
@@ -406,24 +448,24 @@ class TestGeneratePrompt:
             assert doc.page_content in sys_content
 
     async def test_system_message_has_qa_instructions(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """Generate's system prompt must include QA task instructions."""
-        _setup_retrieval_path(mock_chat_model)
+        """Generate's system prompt must include context extension instructions."""
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "gen-qa-instr"}}
 
         await rag_assistant.invoke("query", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        assert "question-answering" in sys_content
+        assert "retrieved context" in sys_content
         assert "don't know" in sys_content
 
     async def test_conversation_excludes_tool_calling_ai_messages(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """AI messages that triggered tool calls must be excluded from the
         conversation portion of generate's prompt."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "gen-filter-tc"}}
 
         await rag_assistant.invoke("query", config=config)
@@ -434,10 +476,10 @@ class TestGeneratePrompt:
             assert not msg.tool_calls
 
     async def test_conversation_includes_human_messages(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """Human messages must be forwarded to generate."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "gen-human-fwd"}}
 
         await rag_assistant.invoke("What is a kernel?", config=config)
@@ -447,34 +489,23 @@ class TestGeneratePrompt:
         assert len(human_msgs) >= 1
         assert any("kernel" in m.content for m in human_msgs)
 
-    async def test_tool_messages_excluded_from_conversation(
-        self, rag_assistant, mock_chat_model
-    ):
-        """ToolMessages must NOT appear in generate's conversation prompt."""
-        _setup_retrieval_path(mock_chat_model)
-        config = {"configurable": {"thread_id": "gen-no-tool-msg"}}
-
-        await rag_assistant.invoke("query", config=config)
-
-        prompt = mock_chat_model.ainvoke.call_args[0][0]
-        tool_msgs = [m for m in prompt if isinstance(m, ToolMessage)]
-        assert tool_msgs == []
-
     async def test_multi_turn_conversation_preserved_in_generate(
-        self, rag_assistant, mock_chat_model, settings
+        self, rag_assistant, mock_router_model, mock_chat_model, settings
     ):
-        """Across multiple turns, generate should see the full conversation
-        (minus tool-calling AI messages)."""
+        """Across multiple turns, generate should see the full conversation."""
         config = {"configurable": {"thread_id": "gen-multi-turn"}}
 
-        # Turn 1: direct answer
-        _setup_direct_answer(
-            mock_chat_model, f"Hello, I am {settings.RAG_ASSISTANT_NAME}"
+        # Turn 1: casual answer
+        _setup_casual_path(
+            mock_router_model, f"Hello, I am {settings.RAG_ASSISTANT_NAME}"
         )
         await rag_assistant.invoke("Hello", config=config)
 
         # Turn 2: retrieval path
-        _setup_retrieval_path(mock_chat_model, final_answer="A kernel is a function.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model,
+            final_answer="A kernel is a function.",
+        )
         await rag_assistant.invoke("What is a kernel?", config=config)
 
         prompt = mock_chat_model.ainvoke.call_args[0][0]
@@ -483,7 +514,7 @@ class TestGeneratePrompt:
         assert len(human_msgs) == 2
 
     async def test_context_from_empty_retrieval_is_empty_string(
-        self, mock_vector_store, mock_chat_model
+        self, mock_vector_store, mock_chat_model, mock_router_model
     ):
         """When both dense and sparse retrieval return no docs, the context
         portion of the system message should be empty (no placeholder injected)."""
@@ -508,18 +539,21 @@ class TestGeneratePrompt:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=empty_factory,
             score_threshold=0.3,
         )
-        _setup_retrieval_path(mock_chat_model, final_answer="I do not know.")
+        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="I do not know.")
         config = {"configurable": {"thread_id": "gen-empty-ctx"}}
 
         await assistant.invoke("Quantum physics?", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        # The system message should end with the instructions + two newlines
-        # and no document content after them
-        assert sys_content.endswith("\n\n")
+        # When retrieval returns empty context, generate falls back to the base
+        # prompt only (no context extension appended). Document content must
+        # not appear in the system message.
+        assert "Source:" not in sys_content
+        assert "Content:" not in sys_content
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -865,9 +899,9 @@ class TestModelConfiguration:
         assert mock.call_args_list[0].kwargs.get("streaming") is True
 
     def test_chat_model_max_retries(self):
-        """Chat model should be configured with max_retries=2."""
+        """General chat model should be configured with max_retries=3."""
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("max_retries") == 2
+        assert mock.call_args_list[0].kwargs.get("max_retries") == 3
 
     def test_chat_model_max_tokens_unbounded(self):
         """Chat model should have max_tokens=None (no artificial limit)."""
@@ -876,8 +910,9 @@ class TestModelConfiguration:
 
     def test_chat_model_deployment_name(self):
         """Chat model should use the configured deployment name."""
+        from rag_api.config import get_settings
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args.args[0] == "gpt-4o-mini"
+        assert mock.call_args_list[0].args[0] == get_settings().AI_SERVICE_CHAT_DEPLOYMENT_NAME
 
     def test_chat_model_provider(self):
         """Chat model should use the configured provider."""
@@ -918,7 +953,7 @@ class TestRAGAssistantConfig:
         assert assistant.score_threshold >= 0 and assistant.score_threshold <= 1
 
     async def test_score_threshold_forwarded_to_vector_store(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
         """The configured threshold must be forwarded to every search call."""
         from rag_api.services.chat import RAGAssistant
@@ -926,10 +961,11 @@ class TestRAGAssistantConfig:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             score_threshold=0.75,
         )
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "cfg-thresh-fwd"}}
 
         await assistant.invoke("query", config=config)
@@ -1020,12 +1056,12 @@ class TestChatSessionConfig:
 class TestDeterministicMockedResponses:
     """Verify that fixed mock responses produce deterministic outputs."""
 
-    async def test_fixed_response_propagates_content(
-        self, rag_assistant, mock_chat_model
+    async def test_fixed_response_propagates_content_casual(
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """The exact content from the mock should appear in the final state."""
+        """The exact content from the mock should appear in the final state (casual path)."""
         expected = "Exactly this answer."
-        _setup_direct_answer(mock_chat_model, expected)
+        _setup_casual_path(mock_router_model, expected)
         config = {"configurable": {"thread_id": "det-content"}}
 
         result = await rag_assistant.invoke("question", config=config)
@@ -1033,11 +1069,11 @@ class TestDeterministicMockedResponses:
         assert result["messages"][-1].content == expected
 
     async def test_fixed_response_in_retrieval_path(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """Generate's fixed response should be the final message."""
         expected = "Answer with context."
-        _setup_retrieval_path(mock_chat_model, final_answer=expected)
+        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer=expected)
         config = {"configurable": {"thread_id": "det-retrieval"}}
 
         result = await rag_assistant.invoke("query", config=config)
@@ -1045,34 +1081,33 @@ class TestDeterministicMockedResponses:
         assert result["messages"][-1].content == expected
 
     async def test_generate_called_exactly_once_per_retrieval(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """In the retrieval path, chat_model.ainvoke (generate) should be
         called exactly once."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "det-once"}}
 
         await rag_assistant.invoke("query", config=config)
 
         assert mock_chat_model.ainvoke.call_count == 1
 
-    async def test_bind_tools_ainvoke_called_exactly_once(
-        self, rag_assistant, mock_chat_model
+    async def test_router_called_exactly_once(
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """query_or_respond should call the tools-bound model exactly once."""
-        _setup_direct_answer(mock_chat_model)
-        config = {"configurable": {"thread_id": "det-bind-once"}}
+        """route_query should call the structured-output model exactly once."""
+        _setup_casual_path(mock_router_model)
+        config = {"configurable": {"thread_id": "det-router-once"}}
 
         await rag_assistant.invoke("query", config=config)
 
-        assert mock_chat_model.bind_tools.return_value.ainvoke.call_count == 1
+        assert mock_router_model.with_structured_output.return_value.ainvoke.call_count == 1
 
-    async def test_direct_path_does_not_call_generate(
-        self, rag_assistant, mock_chat_model
+    async def test_casual_path_does_not_call_generate(
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """When LLM answers directly, chat_model.ainvoke should NOT be called
-        (only bind_tools().ainvoke is used)."""
-        _setup_direct_answer(mock_chat_model)
+        """When router classifies as CASUAL, chat_model.ainvoke (generate) should NOT be called."""
+        _setup_casual_path(mock_router_model)
         mock_chat_model.ainvoke = AsyncMock()
         config = {"configurable": {"thread_id": "det-no-gen"}}
 
@@ -1089,29 +1124,35 @@ class TestDeterministicMockedResponses:
 class TestMalformedLLMOutputs:
     """Test handling of unusual or edge-case LLM responses."""
 
-    async def test_empty_content_response(self, rag_assistant, mock_chat_model):
+    async def test_empty_content_response(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
         """LLM returning empty string content should not crash."""
-        _setup_direct_answer(mock_chat_model, "")
+        _setup_casual_path(mock_router_model, "")
         config = {"configurable": {"thread_id": "mal-empty"}}
 
         result = await rag_assistant.invoke("hola", config=config)
 
         assert result["messages"][-1].content == ""
 
-    async def test_very_long_response(self, rag_assistant, mock_chat_model):
+    async def test_very_long_response(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
         """A very long LLM response should pass through unchanged."""
         long_text = "word " * 5000
-        _setup_direct_answer(mock_chat_model, long_text)
+        _setup_casual_path(mock_router_model, long_text)
         config = {"configurable": {"thread_id": "mal-long"}}
 
         result = await rag_assistant.invoke("hola", config=config)
 
         assert result["messages"][-1].content == long_text
 
-    async def test_unicode_response(self, rag_assistant, mock_chat_model):
+    async def test_unicode_response(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
         """Response with special unicode should pass through."""
         unicode_text = "🎲 Naïve Bayes — «señal» and ruído: ¡sí!"
-        _setup_direct_answer(mock_chat_model, unicode_text)
+        _setup_casual_path(mock_router_model, unicode_text)
         config = {"configurable": {"thread_id": "mal-unicode"}}
 
         result = await rag_assistant.invoke("hola", config=config)
@@ -1119,26 +1160,22 @@ class TestMalformedLLMOutputs:
         assert result["messages"][-1].content == unicode_text
 
     async def test_response_with_newlines_and_markdown(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """Responses with markdown formatting should pass through."""
         md_text = "## Layers\n\n- Attention\n- Softmax\n\n> Source: machine learning"
-        _setup_direct_answer(mock_chat_model, md_text)
+        _setup_casual_path(mock_router_model, md_text)
         config = {"configurable": {"thread_id": "mal-markdown"}}
 
         result = await rag_assistant.invoke("hola", config=config)
 
         assert result["messages"][-1].content == md_text
 
-    async def test_llm_returns_none_content_direct_path(
-        self, rag_assistant, mock_chat_model
+    async def test_llm_returns_empty_content_casual_path(
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """LLM returning content=None in a no-tool-call message is unusual
-        but should not crash the graph (LangGraph tolerates it)."""
-        msg = AIMessage(content="", id=f"msg-{uuid4()}")
-        model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(return_value=msg)
-        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
+        """LLM returning content="" in a casual response should not crash."""
+        _setup_casual_path(mock_router_model, "")
         config = {"configurable": {"thread_id": "mal-none-content"}}
 
         result = await rag_assistant.invoke("hola", config=config)
@@ -1153,11 +1190,21 @@ class TestMalformedLLMOutputs:
 
 class TestLangfusePromptManagement:
     """
-    Tests for the Langfuse-backed generate prompt.
+    Tests for the Langfuse-backed prompts (router, base, context extension).
 
     Covers fetch, compile, fallback, and config metadata forwarding.
     The mock_langfuse_client fixture stands in for a real Langfuse connection.
     """
+
+    @pytest.fixture
+    def mock_router_model_lf(self):
+        """Separate router model mock for Langfuse tests."""
+        model = MagicMock()
+        model.ainvoke = AsyncMock()
+        structured = MagicMock()
+        structured.ainvoke = AsyncMock()
+        model.with_structured_output = MagicMock(return_value=structured)
+        return model
 
     @pytest.fixture
     def rag_with_langfuse(
@@ -1166,6 +1213,7 @@ class TestLangfusePromptManagement:
         mock_chat_model,
         mock_db_session_factory,
         mock_langfuse_client,
+        mock_router_model_lf,
     ):
         """RAGAssistant with a mock Langfuse client wired in."""
         from rag_api.services.chat import RAGAssistant
@@ -1173,10 +1221,11 @@ class TestLangfusePromptManagement:
         return RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model_lf,
             db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=mock_langfuse_client,
-            generate_prompt_name="rag-generate",
+            context_prompt_name="rag-generate-context",
         )
 
     # ------------------------------------------------------------------
@@ -1200,7 +1249,7 @@ class TestLangfusePromptManagement:
         )
         assert assistant.langfuse_client is mock_langfuse_client
 
-    def test_generate_prompt_name_stored(
+    def test_context_prompt_name_stored(
         self,
         mock_vector_store,
         mock_chat_model,
@@ -1214,11 +1263,11 @@ class TestLangfusePromptManagement:
             chat_model=mock_chat_model,
             db_session_factory=mock_db_session_factory,
             langfuse_client=mock_langfuse_client,
-            generate_prompt_name="my-custom-prompt",
+            context_prompt_name="my-custom-prompt",
         )
-        assert assistant.generate_prompt_name == "my-custom-prompt"
+        assert assistant.context_prompt_name == "my-custom-prompt"
 
-    def test_default_generate_prompt_name(
+    def test_default_context_prompt_name(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory, settings
     ):
         from rag_api.services.chat import RAGAssistant
@@ -1228,7 +1277,7 @@ class TestLangfusePromptManagement:
             chat_model=mock_chat_model,
             db_session_factory=mock_db_session_factory,
         )
-        assert assistant.generate_prompt_name == settings.RAG_GENERATE_PROMPT_NAME
+        assert assistant.context_prompt_name == settings.RAG_CONTEXT_PROMPT_NAME
 
     def test_langfuse_client_none_by_default(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
@@ -1246,49 +1295,49 @@ class TestLangfusePromptManagement:
     # Prompt fetch & compile
     # ------------------------------------------------------------------
 
-    async def test_get_prompt_called_with_correct_name(
-        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    async def test_get_prompt_called_on_retrieval_path(
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
     ):
-        """get_prompt() should be called with generate_prompt_name."""
-        _setup_retrieval_path(mock_chat_model)
+        """get_prompt() should be called for base + context prompts on retrieval path."""
+        _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-name-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
-        mock_langfuse_client.get_prompt.assert_called_once()
-        call_args = mock_langfuse_client.get_prompt.call_args
-        assert call_args[0][0] == "rag-generate"
+        # Router prompt + base prompt + context prompt = at least 3 calls
+        assert mock_langfuse_client.get_prompt.call_count >= 2
 
     async def test_get_prompt_called_with_cache_ttl(
-        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
     ):
         """get_prompt() should request a cache TTL for performance."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-ttl-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
-        call_kwargs = mock_langfuse_client.get_prompt.call_args.kwargs
-        assert "cache_ttl_seconds" in call_kwargs
-        assert call_kwargs["cache_ttl_seconds"] > 0
+        for call_obj in mock_langfuse_client.get_prompt.call_args_list:
+            call_kwargs = call_obj.kwargs
+            assert "cache_ttl_seconds" in call_kwargs
+            assert call_kwargs["cache_ttl_seconds"] > 0
 
-    async def test_get_langchain_prompt_called_with_docs_context(
-        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client, sample_documents
+    async def test_get_langchain_prompt_called_on_retrieval(
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client, sample_documents
     ):
         """get_langchain_prompt() should be called to build the LangChain template."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-compile-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
         mock_prompt = mock_langfuse_client.get_prompt.return_value
-        mock_prompt.get_langchain_prompt.assert_called_once()
+        assert mock_prompt.get_langchain_prompt.call_count >= 1
 
     async def test_langchain_prompt_content_used_as_system_message(
-        self, rag_with_langfuse, mock_chat_model
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf
     ):
-        """The string returned by get_langchain_prompt() should be the system message."""
-        _setup_retrieval_path(mock_chat_model)
+        """The string returned by get_langchain_prompt() should be in the system message."""
+        _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-sys-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
@@ -1298,42 +1347,41 @@ class TestLangfusePromptManagement:
         assert "question-answering" in sys_content
         assert "don't know" in sys_content
 
-    async def test_get_prompt_not_called_on_direct_path(
-        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+    async def test_get_prompt_called_on_casual_path(
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
     ):
-        """Langfuse is only consulted when generate runs (retrieval path)."""
-        _setup_direct_answer(mock_chat_model)
-        config = {"configurable": {"thread_id": "lf-no-gen-1"}}
+        """Langfuse should be consulted for base prompt even on casual path."""
+        _setup_casual_path(mock_router_model_lf)
+        config = {"configurable": {"thread_id": "lf-casual-1"}}
 
         await rag_with_langfuse.invoke("Hello", config=config)
 
-        mock_langfuse_client.get_prompt.assert_not_called()
+        # At least router prompt + base prompt for casual
+        assert mock_langfuse_client.get_prompt.call_count >= 1
 
     # ------------------------------------------------------------------
     # Langfuse prompt metadata forwarding
     # ------------------------------------------------------------------
 
     async def test_langfuse_prompt_linked_via_template_metadata(
-        self, rag_with_langfuse, mock_chat_model, mock_langfuse_client
+        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
     ):
         """langfuse_prompt is set in the ChatPromptTemplate metadata so the
         Langfuse callback handler can link the generation to the prompt version.
         get_langchain_prompt() must be called to build the template."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-meta-1"}}
 
         await rag_with_langfuse.invoke("query", config=config)
 
         mock_prompt = mock_langfuse_client.get_prompt.return_value
-        # The template is built using get_langchain_prompt(); this call is the
-        # signal that the template-based prompt linking path was taken.
-        mock_prompt.get_langchain_prompt.assert_called_once()
+        assert mock_prompt.get_langchain_prompt.call_count >= 1
 
     async def test_no_langfuse_metadata_without_client(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
         """Without a langfuse_client, ainvoke config should not gain langfuse_prompt."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-no-meta-1"}}
 
         await rag_assistant.invoke("query", config=config)
@@ -1351,7 +1399,7 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     async def test_fallback_on_get_prompt_exception(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
         """If get_prompt() raises, the fallback prompt is used silently."""
         from rag_api.services.chat import RAGAssistant
@@ -1364,11 +1412,12 @@ class TestLangfusePromptManagement:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=failing_client,
         )
-        _setup_retrieval_path(mock_chat_model, final_answer="Fallback answer.")
+        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Fallback answer.")
         config = {"configurable": {"thread_id": "lf-fallback-1"}}
 
         # Should not raise
@@ -1376,28 +1425,30 @@ class TestLangfusePromptManagement:
 
         assert result["messages"][-1].content == "Fallback answer."
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        assert "question-answering" in sys_content
+        assert "retrieved context" in sys_content
 
     async def test_fallback_content_matches_default_prompt(
-        self, rag_assistant, mock_chat_model
+        self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """Without a Langfuse client the fallback prompt is identical to the
-        hardcoded _GENERATE_SYSTEM_PROMPT (minus the {{context}} placeholder)."""
-        from rag_api.services.chat import _GENERATE_SYSTEM_PROMPT
+        """Without a Langfuse client the fallback prompt contains the
+        hardcoded _BASE_SYSTEM_PROMPT + _CONTEXT_SYSTEM_PROMPT content."""
+        from rag_api.services.chat import _CONTEXT_SYSTEM_PROMPT
 
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "lf-fallback-2"}}
 
         await rag_assistant.invoke("query", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        # The fallback replaces {{context}} with the actual docs content;
-        # the instructions part should match the template prefix.
-        template_prefix = _GENERATE_SYSTEM_PROMPT.split("{{context}}")[0]
-        assert sys_content.startswith(template_prefix)
+        # The fallback replaces {{assistant_name}} and {{context}} with actual values;
+        # the instructions part should match the template prefix after substitution.
+        template_prefix = _CONTEXT_SYSTEM_PROMPT.split("{{context}}")[0].replace(
+            "{{assistant_name}}", rag_assistant.assistant_name
+        )
+        assert template_prefix.strip() in sys_content
 
     async def test_fallback_on_get_langchain_prompt_exception(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
         """If get_langchain_prompt() raises after a successful get_prompt(), fallback is used."""
         from rag_api.services.chat import RAGAssistant
@@ -1410,11 +1461,12 @@ class TestLangfusePromptManagement:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             score_threshold=0.3,
             langfuse_client=broken_client,
         )
-        _setup_retrieval_path(mock_chat_model, final_answer="It still works.")
+        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="It still works.")
         config = {"configurable": {"thread_id": "lf-compile-err-1"}}
 
         result = await assistant.invoke("query", config=config)

@@ -21,8 +21,7 @@ from uuid import uuid4
 import pytest
 
 from tests.helpers import (
-    _make_tool_call_response,
-    _setup_direct_answer,
+    _setup_casual_path,
     _setup_retrieval_path,
 )
 
@@ -90,7 +89,7 @@ def spy_handler():
 
 @pytest.fixture
 def traced_assistant(
-    mock_vector_store, mock_chat_model, mock_db_session_factory, spy_handler
+    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory, spy_handler
 ):
     """
     Real RAGAssistant wired with the spy callback handler.
@@ -101,6 +100,7 @@ def traced_assistant(
     return RAGAssistant(
         vector_store=mock_vector_store,
         chat_model=mock_chat_model,
+        router_model=mock_router_model,
         db_session_factory=mock_db_session_factory,
         callback_handler=spy_handler,
         score_threshold=0.3,
@@ -124,10 +124,10 @@ class TestTraceCreation:
     """Verify that LangGraph invocations fire the expected callback lifecycle."""
 
     async def test_retrieval_path_fires_chain_start_and_end(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Full retrieval path: on_chain_start is called, then on_chain_end."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "trace-test-1"},
             "callbacks": [spy_handler],
@@ -139,10 +139,10 @@ class TestTraceCreation:
         assert spy_handler.on_chain_end.called
 
     async def test_direct_path_fires_chain_start_and_end(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Direct answer path also fires chain lifecycle callbacks."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "trace-test-2"},
             "callbacks": [spy_handler],
@@ -154,10 +154,10 @@ class TestTraceCreation:
         assert spy_handler.on_chain_end.called
 
     async def test_retrieval_path_fires_multiple_chain_starts(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Retrieval path traverses multiple nodes, each firing chain_start."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "trace-test-3"},
             "callbacks": [spy_handler],
@@ -165,14 +165,14 @@ class TestTraceCreation:
 
         await traced_assistant.invoke("What is a kernel?", config=config)
 
-        # Root graph + query_or_respond + retriever_tools + generate = at least 4
+        # Root graph + route_query + dense_retrieve + sparse_retrieve + rank_filter + generate
         assert spy_handler.on_chain_start.call_count >= 3
 
     async def test_chain_end_called_after_chain_start(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chain_end should be called after on_chain_start (ordering)."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
 
         call_order = []
         spy_handler.on_chain_start = MagicMock(
@@ -215,7 +215,7 @@ class TestTraceMetadata:
         assert "langfuse_session_id" in cfg["metadata"]
 
     def test_no_handler_means_no_callbacks_key(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
         """When callback_handler is None, graph_config has no callbacks or metadata."""
         from rag_api.services.chat import ChatSession, RAGAssistant
@@ -223,6 +223,7 @@ class TestTraceMetadata:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             callback_handler=None,
             score_threshold=0.3,
@@ -233,10 +234,10 @@ class TestTraceMetadata:
         assert "metadata" not in session.graph_config
 
     async def test_metadata_passed_to_chain_start(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Metadata from config should propagate to on_chain_start kwargs."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         custom_metadata = {
             "langfuse_session_id": "session-abc",
             "custom_field": "test_value",
@@ -264,10 +265,10 @@ class TestTraceMetadata:
         )
 
     async def test_session_id_persists_across_turns(
-        self, traced_session, mock_chat_model, spy_handler
+        self, traced_session, mock_router_model, mock_chat_model, spy_handler
     ):
         """Thread_id / langfuse_session_id should remain stable across ask() calls."""
-        _setup_direct_answer(mock_chat_model, "First answer.")
+        _setup_casual_path(mock_router_model, "First answer.")
         original_session_id = traced_session.graph_config["metadata"][
             "langfuse_session_id"
         ]
@@ -299,10 +300,10 @@ class TestSpanNesting:
     """Verify parent-child run_id relationships across graph nodes."""
 
     async def test_chain_start_has_run_id(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Every on_chain_start call should receive a run_id."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "nesting-test-1"},
             "callbacks": [spy_handler],
@@ -315,13 +316,13 @@ class TestSpanNesting:
             assert isinstance(c.kwargs["run_id"], uuid.UUID)
 
     async def test_nested_chains_have_parent_run_id(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """
         Inner chain starts (nodes) should have parent_run_id pointing to the
         outer graph's run_id.
         """
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "nesting-test-2"},
             "callbacks": [spy_handler],
@@ -345,10 +346,10 @@ class TestSpanNesting:
         assert has_child_with_parent, "No child chain_start had a parent_run_id"
 
     async def test_llm_call_has_parent_run_id(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chat_model_start should have parent_run_id linking to its node."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "nesting-test-3"},
             "callbacks": [spy_handler],
@@ -364,10 +365,10 @@ class TestSpanNesting:
                 assert parent_id is not None, "LLM call had no parent_run_id"
 
     async def test_chain_end_matches_chain_start_run_id(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Each on_chain_end run_id should match a prior on_chain_start run_id."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "nesting-test-4"},
             "callbacks": [spy_handler],
@@ -392,13 +393,13 @@ class TestCrossComponentTraceContinuity:
     """Verify traces span across graph nodes."""
 
     async def test_retrieval_path_spans_multiple_nodes(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """
-        The retrieval path traverses query_or_respond → retriever_tools → generate.
+        The retrieval path traverses route_query → dense_retrieve + sparse_retrieve → rank_filter → generate.
         All three nodes should fire chain callbacks under the same root.
         """
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "continuity-test-1"},
             "callbacks": [spy_handler],
@@ -421,7 +422,7 @@ class TestCrossComponentTraceContinuity:
                 assert isinstance(parent, uuid.UUID)
 
     async def test_chat_session_ask_completes_with_handler(
-        self, traced_session, mock_chat_model, spy_handler
+        self, traced_session, mock_router_model, mock_chat_model, spy_handler
     ):
         """ChatSession.ask() should complete successfully when callback_handler is set.
 
@@ -429,7 +430,7 @@ class TestCrossComponentTraceContinuity:
         so the spy_handler on the assistant is not directly invoked. We verify the
         graph completes and returns a valid response.
         """
-        _setup_direct_answer(mock_chat_model, "Answer.")
+        _setup_casual_path(mock_router_model, "Answer.")
         msg, sources, _ = await traced_session.ask("Hello")
 
         assert msg.content == "Answer."
@@ -444,10 +445,10 @@ class TestSuccessfulQueryTraces:
     """Traces for queries that complete without errors."""
 
     async def test_direct_answer_trace_lifecycle(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Direct path: chain_start → (llm calls) → chain_end, no errors."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "success-direct-1"},
             "callbacks": [spy_handler],
@@ -461,10 +462,10 @@ class TestSuccessfulQueryTraces:
         assert not spy_handler.on_llm_error.called
 
     async def test_retrieval_trace_includes_tool_callbacks(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Retrieval path should fire tool-related callbacks."""
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "success-retrieval-1"},
             "callbacks": [spy_handler],
@@ -483,14 +484,12 @@ class TestErrorTraces:
     """Traces when errors occur during graph execution."""
 
     async def test_llm_error_fires_error_callback(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
-        """When the LLM raises, on_chain_error or on_llm_error should fire."""
-        model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(
+        """When the router LLM raises, on_chain_error or on_llm_error should fire."""
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
             side_effect=RuntimeError("LLM service unavailable")
         )
-        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
 
         config = {
             "configurable": {"thread_id": "error-llm-1"},
@@ -504,7 +503,7 @@ class TestErrorTraces:
         assert spy_handler.on_chain_error.called or spy_handler.on_llm_error.called
 
     async def test_vector_store_error_fires_error_callback(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory, spy_handler
+        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory, spy_handler
     ):
         """When the vector store raises during retrieval, error callbacks fire."""
         from rag_api.services.chat import RAGAssistant
@@ -516,12 +515,13 @@ class TestErrorTraces:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             callback_handler=spy_handler,
             score_threshold=0.3,
         )
 
-        _setup_retrieval_path(mock_chat_model)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {
             "configurable": {"thread_id": "error-vs-1"},
             "callbacks": [spy_handler],
@@ -538,12 +538,12 @@ class TestErrorTraces:
         assert error_fired, "No error callback was fired after vector store failure"
 
     async def test_error_trace_still_has_chain_start(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Even on error, on_chain_start should have been called before the error."""
-        model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(side_effect=TimeoutError("timeout"))
-        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            side_effect=TimeoutError("timeout")
+        )
 
         config = {
             "configurable": {"thread_id": "error-start-1"},
@@ -558,13 +558,10 @@ class TestErrorTraces:
         )
 
     async def test_error_in_generate_node(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Error in the generate node (second LLM call) still records trace."""
-        tool_msg = _make_tool_call_response()
-        model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(return_value=tool_msg)
-        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
         mock_chat_model.ainvoke = AsyncMock(
             side_effect=RuntimeError("generation failed")
         )
@@ -591,7 +588,7 @@ class TestLangfuseUnavailability:
     """Test behaviour when Langfuse is unreachable or disabled."""
 
     async def test_graph_works_without_callback_handler(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory
     ):
         """RAGAssistant should work fine with callback_handler=None."""
         from rag_api.services.chat import RAGAssistant
@@ -599,11 +596,12 @@ class TestLangfuseUnavailability:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             callback_handler=None,
             score_threshold=0.3,
         )
-        _setup_direct_answer(mock_chat_model, "Funciona sin Langfuse.")
+        _setup_casual_path(mock_router_model, "Funciona sin Langfuse.")
 
         config = {"configurable": {"thread_id": "no-langfuse-1"}}
         result = await assistant.invoke("Hello", config=config)
@@ -612,7 +610,7 @@ class TestLangfuseUnavailability:
         assert result["messages"][-1].content == "Funciona sin Langfuse."
 
     async def test_failing_callback_does_not_block_graph(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """
         If a callback raises, the graph should still complete
@@ -623,7 +621,7 @@ class TestLangfuseUnavailability:
             side_effect=ConnectionError("Langfuse down")
         )
 
-        _setup_direct_answer(mock_chat_model, "Answer although Langfuse is down.")
+        _setup_casual_path(mock_router_model, "Answer although Langfuse is down.")
         config = {
             "configurable": {"thread_id": "langfuse-down-1"},
             "callbacks": [spy_handler],
@@ -633,7 +631,7 @@ class TestLangfuseUnavailability:
         assert result["messages"][-1].content == "Answer although Langfuse is down."
 
     async def test_failing_callback_with_raise_error_propagates(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """When raise_error=True, callback errors propagate to the caller."""
         spy_handler.raise_error = True
@@ -641,7 +639,7 @@ class TestLangfuseUnavailability:
             side_effect=ConnectionError("Langfuse down")
         )
 
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "langfuse-raise-1"},
             "callbacks": [spy_handler],
@@ -681,10 +679,10 @@ class TestFlushBehaviour:
         spy_handler.flush.assert_called_once()
 
     async def test_flush_after_invoke(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Flushing after invoke should not raise."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "flush-test-1"},
             "callbacks": [spy_handler],
@@ -727,6 +725,7 @@ class TestRealCallbackHandlerDisabled:
         self,
         mock_vector_store,
         mock_chat_model,
+        mock_router_model,
         mock_db_session_factory,
         disabled_handler,
     ):
@@ -735,16 +734,17 @@ class TestRealCallbackHandlerDisabled:
         return RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             callback_handler=disabled_handler,
             score_threshold=0.3,
         )
 
     async def test_disabled_handler_graph_completes(
-        self, real_handler_assistant, mock_chat_model, disabled_handler
+        self, real_handler_assistant, mock_router_model, disabled_handler
     ):
         """Graph should complete normally with disabled real handler."""
-        _setup_direct_answer(mock_chat_model, "Works with a disabled real handler.")
+        _setup_casual_path(mock_router_model, "Works with a disabled real handler.")
         config = {
             "configurable": {"thread_id": "real-disabled-1"},
             "callbacks": [disabled_handler],
@@ -756,11 +756,11 @@ class TestRealCallbackHandlerDisabled:
         )
 
     async def test_disabled_handler_retrieval_path(
-        self, real_handler_assistant, mock_chat_model, disabled_handler
+        self, real_handler_assistant, mock_router_model, mock_chat_model, disabled_handler
     ):
         """Retrieval path with real disabled handler should complete."""
         _setup_retrieval_path(
-            mock_chat_model, final_answer="Result with a real handler."
+            mock_router_model, mock_chat_model, final_answer="Result with a real handler."
         )
         config = {
             "configurable": {"thread_id": "real-disabled-2"},
@@ -772,7 +772,7 @@ class TestRealCallbackHandlerDisabled:
         assert "context_index" in result
 
     async def test_disabled_handler_chat_session(
-        self, real_handler_assistant, mock_chat_model, disabled_handler
+        self, real_handler_assistant, mock_router_model, disabled_handler
     ):
         """ChatSession with real disabled handler works end-to-end."""
         from rag_api.services.chat import ChatSession
@@ -781,7 +781,7 @@ class TestRealCallbackHandlerDisabled:
             assistant=real_handler_assistant, thread_id="real-session-1"
         )
 
-        _setup_direct_answer(mock_chat_model, "Session with a real handler.")
+        _setup_casual_path(mock_router_model, "Session with a real handler.")
         message, sources, _ = await session.ask("Hello")
         assert message.content == "Session with a real handler."
 
@@ -801,10 +801,10 @@ class TestCallbackPayloadStructure:
     """Verify the structure of arguments passed to callback methods."""
 
     async def test_chain_start_receives_serialized_dict(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chain_start should receive a serialized dict (or None) as first arg."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "payload-test-1"},
             "callbacks": [spy_handler],
@@ -817,10 +817,10 @@ class TestCallbackPayloadStructure:
             assert serialized is None or isinstance(serialized, dict)
 
     async def test_chain_start_receives_inputs_dict(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chain_start should receive an inputs dict as second arg."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "payload-test-2"},
             "callbacks": [spy_handler],
@@ -833,10 +833,10 @@ class TestCallbackPayloadStructure:
             assert isinstance(inputs, dict)
 
     async def test_chain_end_receives_outputs_dict_or_end_sentinel(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chain_end should receive a dict or the LangGraph '__end__' sentinel."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "payload-test-3"},
             "callbacks": [spy_handler],
@@ -850,12 +850,12 @@ class TestCallbackPayloadStructure:
             assert isinstance(outputs, (dict, str))
 
     async def test_chain_error_receives_exception(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """on_chain_error should receive the actual exception."""
-        model_with_tools = AsyncMock()
-        model_with_tools.ainvoke = AsyncMock(side_effect=ValueError("bad input"))
-        mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            side_effect=ValueError("bad input")
+        )
 
         config = {
             "configurable": {"thread_id": "payload-test-4"},
@@ -871,10 +871,10 @@ class TestCallbackPayloadStructure:
                 assert isinstance(error, (Exception, KeyboardInterrupt))
 
     async def test_chain_start_tags_are_list_or_none(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Tags should be None or a list of strings."""
-        _setup_direct_answer(mock_chat_model)
+        _setup_casual_path(mock_router_model)
         config = {
             "configurable": {"thread_id": "payload-test-5"},
             "callbacks": [spy_handler],
@@ -898,29 +898,29 @@ class TestMultiTurnTracing:
     """Verify tracing across multiple conversation turns."""
 
     async def test_two_turns_complete_independently(
-        self, traced_session, mock_chat_model, spy_handler
+        self, traced_session, mock_router_model, mock_chat_model, spy_handler
     ):
         """Each ask() should complete independently and produce separate responses.
 
         Callbacks are now created per-call inside ask(), so we verify correct
         multi-turn behavior rather than spy_handler call counts.
         """
-        _setup_direct_answer(mock_chat_model, "First.")
+        _setup_casual_path(mock_router_model, "First.")
         msg1, _, _ = await traced_session.ask("First question")
         assert msg1.content == "First."
 
-        _setup_direct_answer(mock_chat_model, "Second.")
+        _setup_casual_path(mock_router_model, "Second.")
         msg2, _, _ = await traced_session.ask("Second question")
         assert msg2.content == "Second."
 
     async def test_session_id_consistent_across_turns(
-        self, traced_session, mock_chat_model, spy_handler
+        self, traced_session, mock_router_model, mock_chat_model, spy_handler
     ):
         """The langfuse_session_id should be the same across turns."""
-        _setup_direct_answer(mock_chat_model, "First.")
+        _setup_casual_path(mock_router_model, "First.")
         await traced_session.ask("Turn 1")
 
-        _setup_direct_answer(mock_chat_model, "Second.")
+        _setup_casual_path(mock_router_model, "Second.")
         await traced_session.ask("Turn 2")
 
         assert (
@@ -929,7 +929,7 @@ class TestMultiTurnTracing:
         )
 
     async def test_separate_sessions_get_separate_session_ids(
-        self, traced_assistant, mock_chat_model, spy_handler
+        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
     ):
         """Two ChatSessions should have distinct langfuse_session_ids."""
         from rag_api.services.chat import ChatSession

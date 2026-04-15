@@ -20,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from tests.helpers import _setup_direct_answer
+from tests.helpers import _setup_casual_path
 
 pytestmark = pytest.mark.integration
 
@@ -68,7 +68,7 @@ async def seeded_memory_store(memory_store):
 
 @pytest.fixture
 def memory_assistant(
-    mock_vector_store, mock_chat_model, mock_db_session_factory, seeded_memory_store
+    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory, seeded_memory_store
 ):
     """RAGAssistant with real LangGraph, mock LLM, and seeded InMemoryStore."""
     from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
@@ -76,6 +76,7 @@ def memory_assistant(
     return RAGAssistant(
         vector_store=mock_vector_store,
         chat_model=mock_chat_model,
+        router_model=mock_router_model,
         db_session_factory=mock_db_session_factory,
         checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
         store=seeded_memory_store,
@@ -85,13 +86,14 @@ def memory_assistant(
 
 
 @pytest.fixture
-def no_store_assistant(mock_vector_store, mock_chat_model, mock_db_session_factory):
+def no_store_assistant(mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
     """RAGAssistant with store=None — no memory support."""
     from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
 
     return RAGAssistant(
         vector_store=mock_vector_store,
         chat_model=mock_chat_model,
+        router_model=mock_router_model,
         db_session_factory=mock_db_session_factory,
         checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
         store=None,
@@ -109,10 +111,10 @@ class TestLoadMemoriesNode:
     """load_memories node reads store and injects user_memory_context into state."""
 
     async def test_load_memories_injects_context_into_state(
-        self, memory_assistant, mock_chat_model
+        self, memory_assistant, mock_router_model, mock_chat_model
     ):
         """Seeded memories appear in user_memory_context after graph invoke."""
-        _setup_direct_answer(mock_chat_model, "Hello Sam!")
+        _setup_casual_path(mock_router_model, "Hello Sam!")
         config = {"configurable": {"thread_id": "mem-ctx-1", "user_id": _TEST_USER_ID}}
 
         result = await memory_assistant.invoke("Hello", config=config)
@@ -126,28 +128,28 @@ class TestLoadMemoriesNode:
         assert "Is interested in decision trees" in memory_ctx
 
     async def test_memory_context_included_in_system_prompt(
-        self, memory_assistant, mock_chat_model
+        self, memory_assistant, mock_router_model, mock_chat_model
     ):
         """LLM receives system message containing user memory context."""
-        _setup_direct_answer(mock_chat_model, "Hello Sam!")
+        _setup_casual_path(mock_router_model, "Hello Sam!")
         config = {
             "configurable": {"thread_id": "mem-prompt-1", "user_id": _TEST_USER_ID}
         }
 
         await memory_assistant.invoke("Hello", config=config)
 
-        # Capture the args passed to bind_tools().ainvoke
-        model_with_tools = mock_chat_model.bind_tools.return_value
-        prompt = model_with_tools.ainvoke.call_args[0][0]
+        # Capture the args passed to the router's structured output ainvoke
+        router_structured = mock_router_model.with_structured_output.return_value
+        prompt = router_structured.ainvoke.call_args[0][0]
         system_text = _system_contents(prompt)
         assert "Known information about this user" in system_text
         assert "The user's name is Sam" in system_text
 
     async def test_no_store_returns_empty_memory_context(
-        self, no_store_assistant, mock_chat_model
+        self, no_store_assistant, mock_router_model, mock_chat_model
     ):
         """Assistant with store=None produces empty user_memory_context."""
-        _setup_direct_answer(mock_chat_model, "Hello!")
+        _setup_casual_path(mock_router_model, "Hello!")
         config = {
             "configurable": {"thread_id": "mem-nostore-1", "user_id": _TEST_USER_ID}
         }
@@ -158,10 +160,10 @@ class TestLoadMemoriesNode:
         assert state.get("user_memory_context", "") == ""
 
     async def test_no_user_id_returns_empty_memory_context(
-        self, memory_assistant, mock_chat_model
+        self, memory_assistant, mock_router_model, mock_chat_model
     ):
         """Session without user_id produces empty user_memory_context."""
-        _setup_direct_answer(mock_chat_model, "Hello!")
+        _setup_casual_path(mock_router_model, "Hello!")
         config = {"configurable": {"thread_id": "mem-nouid-1"}}
 
         await memory_assistant.invoke("Hello", config=config)
@@ -170,32 +172,31 @@ class TestLoadMemoriesNode:
         assert state.get("user_memory_context", "") == ""
 
     async def test_memory_context_survives_multi_turn(
-        self, memory_assistant, mock_chat_model
+        self, memory_assistant, mock_router_model, mock_chat_model
     ):
         """Memory context is loaded on every turn, not just the first."""
-        _setup_direct_answer(mock_chat_model, "Hello Sam!")
+        _setup_casual_path(mock_router_model, "Hello Sam!")
         config = {
             "configurable": {"thread_id": "mem-multi-1", "user_id": _TEST_USER_ID}
         }
 
         await memory_assistant.invoke("Hello", config=config)
 
-        # Capture first turn's system prompt
-        model_with_tools = mock_chat_model.bind_tools.return_value
-        turn1_prompt = model_with_tools.ainvoke.call_args[0][0]
+        # Capture first turn's system prompt from router
+        router_structured = mock_router_model.with_structured_output.return_value
+        turn1_prompt = router_structured.ainvoke.call_args[0][0]
         assert "The user's name is Sam" in _system_contents(turn1_prompt)
 
         # Reset mock for second turn
-        _setup_direct_answer(mock_chat_model, "Sure, Sam.")
+        _setup_casual_path(mock_router_model, "Sure, Sam.")
         await memory_assistant.invoke("Can you repeat that?", config=config)
 
         # Second turn also has memory in system prompt
-        model_with_tools = mock_chat_model.bind_tools.return_value
-        turn2_prompt = model_with_tools.ainvoke.call_args[0][0]
+        turn2_prompt = router_structured.ainvoke.call_args[0][0]
         assert "The user's name is Sam" in _system_contents(turn2_prompt)
 
     async def test_different_users_get_different_memories(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory
     ):
         """Each user sees only their own memories."""
         from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
@@ -215,6 +216,7 @@ class TestLoadMemoriesNode:
         assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
             store=store,
@@ -222,7 +224,7 @@ class TestLoadMemoriesNode:
         )
 
         # User A
-        _setup_direct_answer(mock_chat_model, "Hello Ana!")
+        _setup_casual_path(mock_router_model, "Hello Ana!")
         config_a = {"configurable": {"thread_id": "iso-a", "user_id": "user-A"}}
         await assistant.invoke("Hello", config=config_a)
 
@@ -231,7 +233,7 @@ class TestLoadMemoriesNode:
         assert "Their name is Bruno" not in state_a.get("user_memory_context", "")
 
         # User B
-        _setup_direct_answer(mock_chat_model, "Hello Bruno!")
+        _setup_casual_path(mock_router_model, "Hello Bruno!")
         config_b = {"configurable": {"thread_id": "iso-b", "user_id": "user-B"}}
         await assistant.invoke("Hello", config=config_b)
 
@@ -249,6 +251,7 @@ class TestLoadMemoriesNode:
 async def memory_http_client(
     mock_vector_store,
     mock_chat_model,
+    mock_router_model,
     mock_embedding_model,
     mock_langfuse_handler,
     mock_db_session_factory,
@@ -302,6 +305,7 @@ async def memory_http_client(
         real_assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
             store=store,
@@ -437,7 +441,7 @@ class TestMemoryInGraphViaAPI:
     """Seed memory via CRUD → ask question → memory appears in LLM prompt."""
 
     async def test_seeded_memory_appears_in_graph_execution(
-        self, memory_http_client, mock_chat_model
+        self, memory_http_client, mock_router_model, mock_chat_model
     ):
         client, mock_user, _ = memory_http_client
 
@@ -451,8 +455,8 @@ class TestMemoryInGraphViaAPI:
             },
         )
 
-        # Configure mock LLM for direct answer
-        _setup_direct_answer(mock_chat_model, "Hello Sam!")
+        # Configure mock LLM for casual answer
+        _setup_casual_path(mock_router_model, "Hello Sam!")
 
         # Ask a question — the graph should load the seeded memory
         resp = await client.post(
@@ -461,9 +465,9 @@ class TestMemoryInGraphViaAPI:
         )
         assert resp.status_code == 200
 
-        # Verify LLM received memory in system prompt
-        model_with_tools = mock_chat_model.bind_tools.return_value
-        prompt = model_with_tools.ainvoke.call_args[0][0]
+        # Verify the router received memory in system prompt
+        router_structured = mock_router_model.with_structured_output.return_value
+        prompt = router_structured.ainvoke.call_args[0][0]
         system_text = _system_contents(prompt)
         assert "Known information about this user" in system_text
         assert "The user's name is Sam" in system_text

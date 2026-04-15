@@ -19,7 +19,6 @@ Prerequisites:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from collections import defaultdict
@@ -55,9 +54,8 @@ _CRITICAL_FLOOR = 0.25
 # Maximum conversations to replay (cost control)
 _MAX_CONVERSATIONS = 15
 
-# Concurrency limits (Azure OpenAI rate-limit guard)
-_REPLAY_CONCURRENCY = 3
-_SCORING_CONCURRENCY = 3
+# Max failure rate (fail test if more than 20% of scoring tasks fail)
+_MAX_SCORING_FAILURE_RATE = 0.20
 
 
 # ---------------------------------------------------------------------------
@@ -65,31 +63,59 @@ _SCORING_CONCURRENCY = 3
 # ---------------------------------------------------------------------------
 
 
-async def _score_concurrently(
+async def _score_sequentially(
     items: list,
     score_fn: Callable[[Any], Coroutine[Any, Any, Any]],
     metric_label: str,
-    concurrency: int = _SCORING_CONCURRENCY,
 ) -> list:
-    """Run score_fn on items concurrently with a semaphore.
+    """Run score_fn on items sequentially to maximize stability.
 
-    Returns a list of non-None results (order not guaranteed).
+    Returns a list of non-None results.
     ``score_fn`` should return ``None`` to skip an item or a value to keep.
+
+    Raises:
+        RuntimeError: if the failure rate exceeds _MAX_SCORING_FAILURE_RATE.
     """
-    semaphore = asyncio.Semaphore(concurrency)
+    total_items = len(items)
+    if not total_items:
+        return []
 
-    async def _run(item):
-        async with semaphore:
-            try:
-                return await score_fn(item)
-            except Exception as exc:
-                logger.warning(
-                    "%s scoring failed: %s", metric_label, exc, exc_info=True
-                )
-                return None
+    valid_results = []
+    for i, item in enumerate(items, 1):
+        try:
+            logger.info("[%s] Scoring item %d/%d...", metric_label, i, total_items)
+            res = await score_fn(item)
+            if res is not None:
+                valid_results.append(res)
+        except Exception as exc:
+            logger.warning(
+                "[%s] scoring failed on item %d: %s",
+                metric_label,
+                i,
+                exc,
+                exc_info=True,
+            )
 
-    results = await asyncio.gather(*[_run(item) for item in items])
-    return [r for r in results if r is not None]
+    failure_count = total_items - len(valid_results)
+    failure_rate = failure_count / total_items
+
+    if failure_count > 0:
+        logger.warning(
+            "%s: %d/%d scoring tasks failed (failure rate=%.2f)",
+            metric_label,
+            failure_count,
+            total_items,
+            failure_rate,
+        )
+
+    if failure_rate > _MAX_SCORING_FAILURE_RATE:
+        raise RuntimeError(
+            f"{metric_label} failure rate {failure_rate:.2f} exceeds "
+            f"maximum allowed {_MAX_SCORING_FAILURE_RATE:.2f}. "
+            "Check LLM service availability and logs for the underlying cause."
+        )
+
+    return valid_results
 
 
 def _log_mt_score_distribution(metric_name: str, scores: list[float]) -> None:
@@ -231,9 +257,8 @@ class TestMultiTurnQuality:
         Replay all multi-turn conversations once per test class.
         Returns a list of replayed conversation dicts.
 
-        Conversations are replayed concurrently (bounded by _REPLAY_CONCURRENCY)
-        to reduce wall time.  Each replay creates an independent ChatSession so
-        there is no shared mutable state.
+        Conversations are replayed sequentially to maximize stability and
+        isolation during evaluation.
         """
         from tests.evaluation.conftest import replay_conversation
 
@@ -242,41 +267,42 @@ class TestMultiTurnQuality:
             eval_langfuse_client["run_name"] if eval_langfuse_client else None
         )
 
-        semaphore = asyncio.Semaphore(_REPLAY_CONCURRENCY)
         completed = 0
         total = len(conversations)
         t0 = time.monotonic()
 
-        async def _replay_one(conv: dict) -> dict | None:
-            nonlocal completed
+        results = []
+        logger.info("[mt_responses] Replaying %d conversations sequentially…", total)
+
+        for conv in conversations:
             conv_id = conv.get("conversation_id", "?")
-            async with semaphore:
-                logger.info(
-                    "[mt_responses] Starting %s (%s, %d turns)…",
-                    conv_id,
-                    conv.get("pattern_type", "?"),
-                    len(conv.get("turns", [])),
+            logger.info(
+                "[mt_responses] (%d/%d) Starting %s (%s, %d turns)…",
+                completed + 1,
+                total,
+                conv_id,
+                conv.get("pattern_type", "?"),
+                len(conv.get("turns", [])),
+            )
+            try:
+                result = await replay_conversation(
+                    eval_assistant, conv, eval_run_name=eval_run_name
                 )
-                try:
-                    result = await replay_conversation(
-                        eval_assistant, conv, eval_run_name=eval_run_name
+                successful_turns = [t for t in result["turns"] if not t.get("error")]
+                completed += 1
+                elapsed = time.monotonic() - t0
+                if successful_turns:
+                    logger.info(
+                        "[mt_responses] (%d/%d, %.0fs) %s: %d/%d turns OK",
+                        completed,
+                        total,
+                        elapsed,
+                        conv_id,
+                        len(successful_turns),
+                        len(result["turns"]),
                     )
-                    successful_turns = [
-                        t for t in result["turns"] if not t.get("error")
-                    ]
-                    completed += 1
-                    elapsed = time.monotonic() - t0
-                    if successful_turns:
-                        logger.info(
-                            "[mt_responses] (%d/%d, %.0fs) %s: %d/%d turns OK",
-                            completed,
-                            total,
-                            elapsed,
-                            conv_id,
-                            len(successful_turns),
-                            len(result["turns"]),
-                        )
-                        return result
+                    results.append(result)
+                else:
                     logger.warning(
                         "[mt_responses] (%d/%d, %.0fs) %s: all turns failed",
                         completed,
@@ -284,26 +310,17 @@ class TestMultiTurnQuality:
                         elapsed,
                         conv_id,
                     )
-                    return None
-                except Exception as exc:
-                    completed += 1
-                    logger.warning(
-                        "[mt_responses] (%d/%d) %s: replay failed — %s",
-                        completed,
-                        total,
-                        conv_id,
-                        exc,
-                    )
-                    return None
+            except Exception as exc:
+                completed += 1
+                logger.warning(
+                    "[mt_responses] (%d/%d) %s: replay failed — %s",
+                    completed,
+                    total,
+                    conv_id,
+                    exc,
+                )
 
-        logger.info(
-            "[mt_responses] Replaying %d conversations (concurrency=%d)…",
-            total,
-            _REPLAY_CONCURRENCY,
-        )
-        results = await asyncio.gather(*[_replay_one(c) for c in conversations])
         replayed = [r for r in results if r is not None]
-
         elapsed_total = time.monotonic() - t0
         logger.info(
             "[mt_responses] Done: %d/%d successful in %.0fs",
@@ -351,15 +368,23 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.60
         """
         from ragas.metrics import TopicAdherenceScore
+        from ragas.run_config import RunConfig
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
-        metric = TopicAdherenceScore(llm=eval_ragas_llm)
+        metric = TopicAdherenceScore(
+            llm=eval_ragas_llm, run_config=RunConfig(max_workers=1, timeout=900)
+        )
 
         async def _score_one(replayed):
             sample = build_ragas_multiturn_sample(replayed)
             if not sample.user_input or not sample.reference_topics:
                 return None
+            logger.info(
+                "Scoring TopicAdherence for conversation %s (%d turns)",
+                replayed.get("conversation_id", "?"),
+                len(sample.user_input) // 2,
+            )
             result = await metric.multi_turn_ascore(sample)
             score = float(result)
             valid_turns = [
@@ -375,7 +400,7 @@ class TestMultiTurnQuality:
                 replayed.get("pattern_type", ""),
             )
 
-        scored = await _score_concurrently(mt_responses, _score_one, "TopicAdherence")
+        scored = await _score_sequentially(mt_responses, _score_one, "TopicAdherence")
         scores = [s for s, *_ in scored]
         per_conv_entries = [(tid, s) for s, tid, *_ in scored]
 
@@ -437,6 +462,7 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.55
         """
         from ragas.metrics import AspectCritic
+        from ragas.run_config import RunConfig
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
@@ -455,12 +481,18 @@ class TestMultiTurnQuality:
                 "Both aspects must be satisfied for a positive score."
             ),
             llm=eval_ragas_llm,
+            run_config=RunConfig(max_workers=1, timeout=900),
         )
 
         async def _score_one(replayed):
             sample = build_ragas_multiturn_sample(replayed)
             if len(sample.user_input) < 4:  # Need at least 2 turns
                 return None
+            logger.info(
+                "Scoring ConversationQuality for conversation %s (%d turns)",
+                replayed.get("conversation_id", "?"),
+                len(sample.user_input) // 2,
+            )
             result = await metric.multi_turn_ascore(sample)
             score = float(result)
             valid_turns = [
@@ -476,7 +508,7 @@ class TestMultiTurnQuality:
                 replayed.get("pattern_type", ""),
             )
 
-        scored = await _score_concurrently(
+        scored = await _score_sequentially(
             mt_responses, _score_one, "ConversationQuality"
         )
         scores = [s for s, *_ in scored]
@@ -529,17 +561,19 @@ class TestMultiTurnQuality:
         Score per-turn faithfulness once for the whole class.
 
         Both test_per_turn_faithfulness and test_retrieval_degradation need
-        faithfulness scores per turn. Running them concurrently here (via
-        _score_concurrently) avoids scoring the same turns twice and replaces
-        the sequential ragas.evaluate() loop with an async fan-out.
+        faithfulness scores per turn. Running them sequentially here (via
+        _score_sequentially) maximizes stability.
 
         Returns a list of dicts with keys:
             score, turn_number, trace_id, conv_id, user_message, answer
         """
         from ragas.dataset_schema import SingleTurnSample
         from ragas.metrics import Faithfulness
+        from ragas.run_config import RunConfig
 
-        faithfulness_metric = Faithfulness(llm=eval_ragas_llm)
+        faithfulness_metric = Faithfulness(
+            llm=eval_ragas_llm, run_config=RunConfig(max_workers=1, timeout=900)
+        )
 
         turn_items = []
         for replayed in mt_responses:
@@ -562,6 +596,11 @@ class TestMultiTurnQuality:
                 retrieved_contexts=item["contexts"],
                 reference=item.get("reference_answer", ""),
             )
+            logger.info(
+                "Scoring Faithfulness for conversation %s, turn %d",
+                item["replayed_conv_id"],
+                item.get("turn_number", 0),
+            )
             score = await faithfulness_metric.single_turn_ascore(sample)
             return {
                 "score": float(score),
@@ -572,7 +611,7 @@ class TestMultiTurnQuality:
                 "answer": item["answer"],
             }
 
-        return await _score_concurrently(turn_items, _score_turn, "TurnFaithfulness")
+        return await _score_sequentially(turn_items, _score_turn, "TurnFaithfulness")
 
     async def test_per_turn_faithfulness(
         self,

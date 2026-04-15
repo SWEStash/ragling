@@ -32,6 +32,7 @@ pytestmark = pytest.mark.integration
 async def http_integration_client(
     mock_vector_store,
     mock_chat_model,
+    mock_router_model,
     mock_embedding_model,
     mock_langfuse_handler,
     mock_db_session_factory,
@@ -91,6 +92,7 @@ async def http_integration_client(
         real_assistant = RAGAssistant(
             vector_store=mock_vector_store,
             chat_model=mock_chat_model,
+            router_model=mock_router_model,
             db_session_factory=mock_db_session_factory,
             checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
         )

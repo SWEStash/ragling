@@ -241,6 +241,22 @@ def mock_chat_model(sample_ai_message):
 
 
 @pytest.fixture
+def mock_router_model(sample_ai_message):
+    """Mock for the router model (nano tier) used by route_query and respond_casual."""
+    from rag_api.models.chat import RouteDecision, RouterOutput
+
+    model = MagicMock()
+    model.ainvoke = AsyncMock(return_value=sample_ai_message)
+    # with_structured_output returns a new model that returns RouterOutput
+    structured = MagicMock()
+    structured.ainvoke = AsyncMock(
+        return_value=RouterOutput(decision=RouteDecision.CASUAL, reasoning="mock")
+    )
+    model.with_structured_output = MagicMock(return_value=structured)
+    return model
+
+
+@pytest.fixture
 def mock_embedding_model():
     """Mock OpenAI embedding model."""
     model = AsyncMock()

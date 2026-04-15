@@ -398,12 +398,12 @@ def eval_ragas_embeddings():
 
 @pytest.fixture(scope="session", autouse=True)
 def _patch_ragas_executor_logging():
-    """Make Ragas executor log full tracebacks on scoring errors.
+    """Make Ragas executor log full tracebacks and error details on scoring errors.
 
     By default ragas.executor logs ``exc_info=False``, which swallows the
-    traceback and for bare ``TimeoutError()`` gives zero detail about what
-    timed out.  This patch flips it to ``exc_info=True`` so the full chain
-    (httpx timeout, API error, asyncio cancellation, etc.) is visible.
+    traceback. This patch flips it to ``exc_info=True`` and also tries to log
+    available attributes of the exception (like status codes or response bodies
+    from AI provider SDKs) to help diagnose why a call failed.
     """
     import numpy as np
     from ragas.executor import Executor
@@ -421,11 +421,22 @@ def _patch_ragas_executor_logging():
                 if self.raise_exceptions:
                     raise
                 _exec_logger = logging.getLogger("ragas.executor")
+
+                # Try to extract useful attributes from common AI SDK errors
+                error_details = []
+                for attr in ["status_code", "code", "message", "body"]:
+                    if hasattr(e, attr):
+                        val = getattr(e, attr)
+                        error_details.append(f"{attr}={val!r}")
+
+                detail_str = f" ({', '.join(error_details)})" if error_details else ""
+
                 _exec_logger.error(
-                    "Exception raised in Job[%s]: %s(%s)",
+                    "Exception raised in Job[%s]: %s(%s)%s",
                     counter,
                     type(e).__name__,
                     e,
+                    detail_str,
                     exc_info=True,
                 )
                 return counter, np.nan
@@ -447,7 +458,17 @@ def aggregate_score(result, metric_name: str) -> float:
     if metric_name not in df.columns:
         return 0.0
     series = df[metric_name].dropna()
-    if series.empty:
+    n_total = len(df)
+    n_valid = len(series)
+    if n_valid < n_total:
+        logger.warning(
+            "Metric %s: only %d/%d samples successfully scored. "
+            "Result may be skewed by failed scoring tasks.",
+            metric_name,
+            n_valid,
+            n_total,
+        )
+    if n_valid == 0:
         return 0.0
     return float(series.mean())
 
@@ -499,8 +520,8 @@ def eval_assistant(
         eval_settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME,
         streaming=False,
         max_tokens=20000,
-        timeout=120,
-        max_retries=2,
+        timeout=180,
+        max_retries=5,
     )
 
     lf_client = eval_langfuse_client["client"] if eval_langfuse_client else None

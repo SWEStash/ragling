@@ -352,7 +352,11 @@ A special `suite=metadata` row at the end of the CSV records dataset sizes and r
 - `dataset_multiturn_conversations`, `dataset_multiturn_sampled`, `dataset_multiturn_total_turns`
 - `single_turn_rag_llm_calls`, `multiturn_rag_llm_calls`
 
-Use these to confirm that a run completed fully. If `scoring_errors` is non-zero for a metric, some scores were lost to timeouts or rate limits — the mean may be unreliable.
+Use these to confirm that a run completed fully. To ensure reliability against rate limits:
+- **Retries & Timeouts**: The eval LLM uses 5 retries and a 180s-900s timeout per call.
+- **Sequential Scoring**: Ragas scoring runs with `max_workers=1` to minimize 429 errors on restrictive tiers.
+- **Failure Gate**: Multi-turn evaluations will explicitly **fail the test** if more than 20% of scoring tasks fail.
+- **Skew Warning**: `aggregate_score` logs a warning if `NaN` values are detected, indicating that the reported mean is based on partial data.
 
 ---
 
@@ -369,6 +373,12 @@ The `RAGAssistant` failed to retrieve context for all questions. Check:
 - The "rag_eval" collection has rows: `SELECT COUNT(*) FROM rag_eval;`
 - The `document_chunks` table has rows: `SELECT COUNT(*) FROM document_chunks;`
 - Real AI credentials are set in `.env`
+
+### Scoring failures or Skewed Metrics
+If you see "scoring_errors" in the CSV or warnings about `NaN` values:
+- Azure OpenAI may be rate-limiting the account (429 errors).
+- Concurrency has been reduced to 2 for replays and 1 for Ragas scoring to mitigate this.
+- Check the `ragas.executor` logs in the test output (piped to `INFO` level) for full tracebacks.
 
 ### A sample file fails to index
 Some formats require system dependencies:

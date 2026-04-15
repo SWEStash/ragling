@@ -40,7 +40,7 @@ _ANSWER_CORRECTNESS_THRESHOLD = 0.50
 _CRITICAL_FLOOR = 0.30
 
 # Concurrency limit for parallel RAG inference (Azure OpenAI rate-limit guard)
-_INFERENCE_CONCURRENCY = 5
+_INFERENCE_CONCURRENCY = 3
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +356,7 @@ class TestRagasQuality:
                 answer_correctness,
             ],
             embeddings=eval_ragas_embeddings,
-            run_config=RunConfig(max_workers=2, timeout=600),
+            run_config=RunConfig(max_workers=1, timeout=900),
         )
 
     async def test_faithfulness_above_threshold(

@@ -1,8 +1,8 @@
 """
 Shared test helpers for integration tests.
 
-These helper functions set up LangGraph mock responses and are used across
-multiple integration test files to avoid duplication.
+These helper functions set up LangGraph mock responses using the new
+router-based architecture (route_query → respond_casual / generate / retrieve).
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -10,23 +10,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage
 
-
-def _make_tool_call_response(query: str = "neural networks", call_id: str = None):
-    """Create an AIMessage with a tool_calls entry for the retrieve tool."""
-    if call_id is None:
-        call_id = f"call_{uuid4().hex[:8]}"
-    return AIMessage(
-        content="",
-        id=f"msg-{uuid4()}",
-        tool_calls=[
-            {
-                "name": "retrieve",
-                "args": {"query": query},
-                "id": call_id,
-                "type": "tool_call",
-            }
-        ],
-    )
+from rag_api.models.chat import RouteDecision, RouterOutput
 
 
 def _make_direct_response(content: str = "Hello! How can I help you?"):
@@ -34,26 +18,113 @@ def _make_direct_response(content: str = "Hello! How can I help you?"):
     return AIMessage(content=content, id=f"msg-{uuid4()}")
 
 
-def _setup_direct_answer(mock_chat_model, content="Direct answer."):
-    """Configure mocks so the LLM answers directly (no tool call)."""
-    direct_msg = _make_direct_response(content)
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=direct_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
-    return direct_msg
+def _make_router_output(
+    decision: RouteDecision = RouteDecision.CASUAL,
+    reasoning: str = "test",
+    retrieval_query: str | None = None,
+):
+    """Create a RouterOutput for mocking the route_query node."""
+    return RouterOutput(
+        decision=decision,
+        reasoning=reasoning,
+        retrieval_query=retrieval_query,
+    )
+
+
+def _setup_casual_path(
+    mock_router_model,
+    response_content="Hello! How can I help you?",
+):
+    """Configure mocks for the casual response path (router → respond_casual → END)."""
+    router_output = _make_router_output(RouteDecision.CASUAL)
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
+    casual_response = _make_direct_response(response_content)
+    mock_router_model.ainvoke = AsyncMock(return_value=casual_response)
+    return casual_response
+
+
+def _setup_sufficient_path(
+    mock_router_model,
+    mock_chat_model,
+    final_answer="Answer from the context.",
+):
+    """Configure mocks for the sufficient path (router → generate → END, no retrieval)."""
+    router_output = _make_router_output(RouteDecision.SUFFICIENT)
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
+    final_msg = _make_direct_response(final_answer)
+    mock_chat_model.ainvoke = AsyncMock(return_value=final_msg)
+    return final_msg
 
 
 def _setup_retrieval_path(
+    mock_router_model,
     mock_chat_model,
     query="neural networks",
     final_answer="According to the documents...",
 ):
-    """Configure mocks so the LLM calls retrieve, then generate answers."""
-    tool_call_msg = _make_tool_call_response(query=query)
+    """Configure mocks for the retrieval path (router → dense+sparse → rank_filter → generate → END)."""
+    router_output = _make_router_output(
+        RouteDecision.RETRIEVE,
+        reasoning="needs retrieval",
+        retrieval_query=query,
+    )
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
     final_msg = _make_direct_response(final_answer)
-
-    model_with_tools = AsyncMock()
-    model_with_tools.ainvoke = AsyncMock(return_value=tool_call_msg)
-    mock_chat_model.bind_tools = MagicMock(return_value=model_with_tools)
     mock_chat_model.ainvoke = AsyncMock(return_value=final_msg)
-    return tool_call_msg, final_msg
+    return final_msg
+
+
+def _setup_sequenced_responses(
+    mock_router_model,
+    mock_chat_model,
+    turns: list[dict],
+):
+    """
+    Configure mocks for multi-turn conversations.
+
+    Each entry in *turns* is a dict:
+      - "type": "casual" | "sufficient" | "retrieval"
+      - "content": str (final answer content)
+      - "query": str (only for retrieval, the retrieval query)
+
+    Router structured output side_effects and model ainvoke side_effects
+    are set to return the correct response for each sequential call.
+    """
+    router_responses = []
+    casual_responses = []
+    generate_responses = []
+
+    for turn in turns:
+        if turn["type"] == "casual":
+            router_responses.append(
+                _make_router_output(RouteDecision.CASUAL)
+            )
+            casual_responses.append(_make_direct_response(turn["content"]))
+        elif turn["type"] == "sufficient":
+            router_responses.append(
+                _make_router_output(RouteDecision.SUFFICIENT)
+            )
+            generate_responses.append(_make_direct_response(turn["content"]))
+        elif turn["type"] == "retrieval":
+            router_responses.append(
+                _make_router_output(
+                    RouteDecision.RETRIEVE,
+                    reasoning="needs retrieval",
+                    retrieval_query=turn.get("query", "networks"),
+                )
+            )
+            generate_responses.append(_make_direct_response(turn["content"]))
+
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        side_effect=router_responses
+    )
+    if casual_responses:
+        mock_router_model.ainvoke = AsyncMock(side_effect=casual_responses)
+    if generate_responses:
+        mock_chat_model.ainvoke = AsyncMock(side_effect=generate_responses)
