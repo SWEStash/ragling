@@ -77,7 +77,7 @@ if __name__ == "__main__":
         "__main__:app",
         host="0.0.0.0",
         port=settings.API_PORT,
-        log_level="info" if settings.IS_PRODUCTION else settings.LOG_LEVEL,
+        log_level="info" if settings.IS_PRODUCTION else settings.LOG_LEVEL.lower(),
         reload=settings.ENV == "development",
         reload_includes=["**/*.py"] if settings.ENV == "development" else None,
     )
