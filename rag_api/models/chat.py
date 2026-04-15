@@ -3,7 +3,6 @@ from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
 from pydantic import AnyUrl, BaseModel, Field
 
-
 # ---------------------------------------------------------------------------
 # Router models for Adaptive RAG
 # ---------------------------------------------------------------------------
@@ -21,8 +20,10 @@ class RouterOutput(BaseModel):
     """Structured output from the route_query node."""
 
     decision: RouteDecision
-    reasoning: str  # short justification for observability
-    retrieval_query: str | None = None  # optimized search query when decision=RETRIEVE
+    reasoning: str = Field(description="Short justification (2-3 sentences max).")
+    retrieval_query: str | None = Field(
+        description="Optimized search query when decision=RETRIEVE."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -37,10 +38,10 @@ class TextInputItem(BaseModel):
 
 class CreateResponseRequest(BaseModel):
     input: Union[str, list[TextInputItem]]
-    conversation_id: Optional[str] = None   # maps to thread_id; continue existing conv
+    conversation_id: Optional[str] = None  # maps to thread_id; continue existing conv
     previous_response_id: Optional[str] = None
-    store: bool = True                      # reserved; no-op for now
-    instructions: Optional[str] = None     # reserved; RAG uses Langfuse prompt
+    store: bool = True  # reserved; no-op for now
+    instructions: Optional[str] = None  # reserved; RAG uses Langfuse prompt
 
     @property
     def input_text(self) -> str:
@@ -68,12 +69,12 @@ class AssistantOutputItem(BaseModel):
 
 class ResponseObject(BaseModel):
     object: Literal["response"] = "response"
-    id: str                                  # message_id
-    created_at: int                          # Unix timestamp
+    id: str  # message_id
+    created_at: int  # Unix timestamp
     status: Literal["completed", "in_progress", "failed"] = "completed"
     output: list[AssistantOutputItem]
-    output_text: str                         # convenience shortcut
-    conversation_id: str                     # thread_id
+    output_text: str  # convenience shortcut
+    conversation_id: str  # thread_id
     title: Optional[str] = None
     sources: list[AnyUrl]
     trace_id: Optional[str] = None
@@ -85,7 +86,7 @@ class ResponseObject(BaseModel):
 class ConversationObject(BaseModel):
     object: Literal["conversation"] = "conversation"
     id: str
-    created_at: int                          # Unix timestamp
+    created_at: int  # Unix timestamp
     title: Optional[str] = None
     status: Literal["active", "archived"] = "active"
     is_archived: bool = False
@@ -176,6 +177,6 @@ class ContextDoc(BaseModel):
 
 class RetrievalTrace(BaseModel):
     query: str
-    dense_results: list[ScoredDocument]    # cosine similarity scores
-    sparse_results: list[ScoredDocument]   # BM25 scores (post min-filter)
-    fused_results: list[ScoredDocument]    # RRF scores (post top_k cap)
+    dense_results: list[ScoredDocument]  # cosine similarity scores
+    sparse_results: list[ScoredDocument]  # BM25 scores (post min-filter)
+    fused_results: list[ScoredDocument]  # RRF scores (post top_k cap)

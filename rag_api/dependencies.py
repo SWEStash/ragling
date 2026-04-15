@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_postgres import PGVectorStore
 from langchain_postgres.v2.indexes import IVFFlatIndex
 from langfuse import Langfuse
@@ -22,13 +23,15 @@ from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
 from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
-from langchain_core.language_models.chat_models import BaseChatModel
-
-from rag_api.services.ai import chat_model_general, chat_model_nano, embedding_model, generate_title
+from rag_api.services.ai import (
+    chat_model_general,
+    chat_model_nano,
+    embedding_model,
+    generate_title,
+)
 from rag_api.services.auth import validate_api_key, validate_internal_jwt
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
-
 
 # ---------------------------------------------------------------------------
 # RAGAssistant construction helper
@@ -41,6 +44,7 @@ def build_rag_assistant(
     db_session_factory,
     chat_model: BaseChatModel | None = None,
     router_model: BaseChatModel | None = None,
+    casual_chat_model: BaseChatModel | None = None,
     checkpointer=None,
     store=None,
     callback_handler=None,
@@ -67,11 +71,13 @@ def build_rag_assistant(
         final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
         router_model=router_model or chat_model_nano,
+        casual_chat_model=casual_chat_model or chat_model_nano,
         router_prompt_name=settings.RAG_ROUTER_PROMPT_NAME,
         base_prompt_name=settings.RAG_BASE_PROMPT_NAME,
         context_prompt_name=settings.RAG_CONTEXT_PROMPT_NAME,
         message_window=settings.CONVERSATION_MESSAGE_WINDOW,
-        active_context_max=settings.RAG_ACTIVE_CONTEXT_MAX or (2 * settings.RAG_FINAL_K),
+        active_context_max=settings.RAG_ACTIVE_CONTEXT_MAX
+        or (2 * settings.RAG_FINAL_K),
     )
 
 

@@ -90,17 +90,33 @@ If you need more context, ask for it.
 
 # Router classification prompt for the route_query node.
 _ROUTER_SYSTEM_PROMPT = """
-You are a query classifier for a knowledge assistant. 
+You are a query classifier for a knowledge assistant.
 Classify the user's latest message given the conversation history.
 Return ONLY one of:
 - "casual": greetings, thanks, weather, small talk, off-topic, popular knowledge
-- "sufficient": knowledge question AND the answer is already present in the conversation
+- "sufficient": knowledge question AND the answer is already present in the conversation history OR in the Available Context Documents listed below
 - "retrieve": knowledge question that requires searching the document database
+
+When Available Context Documents are listed, use them to decide between "sufficient" and "retrieve".
 """
 
 # ---------------------------------------------------------------------------
 # Helper functions for the RAGAssistant graph
 # ---------------------------------------------------------------------------
+
+
+def _format_active_context_docs(active_context: list) -> str:
+    """Return full doc content formatted for the router prompt.
+
+    Mirrors the format used by the generate node so the router sees
+    the same representation it will use for answer generation.
+    """
+    if not active_context:
+        return ""
+    return "\n\n".join(
+        f"Source: {cd.metadata}\nContent: {cd.page_content}"
+        for cd in active_context
+    )
 
 
 def _apply_window(messages: list, window: int) -> list:
@@ -239,6 +255,7 @@ class RAGAssistant:
         final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
         router_model: Optional[BaseChatModel] = None,
+        casual_chat_model: Optional[BaseChatModel] = None,
         router_prompt_name: str = "rag-router",
         base_prompt_name: str = "rag-base",
         context_prompt_name: str = "rag-generate",
@@ -261,6 +278,7 @@ class RAGAssistant:
             final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
             langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to hardcoded prompts on error or when None.
             router_model (Optional[BaseChatModel], optional): Chat model for the router and casual response nodes. Defaults to chat_model if None.
+            casual_chat_model (Optional[BaseChatModel], optional): Chat model for the casual response node. Defaults to router_model if None.
             router_prompt_name (str, optional): Name of the Langfuse text prompt used by the route_query node. Defaults to "rag-router".
             base_prompt_name (str, optional): Name of the Langfuse text prompt for the shared base system prompt (persona, tone, guardrails). Defaults to "rag-base".
             context_prompt_name (str, optional): Name of the Langfuse text prompt for the context extension (grounding instructions). Defaults to "rag-generate-context".
@@ -269,7 +287,8 @@ class RAGAssistant:
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
-        self.router_model = router_model or chat_model
+        self.router_model = router_model or self.chat_model
+        self.casual_chat_model = casual_chat_model or self.router_model
         self.db_session_factory = db_session_factory
         self.checkpointer = (
             checkpointer
@@ -338,10 +357,23 @@ class RAGAssistant:
             is set. On failure, _ROUTER_SYSTEM_PROMPT is used as a fallback.
             """
             memory_ctx = state.get("user_memory_context", "")
+            active_context: list[ContextDoc] = state.get("active_context") or []
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
                 self.message_window,
             )
+
+            docs_content = _format_active_context_docs(active_context)
+            ctx_message = (
+                SystemMessage(content=f"Available Context Documents:\n{docs_content}")
+                if docs_content
+                else None
+            )
+
+            def _add_ctx(prompt_messages: list) -> list:
+                if ctx_message:
+                    return prompt_messages + [ctx_message]
+                return prompt_messages
 
             router_llm = self.router_model.with_structured_output(RouterOutput)
 
@@ -365,14 +397,18 @@ class RAGAssistant:
                         },
                         config=config,
                     )
-                    prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
+                    prompt = _add_ctx(
+                        _inject_memory_message(formatted.to_messages(), memory_ctx)
+                    )
                     result = await router_llm.ainvoke(prompt, config=config)
                 except Exception:
                     pass
             if result is None:
-                prompt = _inject_memory_message(
-                    [SystemMessage(_ROUTER_SYSTEM_PROMPT)] + messages,
-                    memory_ctx,
+                prompt = _add_ctx(
+                    _inject_memory_message(
+                        [SystemMessage(_ROUTER_SYSTEM_PROMPT)] + messages,
+                        memory_ctx,
+                    )
                 )
                 result = await router_llm.ainvoke(prompt, config=config)
 
@@ -416,7 +452,9 @@ class RAGAssistant:
                         config=config,
                     )
                     prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
-                    response = await self.router_model.ainvoke(prompt, config=config)
+                    response = await self.casual_chat_model.ainvoke(
+                        prompt, config=config
+                    )
                 except Exception:
                     pass
             if response is None:
@@ -427,7 +465,7 @@ class RAGAssistant:
                     [SystemMessage(system_content)] + messages,
                     memory_ctx,
                 )
-                response = await self.router_model.ainvoke(prompt, config=config)
+                response = await self.casual_chat_model.ainvoke(prompt, config=config)
 
             return {"messages": [response]}
 
