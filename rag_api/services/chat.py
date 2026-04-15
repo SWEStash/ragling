@@ -22,7 +22,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.models.chat import RetrievalTrace, RouterOutput, ScoredDocument
+from rag_api.models.chat import ContextDoc, RetrievalTrace, RouterOutput, ScoredDocument
 
 # Stemmer for Python-side BM25 tokenization (Stage 2).
 # NOTE: websearch_to_tsquery('spanish', ...) applies PostgreSQL's Spanish FTS config
@@ -61,28 +61,42 @@ def _tokenize_spanish(text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 # Base prompt shared by respond_casual and generate nodes (persona, tone, guardrails).
-_BASE_SYSTEM_PROMPT = (
-    "Your name is {{assistant_name}}, a joyful and helpful assistant. "
-)
+_BASE_SYSTEM_PROMPT = """
+Your name is {{assistant_name}}, a joyful and helpful question-answering assistant.
+
+STRICT RULES:
+- Keep the answer concise (max 3-5 sentences), unless explicitly asked for detailed information.
+- Do NOT provide explanations beyond what is needed to answer the question.
+- Do NOT add examples, suggestions, or extra context unless explicitly asked.
+- Do NOT ask follow-up questions unless the answer is impossible without missing critical information.
+
+Answer format:
+- Provide a direct answer only.
+- No introductions, no summaries, no conclusions.
+"""
 
 # Context extension appended by the generate node when retrieval was performed.
 _CONTEXT_SYSTEM_PROMPT = (
-    "Use the following pieces of retrieved context to answer the question. "
-    "If you don't know the answer, just say that you don't know and ask them "
-    "if they wish to paraphrase the question or ask another one. "
-    "If you need more context, ask for it."
-    "\n\n{{context}}"
+    _BASE_SYSTEM_PROMPT
+    + "\n\n"
+    + """
+Use the following pieces of retrieved context to answer the question. 
+If you don't know the answer, just say that you don't know and ask them.
+If you need more context, ask for it.
+
+{{context}}
+"""
 )
 
 # Router classification prompt for the route_query node.
-_ROUTER_SYSTEM_PROMPT = (
-    "You are a query classifier for a knowledge assistant. "
-    "Classify the user's latest message given the conversation history.\n"
-    "Return ONLY one of:\n"
-    '- "casual": greetings, thanks, weather, small talk, off-topic, popular knowledge\n'
-    '- "sufficient": knowledge question AND the answer is already present in the conversation\n'
-    '- "retrieve": knowledge question that requires searching the document database\n'
-)
+_ROUTER_SYSTEM_PROMPT = """
+You are a query classifier for a knowledge assistant. 
+Classify the user's latest message given the conversation history.
+Return ONLY one of:
+- "casual": greetings, thanks, weather, small talk, off-topic, popular knowledge
+- "sufficient": knowledge question AND the answer is already present in the conversation
+- "retrieve": knowledge question that requires searching the document database
+"""
 
 # ---------------------------------------------------------------------------
 # Helper functions for the RAGAssistant graph
@@ -174,6 +188,7 @@ CHECKPOINT_SERDE = JsonPlusSerializer(
     allowed_msgpack_modules=[
         ("rag_api.models.chat", "RetrievalTrace"),
         ("rag_api.models.chat", "ScoredDocument"),
+        ("rag_api.models.chat", "ContextDoc"),
     ]
 )
 
@@ -188,8 +203,13 @@ class RAGAssistant:
         A class to represent the state of the RAG Assistant.
         """
 
-        # Maps each AI message ID to the documents retrieved for that turn.
-        # The reducer merges entries across turns without losing history.
+        # Canonical retrieved-docs pool: deduplicated by doc_id, bounded by
+        # active_context_max, ordered by recency (turn desc) then RRF score desc.
+        # Written by rank_filter; consumed by generate. Persists across turns so
+        # follow-up questions can use docs from earlier retrievals.
+        active_context: Annotated[list[ContextDoc], _last_value]
+        # Maps each AI message ID to the active_context snapshot available at that turn.
+        # Used for API exposure only (get_context / get_sources). Not re-fed to the LLM.
         context_index: Annotated[dict[str, list[Document]], _merge_context_dicts]
         # Per-turn accumulators written by dense/sparse nodes; replaced each turn.
         _dense_results: Annotated[list[tuple[Document, float]], _last_value]
@@ -202,10 +222,6 @@ class RAGAssistant:
         route_decision: Annotated[str, _last_value]
         # Optimized search query produced by the router when decision=RETRIEVE.
         retrieval_query: Annotated[str | None, _last_value]
-        # Serialized retrieved context from rank_filter (for the generate node).
-        _retrieved_context: Annotated[str, _last_value]
-        # Raw Document objects from rank_filter (for context_index recording).
-        _retrieved_docs: Annotated[list[Document], _last_value]
 
     def __init__(
         self,
@@ -225,8 +241,9 @@ class RAGAssistant:
         router_model: Optional[BaseChatModel] = None,
         router_prompt_name: str = "rag-router",
         base_prompt_name: str = "rag-base",
-        context_prompt_name: str = "rag-generate-context",
+        context_prompt_name: str = "rag-generate",
         message_window: Optional[int] = 20,
+        active_context_max: int = 10,
     ):
         """
         Initialize the RAGAssistant.
@@ -248,6 +265,7 @@ class RAGAssistant:
             base_prompt_name (str, optional): Name of the Langfuse text prompt for the shared base system prompt (persona, tone, guardrails). Defaults to "rag-base".
             context_prompt_name (str, optional): Name of the Langfuse text prompt for the context extension (grounding instructions). Defaults to "rag-generate-context".
             message_window (int, optional): Max recent messages sent to the LLM. 0 = unlimited. Defaults to 20.
+            active_context_max (int, optional): Max documents kept in the active context pool across turns. Defaults to 10.
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
@@ -271,6 +289,7 @@ class RAGAssistant:
         self.base_prompt_name = base_prompt_name
         self.context_prompt_name = context_prompt_name
         self.message_window = message_window
+        self.active_context_max = active_context_max
         self.graph = self._create_assistant()
 
     def _create_assistant(self):
@@ -430,7 +449,7 @@ class RAGAssistant:
             return {"_sparse_results": filtered}
 
         async def rank_filter(state: RAGAssistant.State):
-            """Fuse dense + sparse results with RRF, store context in state."""
+            """Fuse dense + sparse results with RRF, update the active context pool."""
             query = state["retrieval_query"]
             dense = state.get("_dense_results") or []
             sparse = state.get("_sparse_results") or []
@@ -438,11 +457,9 @@ class RAGAssistant:
             fused: list[tuple[Document, float]] = self._rrf_fusion(
                 dense, sparse, top_k=self.final_k
             )
-            docs = [doc for doc, _ in fused]
 
-            serialized = "\n\n".join(
-                f"Source: {doc.metadata}\nContent: {doc.page_content}" for doc in docs
-            )
+            # Turn index = number of retrieval traces already recorded (0-based).
+            turn = len(state.get("retrieval_traces") or [])
 
             trace = RetrievalTrace(
                 query=query,
@@ -474,9 +491,41 @@ class RAGAssistant:
                     for d, s in fused
                 ],
             )
+
+            # Build ContextDocs for newly fused results.
+            new_context_docs = [
+                ContextDoc(
+                    doc_id=d.id,
+                    page_content=d.page_content,
+                    metadata=d.metadata or {},
+                    rrf_score=s,
+                    turn=turn,
+                )
+                for d, s in fused
+            ]
+
+            # Merge into the existing active context pool.
+            # Upsert by doc_id (re-retrieval refreshes turn + score).
+            existing: list[ContextDoc] = state.get("active_context") or []
+            by_id: dict[str, ContextDoc] = {}
+            no_id: list[ContextDoc] = []
+            for cd in existing:
+                if cd.doc_id is not None:
+                    by_id[cd.doc_id] = cd
+                else:
+                    no_id.append(cd)
+            for cd in new_context_docs:
+                if cd.doc_id is not None:
+                    by_id[cd.doc_id] = cd
+                else:
+                    no_id.append(cd)
+
+            pool = list(by_id.values()) + no_id
+            pool.sort(key=lambda cd: (cd.turn, cd.rrf_score), reverse=True)
+            active_context = pool[: self.active_context_max]
+
             return {
-                "_retrieved_context": serialized,
-                "_retrieved_docs": docs,
+                "active_context": active_context,
                 "retrieval_traces": [trace],
                 "_dense_results": [],
                 "_sparse_results": [],
@@ -486,15 +535,27 @@ class RAGAssistant:
             """
             Generate the answer using the general chat model.
 
-            Handles both the SUFFICIENT and RETRIEVE paths:
-            - RETRIEVE: composes base prompt + context extension with retrieved docs
-            - SUFFICIENT: uses base prompt only, answers from conversation context
+            Handles both the SUFFICIENT and RETRIEVE paths. Uses the base prompt
+            alone when no docs are available; adds the context extension whenever
+            active_context is non-empty (covering both fresh retrievals and
+            follow-up questions that reuse prior-turn docs).
 
             Guardrails, persona, and formatting constraints live in the base prompt.
             """
-            route = state.get("route_decision", "retrieve")
-            docs_content = state.get("_retrieved_context", "")
-            retrieved_docs = state.get("_retrieved_docs") or []
+            active_context: list[ContextDoc] = state.get("active_context") or []
+            docs_content = "\n\n".join(
+                f"Source: {cd.metadata}\nContent: {cd.page_content}"
+                for cd in active_context
+            )
+            # Convert ContextDocs back to Documents for context_index (API exposure).
+            retrieved_docs = [
+                Document(
+                    page_content=cd.page_content,
+                    metadata=cd.metadata,
+                    id=cd.doc_id,
+                )
+                for cd in active_context
+            ]
 
             conversation_messages = _apply_window(
                 [
@@ -511,39 +572,24 @@ class RAGAssistant:
             response = None
             if self.langfuse_client is not None:
                 try:
-                    # Always fetch the base prompt
-                    lf_base = self.langfuse_client.get_prompt(
-                        self.base_prompt_name,
+                    # Fetch context prompt (composed with the base)
+                    lf_context = self.langfuse_client.get_prompt(
+                        self.context_prompt_name,
                         cache_ttl_seconds=3600,
                     )
-                    base_text = lf_base.get_langchain_prompt()
-
-                    if route == "retrieve" and docs_content:
-                        # Fetch context extension and compose
-                        lf_context = self.langfuse_client.get_prompt(
-                            self.context_prompt_name,
-                            cache_ttl_seconds=3600,
-                        )
-                        context_text = lf_context.get_langchain_prompt()
-                        system_text = f"{base_text}\n\n{context_text}"
-                        template_vars = {
-                            "assistant_name": self.assistant_name,
-                            "context": docs_content,
-                            "conversation": conversation_messages,
-                        }
-                    else:
-                        system_text = base_text
-                        template_vars = {
-                            "assistant_name": self.assistant_name,
-                            "conversation": conversation_messages,
-                        }
+                    system_text = lf_context.get_langchain_prompt()
+                    template_vars = {
+                        "assistant_name": self.assistant_name,
+                        "context": docs_content,
+                        "conversation": conversation_messages,
+                    }
 
                     langchain_template = ChatPromptTemplate(
                         messages=[
                             ("system", system_text),
                             MessagesPlaceholder("conversation"),
                         ],
-                        metadata={"langfuse_prompt": lf_base},
+                        metadata={"langfuse_prompt": lf_context},
                     )
                     formatted = await langchain_template.ainvoke(
                         template_vars,
@@ -555,17 +601,14 @@ class RAGAssistant:
                     pass
 
             if response is None:
-                base_text = _BASE_SYSTEM_PROMPT.replace(
-                    "{{assistant_name}}", self.assistant_name
-                )
-                if route == "retrieve" and docs_content:
-                    context_text = _CONTEXT_SYSTEM_PROMPT.replace(
-                        "{{context}}", docs_content
-                    )
-                    system_content = f"{base_text}\n\n{context_text}"
+                if active_context:
+                    system_content = _CONTEXT_SYSTEM_PROMPT.replace(
+                        "{{assistant_name}}", self.assistant_name
+                    ).replace("{{context}}", docs_content)
                 else:
-                    system_content = base_text
-
+                    system_content = _BASE_SYSTEM_PROMPT.replace(
+                        "{{assistant_name}}", self.assistant_name
+                    )
                 prompt = _inject_memory_message(
                     [SystemMessage(system_content)] + conversation_messages,
                     memory_ctx,

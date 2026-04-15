@@ -1,4 +1,3 @@
-import logging
 from functools import lru_cache
 from typing import Optional
 
@@ -8,8 +7,6 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import OpenAIEmbeddings
 
 from rag_api.config import get_settings
-
-logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -51,15 +48,11 @@ def create_chat_model(deployment_name: str, **overrides) -> BaseChatModel:
 chat_model_general = create_chat_model(settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME)
 
 # Mid tier. Falls back to general via Settings validator.
-chat_model_mini = create_chat_model(
-    settings.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME, streaming=False
-)
+chat_model_mini = create_chat_model(settings.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME)
 
 # Cheapest tier — simple tasks (titles, indexing summaries).
 # Falls back mini → general via Settings validator.
-chat_model_nano = create_chat_model(
-    settings.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME, streaming=False
-)
+chat_model_nano = create_chat_model(settings.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME)
 
 
 # Eval tier — Ragas metrics and dataset generation.
@@ -73,13 +66,6 @@ chat_model_eval = create_chat_model(
     streaming=False,
     max_retries=5,
     timeout=180,
-)
-
-logger.info(
-    "Evaluation chat model initialized (deployment: %s, max_retries: %d, timeout: %ds)",
-    settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME or "fallback",
-    5,
-    180,
 )
 
 

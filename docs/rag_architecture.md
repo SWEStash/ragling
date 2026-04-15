@@ -3,9 +3,11 @@
 ## 1. Overview
 
 RAG (Retrieval-Augmented Generation) augments LLM responses with relevant documents
-fetched from the knowledge base. Rather than always retrieving, the LLM decides each
-turn whether retrieval is necessary. When it is, **dense** (vector) and **sparse**
-(BM25 keyword) retrieval run in parallel and their results are fused before generation.
+fetched from the knowledge base. Rather than always retrieving, a lightweight router
+classifies each turn and routes to the appropriate path — casual response, generation
+from prior context, or full hybrid retrieval + generation. When retrieval runs,
+**dense** (vector) and **sparse** (BM25 keyword) search run in parallel and their
+results are fused before generation.
 
 The pipeline is implemented as a LangGraph state machine in
 `rag_api/services/chat.py` (`RAGAssistant`). For the indexing pipeline that populates
@@ -18,38 +20,48 @@ the knowledge base, see `docs/indexing.md`.
 ### Graph topology
 
 ```
-load_memories → query_or_respond
-                  → [no tool_calls] → END
-                  → [tool_calls]   → route_to_retrieval (fan-out via Send API)
-                                         ├─ dense_retrieve
-                                         └─ sparse_retrieve
-                                         (fan-in) → rank_filter → generate → END
+load_memories → route_query
+  → [casual]     → respond_casual → END
+  → [sufficient] → generate → END
+  → [retrieve]   → dense_retrieve ─┐
+                   sparse_retrieve ──┴→ rank_filter → generate → END
 ```
 
 `load_memories` is the entry node. It reads user-level long-term memories from the
 LangGraph `AsyncPostgresStore` (namespace `("memory", user_id)`) and injects them into
-state as `user_memory_context`. This context is included in the system prompts of both
-`query_or_respond` and `generate`, enabling personalized responses across conversations.
+state as `user_memory_context`. This context is included in the system prompts of
+`route_query`, `respond_casual`, and `generate`.
 
-`route_to_retrieval` is a conditional edge function. When the LLM emits a `tool_calls`
-list, it fires two `Send` objects — one for `dense_retrieve`, one for `sparse_retrieve`.
-LangGraph executes both nodes in parallel and waits for both before advancing to
-`rank_filter`. When no tool call is present, it routes directly to `END`.
+`route_query` classifies the user's latest message using structured output on the
+router model (nano tier). The three possible decisions are:
+- `casual` — greetings, thanks, small talk, off-topic. Routed to `respond_casual`.
+- `sufficient` — knowledge question answerable from conversation history or previously
+  retrieved docs. Routed directly to `generate` without triggering new retrieval.
+- `retrieve` — knowledge question requiring a document search. Fan-out to
+  `dense_retrieve` and `sparse_retrieve` in parallel via the LangGraph `Send` API.
+
+Both retrieval nodes run in parallel and converge at `rank_filter`, which fuses their
+results and updates the `active_context` pool. `generate` is always the terminal node
+for the `sufficient` and `retrieve` paths.
 
 ### State schema (`RAGAssistant.State`)
 
 | Field | Type | Reducer | Purpose |
 |-------|------|---------|---------|
-| `messages` | `list[BaseMessage]` | `add_messages` (append) | Full conversation history including tool messages |
-| `context_index` | `Dict[str, List[Document]]` | `_merge_context_dicts` (merge dicts) | AI message ID → retrieved docs for that turn |
-| `_dense_results` | `List[Tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; reset after each `rank_filter` |
-| `_sparse_results` | `List[Tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; reset after each `rank_filter` |
-| `retrieval_traces` | `List[RetrievalTrace]` | `_list_add` (accumulate) | Observability: per-turn scored results across the conversation |
+| `messages` | `list[BaseMessage]` | `add_messages` (append) | Full conversation history (human + AI messages only; no tool messages) |
+| `active_context` | `list[ContextDoc]` | `_last_value` (replace) | Unified retrieved-docs pool. Deduped by `doc_id`, capped at `RAG_ACTIVE_CONTEXT_MAX`, ordered recency-first then RRF score. Written by `rank_filter`; consumed by `generate` |
+| `context_index` | `dict[str, list[Document]]` | `_merge_context_dicts` (merge) | AI message ID → `active_context` snapshot at that turn. Used for source attribution API only |
+| `_dense_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; cleared after each `rank_filter` |
+| `_sparse_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; cleared after each `rank_filter` |
+| `retrieval_traces` | `list[RetrievalTrace]` | `_list_add` (accumulate) | Observability: per-turn scored results across the conversation |
 | `user_memory_context` | `str` | `_last_value` (replace) | User-level long-term memory loaded by `load_memories` |
+| `route_decision` | `str` | `_last_value` (replace) | Current turn classification: `"casual"`, `"sufficient"`, or `"retrieve"` |
+| `retrieval_query` | `str \| None` | `_last_value` (replace) | Optimised search query produced by `route_query` when decision is `retrieve` |
 
-`_dense_results` and `_sparse_results` use `_last_value` (replace-on-write) so they
-hold exactly one turn's data at a time. `retrieval_traces` and `context_index` accumulate
-across all turns for observability and source attribution.
+`active_context` is the key state field for cross-turn context continuity. It
+accumulates retrieved documents across retrieval turns (deduped by `doc_id`) and
+makes them available to `generate` even on subsequent `sufficient` turns where no
+new retrieval occurs.
 
 **Why LangGraph?** Native `Send` API for parallel fan-out, checkpointed state for
 multi-turn conversations, streaming support, and clean node/edge separation without
@@ -57,39 +69,51 @@ manual orchestration code.
 
 ---
 
-## 3. `query_or_respond` Node
+## 3. `route_query` Node
 
 ```python
-system_content = f"Your name is {self.assistant_name}, a joyful and helpful assistant."
-memory_ctx = state.get("user_memory_context", "")
-if memory_ctx:
-    system_content += f"\n\nKnown information about this user:\n{memory_ctx}"
-
-messages = _apply_window(_sanitize_messages(state["messages"]), self.message_window)
-llm_with_tools = self.chat_model.bind_tools([retrieve])
-response = await llm_with_tools.ainvoke([SystemMessage(system_content)] + messages)
+router_llm = self.router_model.with_structured_output(RouterOutput)
+result = await router_llm.ainvoke(prompt, config=config)
+return {
+    "route_decision": result.decision.value,
+    "retrieval_query": result.retrieval_query,
+}
 ```
 
-- The `retrieve` tool is **schema-only** — its body is never executed. The LLM sees the
-  tool signature and decides whether to call it.
-- `_sanitize_messages` removes orphaned `AIMessage`s that carry `tool_calls` without a
-  corresponding `ToolMessage`. This guards against interrupted graph runs that would
-  otherwise cause OpenAI API errors on the next turn.
-- `_apply_window` keeps only the last `CONVERSATION_MESSAGE_WINDOW` messages (default 20).
-  This bounds token usage and prevents context rot in long conversations. The full history
-  remains in checkpoints — only what is sent to the LLM is windowed.
-- If `user_memory_context` is populated (by `load_memories`), it is appended to the
-  system prompt so the LLM can reference user-level facts across conversations.
-- If the LLM responds without calling `retrieve`, the graph routes to `END` — no
-  retrieval, no context injection.
+- Uses `RouterOutput` structured output (Pydantic model) for deterministic
+  classification. `RouterOutput` contains `decision` (`RouteDecision` enum),
+  `reasoning` (short justification for observability), and `retrieval_query`
+  (optimised search query, populated only for `retrieve` decisions).
+- The router system prompt is fetched from Langfuse (`RAG_ROUTER_PROMPT_NAME`,
+  default `"rag-router"`). Falls back to `_ROUTER_SYSTEM_PROMPT` on error.
+- The `nano` model tier is used for routing — faster and cheaper than the general
+  model, suitable for classification tasks.
+- `_apply_window` and `_sanitize_messages` are applied to the conversation before
+  routing, matching the same pre-processing used in generation.
 
-**Why let the LLM decide?** Hard-coded "always retrieve" wastes tokens and injects
-irrelevant context for conversational turns (greetings, clarifications, follow-ups). The
-LLM is a better gate than any keyword heuristic.
+**Why a classifier over let-the-LLM-decide?** Structured output gives deterministic
+routing with a small model. Casual queries skip retrieval entirely; follow-ups
+classified as `sufficient` reuse previously retrieved context without a round-trip
+to the DB.
 
 ---
 
-## 4. Dense Retrieval (`dense_retrieve` node)
+## 4. `respond_casual` Node
+
+```python
+response = await self.router_model.ainvoke(prompt, config=config)
+return {"messages": [response]}
+```
+
+- Uses the **base system prompt only** (`RAG_BASE_PROMPT_NAME`, default `"rag-base"`).
+  No retrieved context is injected.
+- Also uses the `nano`/router model — keeps casual turns fast and cheap.
+- `user_memory_context` is injected into the system prompt via `_inject_memory_message`
+  so the assistant can reference user-level facts even in casual replies.
+
+---
+
+## 5. Dense Retrieval (`dense_retrieve` node)
 
 ```python
 results = await self.vector_store.asimilarity_search_with_relevance_scores(
@@ -99,16 +123,18 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 
 - **Algorithm**: pgvector cosine similarity on `text-embedding-3-small` vectors
   (1536 dimensions).
-- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped before
-  the results enter `rank_filter`.
+- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped
+  before entering `rank_filter`.
 - **Candidate count**: `RAG_RETRIEVAL_K` (default 10) documents fetched from pgvector.
+- The query used is `state["retrieval_query"]` — the optimised search query produced
+  by `route_query`, not the raw user message.
 
 The indexed vectors include the contextual summary prefix (see `docs/indexing.md` §7),
 so each vector encodes both chunk content and document-level context.
 
 ---
 
-## 5. Sparse Retrieval — Two-Stage BM25 (`sparse_retrieve` node)
+## 6. Sparse Retrieval — Two-Stage BM25 (`sparse_retrieve` node)
 
 Full BM25 over the entire corpus would require loading all documents into memory.
 Instead, a two-stage approximation keeps memory usage bounded:
@@ -150,7 +176,9 @@ scores = bm25.get_scores(_tokenize_spanish(query))
 
 ---
 
-## 6. Rank Filter — Reciprocal Rank Fusion (`rank_filter` node)
+## 7. Rank Filter — RRF + Active Context Pool (`rank_filter` node)
+
+### Reciprocal Rank Fusion
 
 RRF merges the two ranked lists without requiring score normalization:
 
@@ -163,49 +191,64 @@ score(doc) = Σ  1 / (rrf_k + rank + 1)
 - A document appearing in **both** dense and sparse lists has its scores **summed** —
   cross-list agreement amplifies its final score.
 - Deduplication by `doc.id` (pgvector `langchain_id`).
-- Result is capped at `RAG_FINAL_K` (default 5) documents passed to the generate node.
+- Result is capped at `RAG_FINAL_K` (default 5) documents per retrieval turn.
 
 **Why RRF over score normalization?** Dense scores (cosine similarity, 0–1) and BM25
 scores (unnormalized term-frequency weights) are on incompatible scales. RRF ignores raw
 scores entirely and fuses rank lists — no normalization required, and it is robust to
 score distribution shifts when the corpus or model changes.
 
-After fusion, `rank_filter` emits a `ToolMessage` with the serialized context:
+### Active context pool update
 
-```
-Source: {metadata}\nContent: {page_content}
-```
+After fusion, `rank_filter` updates the `active_context` pool:
 
-It also writes a `RetrievalTrace` to the graph state with per-source scores for
-observability (see §10).
+1. Build `ContextDoc` entries for each fused result, tagging each with the current
+   `turn` index (0-based, equal to `len(retrieval_traces)` before appending this turn).
+2. Upsert into the existing pool keyed by `doc_id` — re-retrieval refreshes the
+   turn index and RRF score, effectively promoting the doc to the top.
+3. Sort by `(turn desc, rrf_score desc)` — newest retrieval turn first.
+4. Truncate to `RAG_ACTIVE_CONTEXT_MAX` (default `2 * RAG_FINAL_K = 10`).
+
+This means documents retrieved in earlier turns remain available to `generate` in
+subsequent turns even when the router classifies a follow-up as `sufficient`.
+
+`rank_filter` also writes a `RetrievalTrace` to `retrieval_traces` (with per-source
+dense/sparse/fused scores) for observability.
 
 ---
 
-## 7. `generate` Node
+## 8. `generate` Node
 
-1. **Collect context**: gather `ToolMessage`s from the end of `state["messages"]` and
-   concatenate their `content` (already serialized by `rank_filter`).
-2. **Fetch system prompt** from Langfuse:
-   ```python
-   lf_prompt = langfuse_client.get_prompt(generate_prompt_name, cache_ttl_seconds=300)
+1. **Collect context**: reads `state["active_context"]` (already ordered and capped).
+   Serializes inline:
    ```
-   Falls back to the hardcoded `_GENERATE_SYSTEM_PROMPT` if Langfuse is unreachable or
-   unconfigured. The `{{user_memory}}` variable is passed to Langfuse templates.
-3. **Build conversation**: filter `state["messages"]` to chat-visible messages only
-   (`human`, `system`, and `ai` without `tool_calls`), then apply `_apply_window` to cap
+   Source: {metadata}\nContent: {page_content}
+   ```
+2. **Select prompt template**:
+   - If `active_context` is **non-empty** (regardless of `route_decision`): fetch base
+     prompt + context-extension prompt from Langfuse (`RAG_BASE_PROMPT_NAME` +
+     `RAG_CONTEXT_PROMPT_NAME`). Falls back to `_BASE_SYSTEM_PROMPT` +
+     `_CONTEXT_SYSTEM_PROMPT` on error. This covers both `retrieve` turns (fresh docs)
+     and `sufficient` turns (prior-turn docs still in pool).
+   - If `active_context` is **empty**: base prompt only. This occurs on a `sufficient`
+     turn at the very start of a conversation before any retrieval has happened.
+3. **Build conversation**: filter `state["messages"]` to chat-visible messages
+   (`human`, `system`, `ai` without `tool_calls`), then apply `_apply_window` to cap
    at `CONVERSATION_MESSAGE_WINDOW`.
-4. **Inject user memory**: if `user_memory_context` is set, append it to the fallback
-   system prompt (for Langfuse templates, use the `{{user_memory}}` variable).
-5. **Invoke** `chat_model` with the system prompt and conversation.
+4. **Inject user memory**: `_inject_memory_message` inserts `user_memory_context` as a
+   `SystemMessage` after the first system message.
+5. **Invoke** `chat_model` (general tier) with the composed prompt.
+6. **Record in context_index**: `{response.id: [Document(...) for cd in active_context]}`
+   — snapshot for source attribution API.
 
-**Why Langfuse prompt versioning?** The generate system prompt can be updated in the
-Langfuse UI without a code deploy. The `metadata={"langfuse_prompt": lf_prompt}`
-attachment on the `ChatPromptTemplate` links each generation to a specific prompt version
-in Langfuse traces, enabling A/B evaluation across prompt versions.
+**Why active_context instead of ToolMessages?** The current design has no ToolMessages
+in the message list. Retrieval results live in structured state keys, which is cleaner
+(no message-list pollution), allows cross-turn reuse without re-retrieving, and enables
+a bounded pool size.
 
 ---
 
-## 8. Conversation and Memory Management
+## 9. Conversation and Memory Management
 
 Each user conversation maps to:
 - A `Conversation` DB row (`rag_api/models/db.py`)
@@ -220,7 +263,9 @@ or `MemorySaver` in tests.
 
 **Source attribution**: `context_index[ai_message.id]` → list of `Document` →
 deduplicated `metadata["source_url"]` URLs. `get_sources_per_message()` returns the full
-per-turn mapping for the entire conversation.
+per-turn mapping for the entire conversation. Because `context_index` stores the full
+`active_context` snapshot (not just new docs), sources from earlier turns propagate
+forward and remain visible in the API response for follow-up answers.
 
 ### Long-term memory
 
@@ -245,16 +290,16 @@ listing. Archival is currently manual via the `PATCH` endpoint.
 
 ---
 
-## 9. LLM Provider Abstraction
+## 10. LLM Provider Abstraction
 
 All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
 `init_chat_model` for provider-agnostic model creation:
 
 | Component | Description | Config |
 |-----------|-------------|--------|
-| `chat_model_general` | Full-capability model (RAG generation, tool calling) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| `chat_model_general` | Full-capability model (RAG generation) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
 | `chat_model_mini` | Mid-tier model (reserved; falls back to general) | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` |
-| `chat_model_nano` | Cheapest tier — used by `generate_title` and `generate_summary` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
+| `chat_model_nano` | Cheapest tier — used by `route_query`, `respond_casual`, `generate_title`, `generate_summary` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
 | `get_ragas_eval_llm()` | Ragas-native LLM for eval metrics + dataset generation (falls back: eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
 | `embedding_model` | `OpenAIEmbeddings` | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 
@@ -265,7 +310,7 @@ chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 
 ---
 
-## 10. Observability
+## 11. Observability
 
 - **Langfuse tracing**: a `LangfuseCallbackHandler` is attached to each graph invocation
   via `config["callbacks"]`. Traces from all turns of a conversation are grouped under
@@ -279,7 +324,7 @@ chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 
 ---
 
-## 11. Config Reference
+## 12. Config Reference
 
 All settings are in `rag_api/config.py` (`Settings` class):
 
@@ -288,7 +333,10 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_THRESHOLD_SCORE` | `0.5` | Cosine similarity floor for dense results |
 | `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0.0 = no filter) |
 | `RAG_RETRIEVAL_K` | `10` | Candidates fetched from each retriever before RRF |
-| `RAG_FINAL_K` | `5` | Documents passed to LLM after RRF fusion |
-| `RAG_ASSISTANT_NAME` | `"Asistente"` | Name in the `query_or_respond` system prompt |
-| `RAG_GENERATE_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the generate node |
+| `RAG_FINAL_K` | `5` | Documents kept per retrieval turn after RRF fusion |
+| `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
+| `RAG_ASSISTANT_NAME` | `"Asistente"` | Assistant name in the base system prompt |
+| `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
+| `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |
+| `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate-context"` | Langfuse prompt name for the context-extension grounding instructions |
 | `CONVERSATION_MESSAGE_WINDOW` | `20` | Max recent messages sent to the LLM per turn (0 = unlimited) |

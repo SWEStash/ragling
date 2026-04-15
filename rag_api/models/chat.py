@@ -164,6 +164,16 @@ class ScoredDocument(BaseModel):
     score: float
 
 
+class ContextDoc(BaseModel):
+    """A retrieved document stored in the active context pool across conversation turns."""
+
+    doc_id: str | None
+    page_content: str
+    metadata: dict
+    rrf_score: float
+    turn: int  # monotonic retrieval turn index for LRU ordering (0-based)
+
+
 class RetrievalTrace(BaseModel):
     query: str
     dense_results: list[ScoredDocument]    # cosine similarity scores

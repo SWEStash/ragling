@@ -71,6 +71,7 @@ def build_rag_assistant(
         base_prompt_name=settings.RAG_BASE_PROMPT_NAME,
         context_prompt_name=settings.RAG_CONTEXT_PROMPT_NAME,
         message_window=settings.CONVERSATION_MESSAGE_WINDOW,
+        active_context_max=settings.RAG_ACTIVE_CONTEXT_MAX or (2 * settings.RAG_FINAL_K),
     )
 
 

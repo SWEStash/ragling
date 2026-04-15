@@ -105,7 +105,12 @@ async def _stream_v2_events(
         async for message_chunk, _metadata in chat_session.stream_chunks(
             message, run_id=run_id
         ):
-            if message_chunk.content and message_chunk.type == "AIMessageChunk":
+            node = _metadata.get("langgraph_node", "")
+            if (
+                message_chunk.content
+                and message_chunk.type in ("AIMessageChunk")
+                and node in ("respond_casual", "generate")
+            ):
                 if item_id == "":
                     item_id = message_chunk.id
                 chunk_text = message_chunk.content

@@ -70,7 +70,8 @@ Edit `.env` with the real values:
 | `API_PORT` | API port (default: `8000`) |
 | `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
 | `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.0`, no filter) |
-| `RAG_FINAL_K` | Max documents passed to the LLM after RRF fusion (default: `5`) |
+| `RAG_FINAL_K` | Max documents kept per retrieval turn after RRF fusion (default: `5`) |
+| `RAG_ACTIVE_CONTEXT_MAX` | _(optional)_ Max docs in the active context pool across conversation turns — LRU by turn, then RRF score (default: `2 × RAG_FINAL_K`) |
 | `CONVERSATION_MESSAGE_WINDOW` | Max recent messages sent to the LLM per turn (default: `20`, `0` = unlimited) |
 | `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
 | `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
@@ -474,10 +475,11 @@ Download the installer from [UB Mannheim Tesseract](https://github.com/UB-Mannhe
 ```bash
 ENV="production"          # Hides OpenAPI docs
 BACKEND_CORS_ORIGINS='["https://your-domain.com"]'
-RAG_THRESHOLD_SCORE=0.5   # Cosine similarity threshold for dense retrieval
-RAG_BM25_MIN_SCORE=0.0    # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
-RAG_FINAL_K=5             # Max documents passed to the LLM after RRF fusion
-CONVERSATION_MESSAGE_WINDOW=20  # Max recent messages sent to LLM (0 = unlimited)
+RAG_THRESHOLD_SCORE=0.5          # Cosine similarity threshold for dense retrieval
+RAG_BM25_MIN_SCORE=0.0           # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
+RAG_FINAL_K=5                    # Max documents kept per retrieval turn after RRF fusion
+# RAG_ACTIVE_CONTEXT_MAX=10      # Max docs in active context pool across turns (default: 2 * RAG_FINAL_K)
+CONVERSATION_MESSAGE_WINDOW=20   # Max recent messages sent to LLM (0 = unlimited)
 ```
 
 ### Start without auto-reload

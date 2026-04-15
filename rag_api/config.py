@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     # Name of the Langfuse text prompt for the context extension
     # (grounding instructions + {{context}} variable). Appended by generate node
     # when retrieval was performed.
-    RAG_CONTEXT_PROMPT_NAME: str = Field("rag-generate-context")
+    RAG_CONTEXT_PROMPT_NAME: str = Field("rag-generate")
     # Minimum BM25 score for sparse results to participate in RRF.
     # BM25 scores are unnormalized; 0.0 means no filtering (conservative default).
     RAG_BM25_MIN_SCORE: float = Field(0.0)
@@ -134,6 +134,9 @@ class Settings(BaseSettings):
     RAG_FINAL_K: int = Field(5)
     # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.
     RAG_RETRIEVAL_K: int = Field(10)
+    # Max documents kept in the active context pool across conversation turns.
+    # LRU by turn, tie-break by RRF score. When None, defaults to 2 * RAG_FINAL_K.
+    RAG_ACTIVE_CONTEXT_MAX: Optional[int] = Field(None)
 
     # Conversation / memory
     # Max recent messages sent to the LLM per turn. 0 = unlimited.
