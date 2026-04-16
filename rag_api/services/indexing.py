@@ -92,6 +92,16 @@ async def seed_active_embedding_model(
 # ---------------------------------------------------------------------------
 
 _YOUTUBE_RE = re.compile(r"(youtu\.be/|youtube\.com/watch\?.*v=)([\w-]+)")
+
+# Summary prefix injected into each chunk's page_content during indexing.
+# Exported so consumers (e.g. the generate node) can strip it without
+# duplicating the format string.
+_CHUNK_SUMMARY_OPEN = "[Resumen: "
+_CHUNK_SUMMARY_CLOSE = "]\n\n"
+CHUNK_SUMMARY_PREFIX_RE = re.compile(
+    r"^" + re.escape(_CHUNK_SUMMARY_OPEN) + r".*?" + re.escape(_CHUNK_SUMMARY_CLOSE),
+    re.DOTALL,
+)
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tiff", ".tif", ".bmp", ".gif", ".webp"}
 _SUPPORTED_EXTENSIONS = {
     ".pdf",
@@ -973,7 +983,7 @@ class IndexingService:
         contextualized_texts = [
             Document(
                 page_content=(
-                    f"[Resumen: {source_summaries[src]}]\n\n{doc.page_content}"
+                    f"{_CHUNK_SUMMARY_OPEN}{source_summaries[src]}{_CHUNK_SUMMARY_CLOSE}{doc.page_content}"
                     if (src := doc.metadata.get("source_url", "")) in source_summaries
                     else doc.page_content
                 ),

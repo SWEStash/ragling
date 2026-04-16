@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from rag_api.models.chat import ContextDoc, RetrievalTrace, RouterOutput, ScoredDocument
+from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
 
 # Stemmer for Python-side BM25 tokenization (Stage 2).
 # NOTE: websearch_to_tsquery('spanish', ...) applies PostgreSQL's Spanish FTS config
@@ -581,10 +582,18 @@ class RAGAssistant:
             Guardrails, persona, and formatting constraints live in the base prompt.
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
-            docs_content = "\n\n".join(
-                f"Source: {cd.metadata}\nContent: {cd.page_content}"
-                for cd in active_context
-            )
+            seen_source_summaries: set[str] = set()
+            doc_parts: list[str] = []
+            for cd in active_context:
+                content = cd.page_content
+                src = cd.metadata.get("source_url", "")
+                if src:
+                    if src in seen_source_summaries:
+                        content = CHUNK_SUMMARY_PREFIX_RE.sub("", content, count=1)
+                    else:
+                        seen_source_summaries.add(src)
+                doc_parts.append(f"Source: {cd.metadata}\nContent: {content}")
+            docs_content = "\n\n".join(doc_parts)
             # Convert ContextDocs back to Documents for context_index (API exposure).
             retrieved_docs = [
                 Document(
