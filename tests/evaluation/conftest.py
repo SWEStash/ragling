@@ -18,15 +18,96 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, List, Optional
 
 import pytest
+from langchain_core.callbacks import (
+    AsyncCallbackManagerForLLMRun,
+    CallbackManagerForLLMRun,
+)
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_postgres import PGEngine, PGVectorStore
+from pydantic import ConfigDict
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# SanitizingChatModel — strips bare control chars from LLM responses
+# ---------------------------------------------------------------------------
+
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+class SanitizingChatModel(BaseChatModel):
+    """Wraps any BaseChatModel and strips bare control characters from responses.
+
+    Azure OpenAI sometimes embeds literal control characters (carriage returns,
+    form-feeds, etc.) in JSON-formatted completions when the content is long or
+    contains non-ASCII text. Pydantic's model_validate_json rejects these with
+    a json_invalid error. This wrapper strips them before the response reaches
+    Ragas's parsing layer, without touching the provider-specific implementation.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    inner: BaseChatModel
+
+    @property
+    def _llm_type(self) -> str:
+        return f"sanitizing_{self.inner._llm_type}"
+
+    def _generate(
+        self,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        run_manager: Optional[CallbackManagerForLLMRun] = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return self._clean(
+            self.inner._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        )
+
+    async def _agenerate(
+        self,
+        messages: List[BaseMessage],
+        stop: Optional[List[str]] = None,
+        run_manager: Optional[AsyncCallbackManagerForLLMRun] = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        return self._clean(
+            await self.inner._agenerate(
+                messages, stop=stop, run_manager=run_manager, **kwargs
+            )
+        )
+
+    @staticmethod
+    def _clean(result: ChatResult) -> ChatResult:
+        cleaned = []
+        for gen in result.generations:
+            if isinstance(gen, ChatGeneration) and isinstance(gen.message, AIMessage):
+                content = gen.message.content
+                if isinstance(content, str):
+                    content = _CONTROL_RE.sub("", content)
+                cleaned.append(
+                    ChatGeneration(
+                        message=AIMessage(
+                            content=content,
+                            id=gen.message.id,
+                            additional_kwargs=gen.message.additional_kwargs,
+                        ),
+                        generation_info=gen.generation_info,
+                    )
+                )
+            else:
+                cleaned.append(gen)
+        return ChatResult(generations=cleaned, llm_output=result.llm_output)
+
 
 _MANIFEST_PATH = (
     Path(__file__).parents[2] / "tests" / "fixtures" / "eval_db_manifest.json"
@@ -37,6 +118,77 @@ _SILVER_PATH = (
 _MULTITURN_PATH = (
     Path(__file__).parents[2] / "tests" / "fixtures" / "eval_multiturn_dataset.json"
 )
+_EVAL_CACHE_DIR = Path(__file__).parents[2] / "tests" / "fixtures" / "eval_cache"
+_MT_CACHE_FILE = _EVAL_CACHE_DIR / "mt_responses.json"
+_ST_CACHE_FILE = _EVAL_CACHE_DIR / "single_turn_responses.json"
+
+
+# ---------------------------------------------------------------------------
+# Response cache — skip expensive RAG inference on re-runs
+# ---------------------------------------------------------------------------
+
+
+def _eval_cache_enabled() -> bool:
+    """True when EVAL_USE_CACHE=1 is set in the environment."""
+    return os.getenv("EVAL_USE_CACHE", "").strip() not in ("", "0")
+
+
+def load_response_cache(cache_file: Path) -> dict | None:
+    """Load cached inference results from *cache_file*.
+
+    Returns the parsed dict on a cache hit, or ``None`` when:
+    - ``EVAL_USE_CACHE`` is not set (cache disabled)
+    - The file does not exist (first run)
+    - The file is unreadable / malformed
+
+    Callers treat ``None`` as a miss and fall through to live inference.
+    """
+    if not _eval_cache_enabled():
+        return None
+    if not cache_file.exists():
+        logger.info(
+            "Response cache MISS: %s — will run inference and save result",
+            cache_file.name,
+        )
+        return None
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        logger.info(
+            "Response cache HIT: %s (cached_at=%s)",
+            cache_file.name,
+            data.get("cached_at", "?"),
+        )
+        return data
+    except Exception as exc:
+        logger.warning(
+            "Failed to load response cache %s: %s — running fresh inference",
+            cache_file,
+            exc,
+        )
+        return None
+
+
+def save_response_cache(cache_file: Path, data: dict) -> None:
+    """Persist *data* to *cache_file*.
+
+    No-op when ``EVAL_USE_CACHE`` is not set — keeps the cache directory
+    clean on normal (non-cached) runs. The saved payload includes a
+    ``cached_at`` ISO timestamp for auditing.
+    """
+    if not _eval_cache_enabled():
+        return
+    _EVAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        payload = {
+            "cached_at": datetime.now(timezone.utc).isoformat(),
+            **data,
+        }
+        cache_file.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        logger.info("Response cache saved → %s", cache_file.name)
+    except Exception as exc:
+        logger.warning("Failed to save response cache %s: %s", cache_file, exc)
 
 
 def _has_real_credentials() -> bool:
@@ -386,7 +538,7 @@ def eval_db_session_factory(eval_async_engine):
 def eval_ragas_llm():
     from rag_api.services.ai import chat_model_eval
 
-    return chat_model_eval
+    return SanitizingChatModel(inner=chat_model_eval)
 
 
 @pytest.fixture(scope="session")
@@ -394,6 +546,23 @@ def eval_ragas_embeddings():
     from rag_api.services.ai import get_ragas_eval_embeddings
 
     return get_ragas_eval_embeddings()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _configure_eval_logging():
+    """Configure ragas and HTTP client log verbosity from Settings().LOG_LEVEL.
+
+    With LOG_LEVEL=DEBUG (e.g. ``LOG_LEVEL=DEBUG make run-eval``), ragas
+    executor traces, per-scoring-call details, and HTTP request logs become
+    visible — essential for diagnosing hangs or unexpected failures.
+    Default INFO level is quiet enough for normal runs.
+    """
+    from rag_api.config import Settings
+
+    level_str = Settings().LOG_LEVEL.upper()
+    level = getattr(logging, level_str, logging.INFO)
+    for name in ("ragas", "ragas.executor", "ragas.metrics", "httpx", "openai"):
+        logging.getLogger(name).setLevel(level)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -703,12 +872,18 @@ async def replay_conversation(
         extra_tags=extra_tags,
     )
 
+    all_turns = [t for t in conversation.get("turns", []) if t.get("user_message", "")]
+    total_turns = len(all_turns)
     turns_data = []
-    for turn in conversation.get("turns", []):
+    for turn_idx, turn in enumerate(all_turns, 1):
         user_message = turn.get("user_message", "")
-        if not user_message:
-            continue
 
+        logger.info(
+            "[replay] turn %d/%d: %s…",
+            turn_idx,
+            total_turns,
+            user_message[:60],
+        )
         try:
             last_message, _sources, trace_id = await chat_session.ask(user_message)
         except Exception as exc:

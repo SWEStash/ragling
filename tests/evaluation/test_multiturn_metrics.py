@@ -26,7 +26,6 @@ from typing import Any, Callable, Coroutine
 
 import pytest
 
-from tests.evaluation.conftest import aggregate_score
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +83,26 @@ async def _score_sequentially(
     for i, item in enumerate(items, 1):
         try:
             logger.info("[%s] Scoring item %d/%d...", metric_label, i, total_items)
+            t_start = time.monotonic()
             res = await score_fn(item)
+            elapsed = time.monotonic() - t_start
             if res is not None:
                 valid_results.append(res)
+                logger.info(
+                    "[%s] Item %d/%d done in %.1fs",
+                    metric_label,
+                    i,
+                    total_items,
+                    elapsed,
+                )
+            else:
+                logger.info(
+                    "[%s] Item %d/%d skipped (returned None) in %.1fs",
+                    metric_label,
+                    i,
+                    total_items,
+                    elapsed,
+                )
         except Exception as exc:
             logger.warning(
                 "[%s] scoring failed on item %d: %s",
@@ -257,11 +273,42 @@ class TestMultiTurnQuality:
         Replay all multi-turn conversations once per test class.
         Returns a list of replayed conversation dicts.
 
+        When ``EVAL_USE_CACHE=1`` is set and a cache file exists, conversation
+        replay is skipped entirely — cached turn data (answers, contexts) is
+        returned directly. On a cache miss the live replay runs and the result
+        is saved for the next run.
+
         Conversations are replayed sequentially to maximize stability and
         isolation during evaluation.
         """
-        from tests.evaluation.conftest import replay_conversation
+        from tests.evaluation.conftest import (
+            _MT_CACHE_FILE,
+            load_response_cache,
+            replay_conversation,
+            save_response_cache,
+        )
 
+        # ── Cache hit path ────────────────────────────────────────────────
+        cached = load_response_cache(_MT_CACHE_FILE)
+        if cached is not None:
+            replayed = cached.get("conversations", [])
+            assert len(replayed) >= 3, (
+                f"Cached mt_responses has only {len(replayed)} conversations "
+                "(minimum 3 required) — delete the cache file and re-run without EVAL_USE_CACHE"
+            )
+            if eval_csv_exporter:
+                total_turns = sum(len(r["turns"]) for r in replayed)
+                eval_csv_exporter.record_metadata(
+                    dataset_multiturn_conversations=len(mt_dataset),
+                    dataset_multiturn_sampled=min(len(mt_dataset), _MAX_CONVERSATIONS),
+                    dataset_multiturn_replayed_ok=len(replayed),
+                    dataset_multiturn_total_turns=total_turns,
+                    multiturn_failed_turns=0,
+                    multiturn_rag_llm_calls=0,  # 0 — loaded from cache
+                )
+            return replayed
+
+        # ── Cache miss path — run live replay ────────────────────────────
         conversations = mt_dataset[:_MAX_CONVERSATIONS]
         eval_run_name = (
             eval_langfuse_client["run_name"] if eval_langfuse_client else None
@@ -348,6 +395,7 @@ class TestMultiTurnQuality:
                 multiturn_rag_llm_calls=total_turns * 2,
             )
 
+        save_response_cache(_MT_CACHE_FILE, {"conversations": replayed})
         return replayed
 
     # -------------------------------------------------------------------
@@ -368,13 +416,10 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.60
         """
         from ragas.metrics import TopicAdherenceScore
-        from ragas.run_config import RunConfig
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
-        metric = TopicAdherenceScore(
-            llm=eval_ragas_llm, run_config=RunConfig(max_workers=1, timeout=900)
-        )
+        metric = TopicAdherenceScore(llm=eval_ragas_llm)
 
         async def _score_one(replayed):
             sample = build_ragas_multiturn_sample(replayed)
@@ -462,7 +507,6 @@ class TestMultiTurnQuality:
         Threshold: mean >= 0.55
         """
         from ragas.metrics import AspectCritic
-        from ragas.run_config import RunConfig
 
         from tests.evaluation.conftest import build_ragas_multiturn_sample
 
@@ -481,7 +525,6 @@ class TestMultiTurnQuality:
                 "Both aspects must be satisfied for a positive score."
             ),
             llm=eval_ragas_llm,
-            run_config=RunConfig(max_workers=1, timeout=900),
         )
 
         async def _score_one(replayed):
@@ -569,11 +612,8 @@ class TestMultiTurnQuality:
         """
         from ragas.dataset_schema import SingleTurnSample
         from ragas.metrics import Faithfulness
-        from ragas.run_config import RunConfig
 
-        faithfulness_metric = Faithfulness(
-            llm=eval_ragas_llm, run_config=RunConfig(max_workers=1, timeout=900)
-        )
+        faithfulness_metric = Faithfulness(llm=eval_ragas_llm)
 
         turn_items = []
         for replayed in mt_responses:
@@ -689,95 +729,110 @@ class TestMultiTurnQuality:
         """
         Per-turn Answer Relevancy: does each turn's answer address its question?
         Threshold: mean >= 0.60
+
+        Uses single_turn_ascore() sequentially (same pattern as mt_turn_faithfulness)
+        instead of the synchronous evaluate() + Dataset batch call. The batch
+        approach triggered a nested-asyncio deadlock: evaluate() calls
+        Executor.results() which calls asyncio.run() via nest_asyncio, blocking
+        the outer pytest-asyncio event loop's I/O pump.
         """
-        from ragas import evaluate
-        from ragas.metrics import answer_relevancy
+        from ragas.dataset_schema import SingleTurnSample
+        from ragas.metrics import AnswerRelevancy
 
-        answer_relevancy.llm = eval_ragas_llm
-        answer_relevancy.embeddings = eval_ragas_embeddings
-
-        questions, answers, contexts_list, ground_truths, turn_trace_ids = (
-            [],
-            [],
-            [],
-            [],
-            [],
+        metric = AnswerRelevancy(
+            llm=eval_ragas_llm,
+            embeddings=eval_ragas_embeddings,
         )
-        conv_turn_ids: list[tuple[str, int]] = []
 
+        turn_items = []
         for replayed in mt_responses:
             for turn in replayed["turns"]:
                 if turn.get("error") or not turn.get("answer"):
                     continue
-                questions.append(turn["user_message"])
-                answers.append(turn["answer"])
-                contexts_list.append(turn.get("contexts") or [""])
-                ground_truths.append(turn.get("reference_answer", ""))
-                turn_trace_ids.append(turn.get("trace_id"))
-                conv_turn_ids.append(
-                    (replayed.get("conversation_id", ""), turn.get("turn_number", 0))
+                turn_items.append(
+                    {
+                        "replayed_conv_id": replayed.get("conversation_id", ""),
+                        **turn,
+                    }
                 )
 
-        if len(questions) < 3:
+        if len(turn_items) < 3:
             pytest.skip(
-                f"Only {len(questions)} turns available for relevancy evaluation — "
+                f"Only {len(turn_items)} turns available for relevancy evaluation — "
                 "need at least 3 for a meaningful score"
             )
 
-        from datasets import Dataset
-
-        dataset = Dataset.from_dict(
-            {
-                "question": questions,
-                "answer": answers,
-                "contexts": contexts_list,
-                "ground_truth": ground_truths,
+        async def _score_turn(item):
+            sample = SingleTurnSample(
+                user_input=item["user_message"],
+                response=item["answer"],
+                retrieved_contexts=item.get("contexts") or [""],
+                reference=item.get("reference_answer", ""),
+            )
+            logger.info(
+                "Scoring AnswerRelevancy for conversation %s, turn %d",
+                item["replayed_conv_id"],
+                item.get("turn_number", 0),
+            )
+            score = await metric.single_turn_ascore(sample)
+            return {
+                "score": float(score),
+                "turn_number": item.get("turn_number", 0),
+                "trace_id": item.get("trace_id"),
+                "conv_id": item["replayed_conv_id"],
+                "user_message": item["user_message"],
+                "answer": item["answer"],
             }
+
+        scored = await _score_sequentially(
+            turn_items, _score_turn, "TurnAnswerRelevancy"
         )
 
-        result = evaluate(dataset, metrics=[answer_relevancy])
-        per_row = result.to_pandas()["answer_relevancy"].tolist()
+        if len(scored) < 3:
+            pytest.skip(
+                f"Only {len(scored)} turns scored successfully — "
+                "need at least 3 for a meaningful relevancy score"
+            )
+
+        scores = [s["score"] for s in scored]
+        mean_score = sum(scores) / len(scores)
+
         _log_mt_per_turn_scores(
             eval_langfuse_client,
             "answer_relevancy",
-            list(zip(turn_trace_ids, per_row)),
+            [(s["trace_id"], s["score"]) for s in scored],
         )
-        score = aggregate_score(result, "answer_relevancy")
         logger.info(
             "Per-turn Answer Relevancy: %.3f (threshold=%.2f)",
-            score,
+            mean_score,
             _TURN_RELEVANCY_THRESHOLD,
         )
         _log_mt_experiment_to_langfuse(
-            eval_langfuse_client, {"turn_answer_relevancy": score}, eval_run_name
+            eval_langfuse_client, {"turn_answer_relevancy": mean_score}, eval_run_name
         )
         if eval_csv_exporter:
-            for (conv_id, turn_num), msg, ans, val, tid in zip(
-                conv_turn_ids, questions, answers, per_row, turn_trace_ids
-            ):
-                if val is not None:
-                    eval_csv_exporter.record_multiturn_turn_score(
-                        conv_id,
-                        turn_num,
-                        msg,
-                        ans,
-                        "turn_answer_relevancy",
-                        float(val),
-                        tid,
-                    )
-            n_valid = per_row.count(None)
+            for s in scored:
+                eval_csv_exporter.record_multiturn_turn_score(
+                    s["conv_id"],
+                    s["turn_number"],
+                    s["user_message"],
+                    s["answer"],
+                    "turn_answer_relevancy",
+                    s["score"],
+                    s["trace_id"],
+                )
             eval_csv_exporter.record_summary(
                 "multiturn",
                 "turn_answer_relevancy",
-                score,
+                mean_score,
                 _TURN_RELEVANCY_THRESHOLD,
-                expected_llm_calls=len(questions),
-                actual_traces=len(questions) - n_valid,
-                scoring_errors=n_valid,
+                expected_llm_calls=len(turn_items),
+                actual_traces=len(scored),
+                scoring_errors=len(turn_items) - len(scored),
             )
 
-        assert score >= _TURN_RELEVANCY_THRESHOLD, (
-            f"Per-turn answer relevancy {score:.3f} is below threshold "
+        assert mean_score >= _TURN_RELEVANCY_THRESHOLD, (
+            f"Per-turn answer relevancy {mean_score:.3f} is below threshold "
             f"{_TURN_RELEVANCY_THRESHOLD}. The assistant may not be addressing "
             "the user's questions in multi-turn context."
         )

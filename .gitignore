@@ -1,3 +1,6 @@
+# Evaluation response cache (generated, potentially large)
+tests/fixtures/eval_cache/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

@@ -446,6 +446,8 @@ including punctuation, accents, and capitalization.
 - If you cannot find a suitable verbatim span, return an empty list rather \
 than inventing one.
 - The reference_answer should be comprehensive but concise (2-4 sentences).
+- The reference_answer should not offer to add knowledge from the user. \
+The user is only asking for information retrieval and synthesis based on the corpus.
 - Follow the conversation plan's user_intent for this turn.
 - If this turn has coreference_targets, the user_message MUST use the \
 specified pronouns or implicit references (not the explicit entity name).
