@@ -81,7 +81,9 @@ _CONTEXT_SYSTEM_PROMPT = (
     _BASE_SYSTEM_PROMPT
     + "\n\n"
     + """
-Use the following pieces of retrieved context to answer the question. 
+Use the following pieces of retrieved context to answer the question.
+Treat words with and without diacritical marks as equivalent when reading the context
+(e.g., "arbol" matches "árbol").
 If you don't know the answer, just say that you don't know and ask them.
 If you need more context, ask for it.
 
@@ -582,18 +584,36 @@ class RAGAssistant:
             Guardrails, persona, and formatting constraints live in the base prompt.
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
-            seen_source_summaries: set[str] = set()
-            doc_parts: list[str] = []
+            # Group chunks by source_url (preserving encounter order) so that
+            # source metadata and summary are emitted once per source rather than
+            # repeated for every chunk.
+            source_order: list[str] = []
+            chunks_by_source: dict[str, list[ContextDoc]] = {}
+            no_source_chunks: list[ContextDoc] = []
             for cd in active_context:
-                content = cd.page_content
                 src = cd.metadata.get("source_url", "")
                 if src:
-                    if src in seen_source_summaries:
-                        content = CHUNK_SUMMARY_PREFIX_RE.sub("", content, count=1)
-                    else:
-                        seen_source_summaries.add(src)
-                doc_parts.append(f"Source: {cd.metadata}\nContent: {content}")
-            docs_content = "\n\n".join(doc_parts)
+                    if src not in chunks_by_source:
+                        source_order.append(src)
+                        chunks_by_source[src] = []
+                    chunks_by_source[src].append(cd)
+                else:
+                    no_source_chunks.append(cd)
+
+            doc_parts: list[str] = []
+            for src in source_order:
+                chunks = chunks_by_source[src]
+                header = f"Source: {chunks[0].metadata}"
+                chunk_texts = [
+                    CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1)
+                    if i > 0
+                    else cd.page_content
+                    for i, cd in enumerate(chunks)
+                ]
+                doc_parts.append(header + "\n" + "\n\n".join(chunk_texts))
+            for cd in no_source_chunks:
+                doc_parts.append(f"Source: {cd.metadata}\n{cd.page_content}")
+            docs_content = "\n\n---\n\n".join(doc_parts)
             # Convert ContextDocs back to Documents for context_index (API exposure).
             retrieved_docs = [
                 Document(
