@@ -840,6 +840,35 @@ def mt_dataset() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Shared context helpers
+# ---------------------------------------------------------------------------
+
+
+def _dedup_context_summaries(docs: list) -> list[str]:
+    """Extract page_content strings, stripping duplicate summary prefixes per source.
+
+    Mirrors the generate node's dedup: the first chunk per source_url keeps its
+    summary prefix; subsequent chunks from the same source have it stripped.
+    This ensures Ragas sees the same content the LLM received.
+    """
+    from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
+
+    seen_sources: set[str] = set()
+    result = []
+    for cd in docs:
+        if not cd.page_content:
+            continue
+        src = cd.metadata.get("source_url", "") if hasattr(cd, "metadata") else ""
+        if src and src in seen_sources:
+            result.append(CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1))
+        else:
+            result.append(cd.page_content)
+            if src:
+                seen_sources.add(src)
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Multi-turn helpers
 # ---------------------------------------------------------------------------
 
@@ -875,6 +904,7 @@ async def replay_conversation(
     all_turns = [t for t in conversation.get("turns", []) if t.get("user_message", "")]
     total_turns = len(all_turns)
     turns_data = []
+    prior_turns: list[str] = []
     for turn_idx, turn in enumerate(all_turns, 1):
         user_message = turn.get("user_message", "")
 
@@ -893,6 +923,7 @@ async def replay_conversation(
                     "user_message": user_message,
                     "answer": "",
                     "contexts": [],
+                    "conversation_history": list(prior_turns),
                     "trace_id": None,
                     "error": str(exc),
                     "reference_answer": turn.get("reference_answer", ""),
@@ -902,15 +933,17 @@ async def replay_conversation(
             )
             continue
 
-        docs = await chat_session.get_contexts(message_id=last_message.id)
-        contexts = [d.page_content for d in docs if d.page_content]
+        docs = await chat_session.get_active_context()
+        contexts = _dedup_context_summaries(docs)
+        answer = str(last_message.content)
 
         turns_data.append(
             {
                 "turn_number": turn.get("turn_number", 0),
                 "user_message": user_message,
-                "answer": str(last_message.content),
+                "answer": answer,
                 "contexts": contexts,
+                "conversation_history": list(prior_turns),
                 "trace_id": trace_id,
                 "error": None,
                 "reference_answer": turn.get("reference_answer", ""),
@@ -918,6 +951,7 @@ async def replay_conversation(
                 "expected_retrieval": turn.get("expected_retrieval", True),
             }
         )
+        prior_turns.append(f"User: {user_message}\nAssistant: {answer}")
 
     return {
         "conversation_id": conversation.get("conversation_id", ""),

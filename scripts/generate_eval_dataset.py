@@ -246,7 +246,7 @@ def main() -> None:
 
     output = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT,
+        "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
         "corpus_manifest": {
             "seeded_at": manifest.get("seeded_at"),
             "collection": manifest.get("collection"),

@@ -20,7 +20,7 @@ class RouterOutput(BaseModel):
     """Structured output from the route_query node."""
 
     decision: RouteDecision
-    reasoning: str = Field(description="Short justification (2-3 sentences max).")
+    reasoning: str = Field(description="Short justification (1-2 sentences max).")
     retrieval_query: str | None = Field(
         default=None, description="Optimized search query when decision=RETRIEVE."
     )

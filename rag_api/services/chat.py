@@ -108,18 +108,44 @@ When Available Context Documents are listed, use them to decide between "suffici
 # ---------------------------------------------------------------------------
 
 
-def _format_active_context_docs(active_context: list) -> str:
-    """Return full doc content formatted for the router prompt.
+def _format_active_context(active_context: list[ContextDoc]) -> str:
+    """Serialize active_context into a string for system prompts.
 
-    Mirrors the format used by the generate node so the router sees
-    the same representation it will use for answer generation.
+    Groups chunks by source_url so source metadata is emitted once per source.
+    Strips the [Resumen: ...] prefix from all but the first chunk per source
+    to avoid redundant summaries when multiple chunks share a source.
     """
     if not active_context:
         return ""
-    return "\n\n".join(
-        f"Source: {cd.metadata}\nContent: {cd.page_content}"
-        for cd in active_context
-    )
+
+    source_order: list[str] = []
+    chunks_by_source: dict[str, list[ContextDoc]] = {}
+    no_source_chunks: list[ContextDoc] = []
+    for cd in active_context:
+        src = cd.metadata.get("source_url", "")
+        if src:
+            if src not in chunks_by_source:
+                source_order.append(src)
+                chunks_by_source[src] = []
+            chunks_by_source[src].append(cd)
+        else:
+            no_source_chunks.append(cd)
+
+    doc_parts: list[str] = []
+    for src in source_order:
+        chunks = chunks_by_source[src]
+        header = f"Source: {chunks[0].metadata}"
+        chunk_texts = [
+            CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1)
+            if i > 0
+            else cd.page_content
+            for i, cd in enumerate(chunks)
+        ]
+        doc_parts.append(header + "\n" + "\n\n".join(chunk_texts))
+    for cd in no_source_chunks:
+        doc_parts.append(f"Source: {cd.metadata}\n{cd.page_content}")
+
+    return "\n\n---\n\n".join(doc_parts)
 
 
 def _apply_window(messages: list, window: int) -> list:
@@ -366,7 +392,7 @@ class RAGAssistant:
                 self.message_window,
             )
 
-            docs_content = _format_active_context_docs(active_context)
+            docs_content = _format_active_context(active_context)
             ctx_message = (
                 SystemMessage(content=f"Available Context Documents:\n{docs_content}")
                 if docs_content
@@ -584,36 +610,7 @@ class RAGAssistant:
             Guardrails, persona, and formatting constraints live in the base prompt.
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
-            # Group chunks by source_url (preserving encounter order) so that
-            # source metadata and summary are emitted once per source rather than
-            # repeated for every chunk.
-            source_order: list[str] = []
-            chunks_by_source: dict[str, list[ContextDoc]] = {}
-            no_source_chunks: list[ContextDoc] = []
-            for cd in active_context:
-                src = cd.metadata.get("source_url", "")
-                if src:
-                    if src not in chunks_by_source:
-                        source_order.append(src)
-                        chunks_by_source[src] = []
-                    chunks_by_source[src].append(cd)
-                else:
-                    no_source_chunks.append(cd)
-
-            doc_parts: list[str] = []
-            for src in source_order:
-                chunks = chunks_by_source[src]
-                header = f"Source: {chunks[0].metadata}"
-                chunk_texts = [
-                    CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1)
-                    if i > 0
-                    else cd.page_content
-                    for i, cd in enumerate(chunks)
-                ]
-                doc_parts.append(header + "\n" + "\n\n".join(chunk_texts))
-            for cd in no_source_chunks:
-                doc_parts.append(f"Source: {cd.metadata}\n{cd.page_content}")
-            docs_content = "\n\n---\n\n".join(doc_parts)
+            docs_content = _format_active_context(active_context)
             # Convert ContextDocs back to Documents for context_index (API exposure).
             retrieved_docs = [
                 Document(
@@ -885,6 +882,18 @@ class RAGAssistant:
         """
         last_state = (await self.graph.aget_state(config)).values
         return last_state.get("context_index", {})
+
+    async def get_active_context(self, config: RunnableConfig) -> list[ContextDoc]:
+        """
+        Return the current active context pool from the graph state.
+
+        Args:
+            config (RunnableConfig): The configuration options for the request.
+        Returns:
+            list[ContextDoc]: The list of ContextDocs in the active context pool.
+        """
+        last_state = (await self.graph.aget_state(config)).values
+        return last_state.get("active_context", [])
 
     async def get_context(
         self, config: RunnableConfig, message_id: str | None = None
@@ -1166,6 +1175,15 @@ class ChatSession:
                 if doc.metadata.get("source_url")
             )
         )
+
+    async def get_active_context(self) -> list[Document]:
+        """
+        Get the current active context pool.
+
+        Returns:
+            list[Document]: The list of documents in the active context pool.
+        """
+        return await self.assistant.get_active_context(self.graph_config)
 
     def reset(self):
         """

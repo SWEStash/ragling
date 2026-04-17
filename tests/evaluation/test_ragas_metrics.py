@@ -23,18 +23,18 @@ import logging
 
 import pytest
 
-from tests.evaluation.conftest import aggregate_score
+from tests.evaluation.conftest import _dedup_context_summaries, aggregate_score
 
 logger = logging.getLogger(__name__)
 
 pytestmark = pytest.mark.evaluation
 
 # Quality thresholds — tighten as the corpus and model improve
-_FAITHFULNESS_THRESHOLD = 0.70
+_FAITHFULNESS_THRESHOLD = 0.80
 _ANSWER_RELEVANCY_THRESHOLD = 0.60
-_CONTEXT_RECALL_THRESHOLD = 0.60
-_CONTEXT_PRECISION_THRESHOLD = 0.55
-_ANSWER_CORRECTNESS_THRESHOLD = 0.50
+_CONTEXT_RECALL_THRESHOLD = 0.80
+_CONTEXT_PRECISION_THRESHOLD = 0.80
+_ANSWER_CORRECTNESS_THRESHOLD = 0.60
 
 # Minimum critical floor for individual pairs (warning only)
 _CRITICAL_FLOOR = 0.30
@@ -73,8 +73,8 @@ async def _run_assistant(
     )
 
     last_message, _sources, trace_id = await chat_session.ask(question)
-    docs = await chat_session.get_contexts(message_id=last_message.id)
-    contexts = [d.page_content for d in docs if d.page_content]
+    docs = await chat_session.get_active_context()
+    contexts = _dedup_context_summaries(docs)
 
     return str(last_message.content), contexts, trace_id
 
@@ -117,7 +117,9 @@ async def _collect_responses(
                 return (
                     question,
                     answer,
-                    contexts if contexts else [""],
+                    contexts
+                    if contexts
+                    else [""],  # Ragas requires at least one context string
                     reference,
                     trace_id,
                 )
@@ -265,7 +267,7 @@ class TestRagasQuality:
 
     @pytest.fixture(scope="class")
     async def responses(
-        self, eval_assistant, eval_dataset, eval_langfuse_client, eval_csv_exporter
+        self, eval_assistant, eval_dataset, eval_csv_exporter, eval_run_name
     ):
         """
         Collect assistant responses for all eval pairs once per test class.
@@ -322,9 +324,6 @@ class TestRagasQuality:
             return result
 
         # ── Cache miss path — run live inference ─────────────────────────
-        eval_run_name = (
-            eval_langfuse_client["run_name"] if eval_langfuse_client else None
-        )
         (
             questions,
             answers,

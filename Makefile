@@ -32,9 +32,6 @@ run-eval-csv-langfuse:
 run-eval-cached:
 	EVAL_USE_CACHE=1 uv run pytest -m evaluation -v --log-cli-level=INFO
 
-run-eval-csv-cached:
-	EVAL_USE_CACHE=1 EVAL_EXPORT_CSV=1 uv run pytest -m evaluation -v --log-cli-level=INFO
-
 upload-eval-langfuse:
 	uv run python scripts/upload_eval_dataset_to_langfuse.py
 

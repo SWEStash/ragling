@@ -26,7 +26,6 @@ from typing import Any, Callable, Coroutine
 
 import pytest
 
-
 logger = logging.getLogger(__name__)
 
 pytestmark = pytest.mark.evaluation
@@ -36,14 +35,14 @@ pytestmark = pytest.mark.evaluation
 # Conversation-level thresholds
 # ---------------------------------------------------------------------------
 
-_TOPIC_ADHERENCE_THRESHOLD = 0.60
-_CONVERSATION_QUALITY_THRESHOLD = 0.55
+_TOPIC_ADHERENCE_THRESHOLD = 0.80
+_CONVERSATION_QUALITY_THRESHOLD = 0.80
 
 # ---------------------------------------------------------------------------
 # Per-turn decomposed thresholds
 # ---------------------------------------------------------------------------
 
-_TURN_FAITHFULNESS_THRESHOLD = 0.65
+_TURN_FAITHFULNESS_THRESHOLD = 0.70
 _TURN_RELEVANCY_THRESHOLD = 0.60
 _MAX_RETRIEVAL_DEGRADATION = 0.15
 
@@ -267,7 +266,11 @@ class TestMultiTurnQuality:
 
     @pytest.fixture(scope="class")
     async def mt_responses(
-        self, eval_assistant, mt_dataset, eval_langfuse_client, eval_csv_exporter
+        self,
+        eval_assistant,
+        mt_dataset,
+        eval_csv_exporter,
+        eval_run_name,
     ):
         """
         Replay all multi-turn conversations once per test class.
@@ -310,9 +313,6 @@ class TestMultiTurnQuality:
 
         # ── Cache miss path — run live replay ────────────────────────────
         conversations = mt_dataset[:_MAX_CONVERSATIONS]
-        eval_run_name = (
-            eval_langfuse_client["run_name"] if eval_langfuse_client else None
-        )
 
         completed = 0
         total = len(conversations)
@@ -630,10 +630,18 @@ class TestMultiTurnQuality:
                 )
 
         async def _score_turn(item):
+            if "conversation_history" not in item:
+                logger.warning(
+                    "Turn %d of %s has no conversation_history key — "
+                    "cache may be stale; delete it and re-run for accurate faithfulness scores",
+                    item.get("turn_number", 0),
+                    item["replayed_conv_id"],
+                )
+            all_contexts = item["contexts"] + item.get("conversation_history", [])
             sample = SingleTurnSample(
                 user_input=item["user_message"],
                 response=item["answer"],
-                retrieved_contexts=item["contexts"],
+                retrieved_contexts=all_contexts if all_contexts else [""],
                 reference=item.get("reference_answer", ""),
             )
             logger.info(
