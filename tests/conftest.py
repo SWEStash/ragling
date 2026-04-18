@@ -165,7 +165,7 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
     """A representative LangGraph RAGAssistant.State snapshot."""
     return {
         "messages": [sample_human_message, sample_ai_message],
-        "context_index": {sample_ai_message.id: sample_documents},
+        "sources_index": {sample_ai_message.id: [doc.metadata for doc in sample_documents]},
     }
 
 
@@ -346,9 +346,9 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
                 HumanMessage(content="test"),
                 AIMessage(content="response", id="msg-123"),
             ],
-            "context_index": {
+            "sources_index": {
                 "msg-123": [
-                    doc
+                    doc.metadata
                     for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value[
                         :1
                     ]
@@ -368,9 +368,9 @@ def mock_rag_assistant(mock_vector_store, mock_chat_model, mock_langfuse_handler
             yield chunk, {"langgraph_node": "generate"}
 
     assistant.stream = _mock_stream
-    assistant.get_context = AsyncMock(
+    assistant.get_sources = AsyncMock(
         return_value=[
-            doc
+            doc.metadata
             for doc, _ in mock_vector_store.asimilarity_search_with_relevance_scores.return_value
         ]
     )

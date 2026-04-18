@@ -14,7 +14,6 @@ import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage
 
 from tests.helpers import (
@@ -124,12 +123,12 @@ class TestFullGraphExecution:
         result = await integration_assistant.invoke("What networks are there?", config=config)
 
         assert "messages" in result
-        assert "context_index" in result
-        assert len(result["context_index"]) > 0
+        assert "sources_index" in result
+        assert len(result["sources_index"]) > 0
         assert all(
-            isinstance(d, Document)
-            for docs in result["context_index"].values()
-            for d in docs
+            isinstance(m, dict)
+            for meta_list in result["sources_index"].values()
+            for m in meta_list
         )
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
@@ -150,8 +149,8 @@ class TestFullGraphExecution:
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == f"Hello! I am {settings.RAG_ASSISTANT_NAME}."
-        context_index = result.get("context_index", {})
-        assert context_index == {}
+        sources_index = result.get("sources_index", {})
+        assert sources_index == {}
 
     async def test_retrieval_path_message_sequence(
         self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
@@ -181,7 +180,7 @@ class TestFullGraphExecution:
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == "Final answer."
 
-        context = await integration_assistant.get_context(config)
+        context = await integration_assistant.get_sources(config)
         assert isinstance(context, list)
         assert len(context) > 0
 
@@ -199,12 +198,12 @@ class TestFullGraphExecution:
 
         await integration_assistant.invoke("query", config=config)
 
-        context = await integration_assistant.get_context(config)
+        active_ctx = await integration_assistant.get_active_context(config)
         expected = [doc for doc, _ in sample_documents_with_scores]
         # With hybrid retrieval (dense + sparse + RRF), context may contain
         # more documents than the vector store alone returned.
-        assert len(context) >= len(expected)
-        context_contents = {doc.page_content for doc in context}
+        assert len(active_ctx) >= len(expected)
+        context_contents = {cd.page_content for cd in active_ctx}
         for exp_doc in expected:
             assert exp_doc.page_content in context_contents
 
@@ -277,7 +276,7 @@ class TestQueryTypeRouting:
             "What is string theory?", config=config
         )
 
-        context = await integration_assistant.get_context(config)
+        context = await integration_assistant.get_sources(config)
         assert context == []
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
@@ -611,9 +610,9 @@ class TestMultiTurnConversation:
         human_msgs = [m for m in state["messages"] if isinstance(m, HumanMessage)]
         assert len(human_msgs) == 3
 
-        # Retrieval artifacts from turn 2 should be in context_index
-        context_index = state.get("context_index", {})
-        assert len(context_index) > 0
+        # Retrieval artifacts from turn 2 should be in sources_index
+        sources_index = state.get("sources_index", {})
+        assert len(sources_index) > 0
 
 
 # ---------------------------------------------------------------------------
@@ -842,14 +841,14 @@ class TestWithRealPgVector:
         )
 
         assert "messages" in result
-        context = await pg_integration_assistant.get_context(config)
+        context = await pg_integration_assistant.get_sources(config)
         assert isinstance(context, list)
         # With mock_embedding_model returning [0.1]*1536, results are deterministic
         # Verify documents have expected metadata keys
-        for doc in context:
-            assert "source_url" in doc.metadata
-            assert "documentId" in doc.metadata
-            assert "title" in doc.metadata
+        for m in context:
+            assert "source_url" in m
+            assert "documentId" in m
+            assert "title" in m
 
     async def test_retrieved_docs_from_seeded_set(
         self, pg_integration_assistant, mock_router_model, mock_chat_model
@@ -860,14 +859,12 @@ class TestWithRealPgVector:
 
         await pg_integration_assistant.invoke("What is the gradient?", config=config)
 
-        context = await pg_integration_assistant.get_context(config)
+        context = await pg_integration_assistant.get_sources(config)
         valid_ids = {f"cms-{str(i).zfill(3)}" for i in range(1, 26)}
-        seeded_docs = [
-            doc for doc in context if doc.metadata.get("documentId") in valid_ids
-        ]
+        seeded_docs = [m for m in context if m.get("documentId") in valid_ids]
         assert len(seeded_docs) > 0, (
             f"Expected at least one seeded document, got IDs: "
-            f"{[doc.metadata.get('documentId') for doc in context]}"
+            f"{[m.get('documentId') for m in context]}"
         )
 
     async def test_high_threshold_filters_results(
@@ -889,7 +886,7 @@ class TestWithRealPgVector:
 
         await strict_assistant.invoke("query", config=config)
 
-        context = await strict_assistant.get_context(config)
+        context = await strict_assistant.get_sources(config)
         # With threshold 0.99 and mock embeddings, expect fewer docs than default
         # (may be zero depending on similarity between [0.1]*1536 and precomputed embeddings)
         assert len(context) <= 25  # at most all docs, but likely far fewer
@@ -921,8 +918,8 @@ class TestHybridSearchIntegration:
         )
 
         assert "messages" in result
-        assert "context_index" in result
-        assert len(result["context_index"]) > 0
+        assert "sources_index" in result
+        assert len(result["sources_index"]) > 0
         assert result["messages"][-1].content == "Hybrid result."
 
     async def test_both_retrievers_called_on_retrieval_path(
@@ -978,12 +975,12 @@ class TestHybridSearchIntegration:
 
         await hybrid_integration_assistant.invoke("query", config=config)
 
-        ctx_hybrid = await hybrid_integration_assistant.get_context(config)
+        active_ctx = await hybrid_integration_assistant.get_active_context(config)
         # With 3 vector docs + 3 BM25 docs (same content but different IDs),
         # RRF fusion produces up to final_k results from both sources.
-        assert len(ctx_hybrid) > 0
+        assert len(active_ctx) > 0
         # Context should include content from sample_documents (returned by both mocks)
-        context_contents = {doc.page_content for doc in ctx_hybrid}
+        context_contents = {cd.page_content for cd in active_ctx}
         for doc in sample_documents:
             assert doc.page_content in context_contents
 
@@ -1001,12 +998,11 @@ class TestHybridSearchIntegration:
 
         result = await hybrid_integration_assistant.invoke("query", config=config)
 
-        # Context is now stored in state field _retrieved_context, accessible via context_index
-        context_index = result.get("context_index", {})
-        assert len(context_index) > 0
-        # Flatten all documents from context_index
-        all_docs = [doc for docs in context_index.values() for doc in docs]
-        context_contents = {doc.page_content for doc in all_docs}
+        sources_index = result.get("sources_index", {})
+        assert len(sources_index) > 0
+        # Verify page_content via active_context (sources_index stores metadata only)
+        active_ctx = await hybrid_integration_assistant.get_active_context(config)
+        context_contents = {cd.page_content for cd in active_ctx}
         for doc in sample_documents:
             assert doc.page_content in context_contents
 

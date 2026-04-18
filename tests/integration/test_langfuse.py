@@ -769,7 +769,7 @@ class TestRealCallbackHandlerDisabled:
 
         result = await real_handler_assistant.invoke("What networks are there?", config=config)
         assert result["messages"][-1].content == "Result with a real handler."
-        assert "context_index" in result
+        assert "sources_index" in result
 
     async def test_disabled_handler_chat_session(
         self, real_handler_assistant, mock_router_model, disabled_handler

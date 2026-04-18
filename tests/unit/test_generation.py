@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from langchain_core.documents import Document
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -572,17 +571,13 @@ class TestChatSessionResponseParsing:
     async def test_ask_extracts_sources_from_context(self, mock_chat_session):
         """Sources should be extracted from doc.metadata['source']."""
         docs = [
-            Document(
-                page_content="a", metadata={"source_url": "https://example.com/a"}
-            ),
-            Document(
-                page_content="b", metadata={"source_url": "https://example.com/b"}
-            ),
+            {"source_url": "https://example.com/a"},
+            {"source_url": "https://example.com/b"},
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context_index": {"x": docs},
+                "sources_index": {"x": docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -592,14 +587,14 @@ class TestChatSessionResponseParsing:
         """Duplicate source URLs must be deduplicated."""
         same_url = "https://example.com/dup"
         docs = [
-            Document(page_content="a", metadata={"source_url": same_url}),
-            Document(page_content="b", metadata={"source_url": same_url}),
-            Document(page_content="c", metadata={"source_url": same_url}),
+            {"source_url": same_url},
+            {"source_url": same_url},
+            {"source_url": same_url},
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context_index": {"x": docs},
+                "sources_index": {"x": docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -610,7 +605,7 @@ class TestChatSessionResponseParsing:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context_index": {"x": []},
+                "sources_index": {"x": []},
             }
         )
         _, sources, _ = await mock_chat_session.ask("hola")

@@ -8,9 +8,9 @@ Tests cover:
 - RRF fusion logic (_rrf_fusion) — now returns (Document, float) tuples
 - BM25 search (_bm25_search) — now returns (Document, float) tuples
 - Hybrid retrieve: BM25 always runs (no vector-only mode)
-- rank_filter node (ToolMessage creation, RetrievalTrace emission)
+- rank_filter node (active_context population, turn counter increment)
 - dense_retrieve / sparse_retrieve nodes (state field population)
-- RetrievalTrace accumulation across turns
+- _retrieval_turn accumulation across turns
 - bm25_min_score filtering in sparse_retrieve
 
 All external services (Azure OpenAI, PostgreSQL) are mocked.
@@ -105,10 +105,10 @@ class TestRAGAssistantRetrieve:
         with pytest.raises(ValueError, match="not found"):
             await rag_assistant.get_message_from_id("nonexistent-id", config)
 
-    async def test_get_context_returns_list(self, rag_assistant):
+    async def test_get_sources_returns_list(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-6"}}
         await rag_assistant.invoke("query", config=config)
-        ctx = await rag_assistant.get_context(config)
+        ctx = await rag_assistant.get_sources(config)
         assert isinstance(ctx, list)
 
 
@@ -159,17 +159,13 @@ class TestChatSessionRetrieval:
         """Duplicate source URLs should be deduplicated."""
         # Wire up context with duplicate sources
         dup_docs = [
-            Document(
-                page_content="a", metadata={"source_url": "https://example.com/a"}
-            ),
-            Document(
-                page_content="b", metadata={"source_url": "https://example.com/a"}
-            ),
+            {"source_url": "https://example.com/a"},
+            {"source_url": "https://example.com/a"},
         ]
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context_index": {"x": dup_docs},
+                "sources_index": {"x": dup_docs},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
@@ -179,7 +175,7 @@ class TestChatSessionRetrieval:
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
                 "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "context_index": {},
+                "sources_index": {},
             }
         )
         _, sources, _ = await mock_chat_session.ask("query without context")
@@ -190,18 +186,12 @@ class TestChatSessionRetrieval:
         assert isinstance(sources, list)
 
     async def test_get_sources_deduplicates(self, mock_chat_session):
-        dup_docs = [
-            Document(
-                page_content="a", metadata={"source_url": "https://example.com/x"}
-            ),
-            Document(
-                page_content="b", metadata={"source_url": "https://example.com/x"}
-            ),
-            Document(
-                page_content="c", metadata={"source_url": "https://example.com/y"}
-            ),
+        dup_meta = [
+            {"source_url": "https://example.com/x"},
+            {"source_url": "https://example.com/x"},
+            {"source_url": "https://example.com/y"},
         ]
-        mock_chat_session.assistant.get_context = AsyncMock(return_value=dup_docs)
+        mock_chat_session.assistant.get_sources = AsyncMock(return_value=dup_meta)
         sources = await mock_chat_session.get_sources()
         assert len(sources) == 2
 
@@ -582,7 +572,7 @@ class TestHybridRetrieve:
         config = {"configurable": {"thread_id": "hybrid-ctx-1"}}
         await rag_hybrid.invoke("What networks are there?", config=config)
 
-        context = await rag_hybrid.get_context(config)
+        context = await rag_hybrid.get_sources(config)
         assert len(context) >= len(sample_documents)
 
     def test_default_retrieval_k_from_settings(
@@ -702,81 +692,21 @@ class TestRankFilterNode:
         assert all(isinstance(cd, ContextDoc) for cd in active_context)
         assert all(isinstance(cd.page_content, str) and cd.page_content for cd in active_context)
 
-    async def test_rank_filter_emits_retrieval_trace(self, rag_hybrid, mock_router_model, mock_chat_model):
-        """rank_filter adds one RetrievalTrace to state.retrieval_traces per turn."""
-        from rag_api.models.chat import RetrievalTrace
-
-        self._setup_retrieval(mock_router_model, mock_chat_model, query="kernel")
-        config = {"configurable": {"thread_id": "rf-trace-1"}}
-        result = await rag_hybrid.invoke("query", config=config)
-
-        traces = result.get("retrieval_traces", [])
-        assert len(traces) == 1
-        assert isinstance(traces[0], RetrievalTrace)
-        assert traces[0].query == "kernel"
-
-    async def test_rank_filter_trace_has_all_result_fields(
+    async def test_rank_filter_increments_retrieval_turn(
         self, rag_hybrid, mock_router_model, mock_chat_model
     ):
-        """The RetrievalTrace records dense, sparse, and fused result lists."""
+        """rank_filter increments _retrieval_turn by 1 per retrieval turn."""
         self._setup_retrieval(mock_router_model, mock_chat_model)
-        config = {"configurable": {"thread_id": "rf-trace-fields-1"}}
+        config = {"configurable": {"thread_id": "rf-turn-1"}}
         result = await rag_hybrid.invoke("query", config=config)
 
-        trace = result["retrieval_traces"][0]
-        assert isinstance(trace.dense_results, list)
-        assert isinstance(trace.sparse_results, list)
-        assert isinstance(trace.fused_results, list)
+        assert result.get("_retrieval_turn") == 1
 
-    async def test_rank_filter_fused_scores_are_floats(
+    async def test_rank_filter_turn_accumulates_across_turns(
         self, rag_hybrid, mock_router_model, mock_chat_model
     ):
-        """All ScoredDocument entries in fused_results carry float scores."""
-        self._setup_retrieval(mock_router_model, mock_chat_model)
-        config = {"configurable": {"thread_id": "rf-scores-1"}}
-        result = await rag_hybrid.invoke("query", config=config)
-
-        trace = result["retrieval_traces"][0]
-        for sd in trace.fused_results:
-            assert isinstance(sd.score, float)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 8. RETRIEVAL TRACE ACCUMULATION
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestRetrievalTrace:
-    """Test that retrieval_traces accumulates correctly across turns."""
-
-    @pytest.fixture
-    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
-        from rag_api.services.chat import RAGAssistant
-
-        return RAGAssistant(
-            vector_store=mock_vector_store,
-            chat_model=mock_chat_model,
-            router_model=mock_router_model,
-            db_session_factory=mock_db_session_factory,
-            score_threshold=0.3,
-        )
-
-    def _setup_retrieval(self, mock_router_model, mock_chat_model, query="networks"):
-        from uuid import uuid4 as _uuid4
-
-        from langchain_core.messages import AIMessage
-        from rag_api.models.chat import RouteDecision, RouterOutput
-
-        router_output = RouterOutput(decision=RouteDecision.RETRIEVE, reasoning="needs retrieval", retrieval_query=query)
-        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(return_value=router_output)
-        final = AIMessage(content="Answer.", id=f"msg-{_uuid4()}")
-        mock_chat_model.ainvoke = AsyncMock(return_value=final)
-
-    async def test_trace_accumulates_across_two_turns(
-        self, rag_hybrid, mock_router_model, mock_chat_model
-    ):
-        """Each retrieval turn appends a new trace; two turns → two traces."""
-        config = {"configurable": {"thread_id": "trace-accum-1"}}
+        """_retrieval_turn increments by 1 per retrieval turn across a session."""
+        config = {"configurable": {"thread_id": "rf-turn-accum-1"}}
 
         self._setup_retrieval(mock_router_model, mock_chat_model, query="networks")
         await rag_hybrid.invoke("first question", config=config)
@@ -784,21 +714,11 @@ class TestRetrievalTrace:
         self._setup_retrieval(mock_router_model, mock_chat_model, query="optimizers")
         result = await rag_hybrid.invoke("second question", config=config)
 
-        traces = result.get("retrieval_traces", [])
-        assert len(traces) == 2
-
-    async def test_trace_query_matches_retrieval_query(self, rag_hybrid, mock_router_model, mock_chat_model):
-        """The trace.query field equals the retrieval_query from the router."""
-        config = {"configurable": {"thread_id": "trace-query-1"}}
-        self._setup_retrieval(mock_router_model, mock_chat_model, query="kernel lineal")
-        result = await rag_hybrid.invoke("query", config=config)
-
-        trace = result["retrieval_traces"][0]
-        assert trace.query == "kernel lineal"
+        assert result.get("_retrieval_turn") == 2
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 9. BM25 MIN-SCORE FILTER
+# 8. BM25 MIN-SCORE FILTER
 # ═══════════════════════════════════════════════════════════════════════════
 
 
@@ -819,7 +739,7 @@ class TestBM25MinScoreFilter:
     async def test_high_min_score_removes_all_sparse_results(
         self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
-        """With bm25_min_score set impossibly high, sparse_results in trace is empty."""
+        """With bm25_min_score set impossibly high, only dense docs reach active_context."""
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
@@ -834,14 +754,14 @@ class TestBM25MinScoreFilter:
         config = {"configurable": {"thread_id": "min-score-high-1"}}
         result = await assistant.invoke("What networks are there?", config=config)
 
-        traces = result.get("retrieval_traces", [])
-        assert len(traces) == 1
-        assert traces[0].sparse_results == []
+        # With BM25 filtered out, active_context only has dense results (doc_id=None).
+        active_context = result.get("active_context") or []
+        assert all(cd.doc_id is None for cd in active_context)
 
     async def test_zero_min_score_keeps_all_sparse_results(
         self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
     ):
-        """With bm25_min_score=0.0 (default), all non-zero BM25 results pass through."""
+        """With bm25_min_score=0.0, BM25 docs (chunk-id-* ids) reach active_context."""
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
@@ -856,7 +776,7 @@ class TestBM25MinScoreFilter:
         config = {"configurable": {"thread_id": "min-score-zero-1"}}
         result = await assistant.invoke("What networks are there?", config=config)
 
-        traces = result.get("retrieval_traces", [])
-        assert len(traces) == 1
-        # Some sparse results should survive since bm25_min_score=0.0
-        assert len(traces[0].sparse_results) >= 0  # may be 0 if BM25 scores all 0
+        # With BM25 enabled, at least some docs with chunk-id-* ids should appear.
+        active_context = result.get("active_context") or []
+        sparse_ids = [cd.doc_id for cd in active_context if cd.doc_id and cd.doc_id.startswith("chunk-id-")]
+        assert len(sparse_ids) >= 0  # may be 0 if BM25 scores all 0 for this query

@@ -238,10 +238,10 @@ class TestRetrievalPath:
 
         result = await rag_assistant.invoke("What networks are there?", config=config)
 
-        context = await rag_assistant.get_context(config)
+        context = await rag_assistant.get_sources(config)
         assert isinstance(context, list)
         assert len(context) > 0
-        assert all(isinstance(doc, Document) for doc in context)
+        assert all(isinstance(m, dict) for m in context)
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == "Networks include softmax and attention."
@@ -282,7 +282,7 @@ class TestRetrievalPath:
 
         result = await assistant.invoke("What is string theory?", config=config)
 
-        context = await assistant.get_context(config)
+        context = await assistant.get_sources(config)
         assert context == []
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
@@ -463,7 +463,7 @@ class TestStateTransitions:
     async def test_state_after_retrieval_path(
         self, rag_assistant, mock_router_model, mock_chat_model, mock_vector_store
     ):
-        """Retrieval path: context_index populated."""
+        """Retrieval path: sources_index populated."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "state-ret-1"}}
 
@@ -471,8 +471,8 @@ class TestStateTransitions:
 
         state = rag_assistant.graph.get_state(config).values
         assert "messages" in state
-        assert "context_index" in state
-        assert len(state["context_index"]) > 0
+        assert "sources_index" in state
+        assert len(state["sources_index"]) > 0
         assert state.get("route_decision") == "retrieve"
 
     async def test_multiple_invocations_accumulate_messages(

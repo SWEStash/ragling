@@ -142,7 +142,7 @@ class TestStreamV2Events:
         if context_docs is None:
             context_docs = []
         session.assistant = MagicMock()
-        session.assistant.get_context = AsyncMock(return_value=context_docs)
+        session.assistant.get_sources = AsyncMock(return_value=[cd.metadata for cd in context_docs])
         session.graph_config = {}
         return session
 

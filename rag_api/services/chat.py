@@ -1,3 +1,4 @@
+import operator
 import re
 from typing import Annotated, Optional
 from uuid import uuid4
@@ -22,7 +23,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.models.chat import ContextDoc, RetrievalTrace, RouterOutput, ScoredDocument
+from rag_api.models.chat import ContextDoc, RouterOutput
 from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
 
 # Stemmer for Python-side BM25 tokenization (Stage 2).
@@ -209,15 +210,10 @@ def _inject_memory_message(messages: list, memory_ctx: str) -> list:
 
 
 def _merge_context_dicts(
-    existing: dict[str, list[Document]], new: dict[str, list[Document]]
-) -> dict[str, list[Document]]:
-    """Merge per-turn context dicts, preserving all message-keyed entries."""
+    existing: dict[str, list[dict]], new: dict[str, list[dict]]
+) -> dict[str, list[dict]]:
+    """Merge per-turn sources dicts, preserving all message-keyed entries."""
     return {**existing, **new}
-
-
-def _list_add(existing: list | None, new: list | None) -> list:
-    """Reducer: handles None initial state, accumulates across turns (used for traces)."""
-    return (existing or []) + (new or [])
 
 
 def _last_value(existing, new):
@@ -231,8 +227,6 @@ def _last_value(existing, new):
 
 CHECKPOINT_SERDE = JsonPlusSerializer(
     allowed_msgpack_modules=[
-        ("rag_api.models.chat", "RetrievalTrace"),
-        ("rag_api.models.chat", "ScoredDocument"),
         ("rag_api.models.chat", "ContextDoc"),
     ]
 )
@@ -253,14 +247,15 @@ class RAGAssistant:
         # Written by rank_filter; consumed by generate. Persists across turns so
         # follow-up questions can use docs from earlier retrievals.
         active_context: Annotated[list[ContextDoc], _last_value]
-        # Maps each AI message ID to the active_context snapshot available at that turn.
-        # Used for API exposure only (get_context / get_sources). Not re-fed to the LLM.
-        context_index: Annotated[dict[str, list[Document]], _merge_context_dicts]
+        # Maps each AI message ID to the list of source metadata dicts available at that turn.
+        # Used for API exposure only (source URLs per message). Not re-fed to the LLM.
+        sources_index: Annotated[dict[str, list[dict]], _merge_context_dicts]
         # Per-turn accumulators written by dense/sparse nodes; replaced each turn.
         _dense_results: Annotated[list[tuple[Document, float]], _last_value]
         _sparse_results: Annotated[list[tuple[Document, float]], _last_value]
-        # Persistent retrieval trace accumulating across all conversation turns.
-        retrieval_traces: Annotated[list[RetrievalTrace], _list_add]
+        # Monotonic retrieval turn counter: incremented by rank_filter each turn.
+        # Used to stamp ContextDoc.turn for active_context recency ordering.
+        _retrieval_turn: Annotated[int, operator.add]
         # User-level long-term memory context injected by load_memories node.
         user_memory_context: Annotated[str, _last_value]
         # Router classification result: "casual", "sufficient", or "retrieve".
@@ -525,39 +520,7 @@ class RAGAssistant:
                 dense, sparse, top_k=self.final_k
             )
 
-            # Turn index = number of retrieval traces already recorded (0-based).
-            turn = len(state.get("retrieval_traces") or [])
-
-            trace = RetrievalTrace(
-                query=query,
-                dense_results=[
-                    ScoredDocument(
-                        doc_id=d.id,
-                        page_content=d.page_content,
-                        metadata=d.metadata,
-                        score=s,
-                    )
-                    for d, s in dense
-                ],
-                sparse_results=[
-                    ScoredDocument(
-                        doc_id=d.id,
-                        page_content=d.page_content,
-                        metadata=d.metadata,
-                        score=s,
-                    )
-                    for d, s in sparse
-                ],
-                fused_results=[
-                    ScoredDocument(
-                        doc_id=d.id,
-                        page_content=d.page_content,
-                        metadata=d.metadata,
-                        score=s,
-                    )
-                    for d, s in fused
-                ],
-            )
+            turn = state.get("_retrieval_turn") or 0
 
             # Build ContextDocs for newly fused results.
             new_context_docs = [
@@ -593,7 +556,7 @@ class RAGAssistant:
 
             return {
                 "active_context": active_context,
-                "retrieval_traces": [trace],
+                "_retrieval_turn": 1,
                 "_dense_results": [],
                 "_sparse_results": [],
             }
@@ -611,15 +574,7 @@ class RAGAssistant:
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
             docs_content = _format_active_context(active_context)
-            # Convert ContextDocs back to Documents for context_index (API exposure).
-            retrieved_docs = [
-                Document(
-                    page_content=cd.page_content,
-                    metadata=cd.metadata,
-                    id=cd.doc_id,
-                )
-                for cd in active_context
-            ]
+            metadata_list = [cd.metadata for cd in active_context]
 
             conversation_messages = _apply_window(
                 [
@@ -681,7 +636,7 @@ class RAGAssistant:
 
             return {
                 "messages": [response],
-                "context_index": {response.id: retrieved_docs},
+                "sources_index": {response.id: metadata_list},
             }
 
         def route_decision_edges(state: RAGAssistant.State):
@@ -868,20 +823,20 @@ class RAGAssistant:
         ):
             yield response
 
-    async def get_context_index(
+    async def get_sources_index(
         self, config: RunnableConfig
-    ) -> dict[str, list[Document]]:
+    ) -> dict[str, list[dict]]:
         """
-        Return the full per-turn context index from the graph state.
+        Return the full per-turn sources index from the graph state.
 
         Args:
             config (RunnableConfig): The configuration options for the request.
 
         Returns:
-            dict[str, list[Document]]: Mapping of AI message ID → retrieved documents.
+            dict[str, list[dict]]: Mapping of AI message ID → source metadata dicts.
         """
         last_state = (await self.graph.aget_state(config)).values
-        return last_state.get("context_index", {})
+        return last_state.get("sources_index", {})
 
     async def get_active_context(self, config: RunnableConfig) -> list[ContextDoc]:
         """
@@ -895,34 +850,28 @@ class RAGAssistant:
         last_state = (await self.graph.aget_state(config)).values
         return last_state.get("active_context", [])
 
-    async def get_context(
+    async def get_sources(
         self, config: RunnableConfig, message_id: str | None = None
-    ) -> list[Document]:
+    ) -> list[dict]:
         """
-        Get retrieved documents from the graph state.
+        Get source metadata dicts from the graph state.
 
         Args:
             config (RunnableConfig): The configuration options for the request.
-            message_id (str | None): When provided, returns only the documents
-                retrieved for that specific AI message. When omitted, returns the
-                deduplicated union across all conversation turns.
+            message_id (str | None): When provided, returns only the metadata for
+                that specific AI message. When omitted, returns the union across
+                all conversation turns (callers deduplicate by URL via set()).
 
         Returns:
-            list[Document]: The list of documents.
+            list[dict]: The list of source metadata dicts.
         """
-        context_index = await self.get_context_index(config)
+        sources_index = await self.get_sources_index(config)
         if message_id is not None:
-            return context_index.get(message_id, [])
-        # Union across all turns, deduplicated by document ID
-        seen_ids: set[str] = set()
-        all_docs: list[Document] = []
-        for docs in context_index.values():
-            for doc in docs:
-                key = doc.id or id(doc)
-                if key not in seen_ids:
-                    seen_ids.add(key)
-                    all_docs.append(doc)
-        return all_docs
+            return sources_index.get(message_id, [])
+        result: list[dict] = []
+        for meta_list in sources_index.values():
+            result.extend(meta_list)
+        return result
 
     async def get_last_message(self, config: RunnableConfig) -> AIMessage:
         """
@@ -1057,12 +1006,12 @@ class ChatSession:
             config["callbacks"] = [handler]
         response = await self.assistant.invoke(message, config=config)
         last_message = response["messages"][-1]
-        documents = response.get("context_index", {}).get(last_message.id, [])
+        metadata_list = response.get("sources_index", {}).get(last_message.id, [])
         sources = list(
             set(
-                doc.metadata.get("source_url", "")
-                for doc in documents
-                if doc.metadata.get("source_url")
+                m.get("source_url", "")
+                for m in metadata_list
+                if m.get("source_url")
             )
         )
         trace_id = minted_trace_id or (
@@ -1121,58 +1070,25 @@ class ChatSession:
         """Return all chat-visible messages for this session."""
         return await self.assistant.get_all_messages(self.graph_config)
 
-    async def get_contexts(self, message_id: str | None = None) -> list[Document]:
-        """
-        Return retrieved Documents for this session.
-
-        Args:
-            message_id (str | None): When provided, returns only the documents
-                retrieved for that specific AI message. When omitted, returns
-                the deduplicated union across all conversation turns.
-        """
-        return await self.assistant.get_context(
-            self.graph_config, message_id=message_id
-        )
-
-    async def get_sources_per_message(self) -> dict[str, list[AnyUrl]]:
-        """
-        Return a mapping of AI message ID → deduplicated source URLs for the
-        entire conversation. Reads the graph state once.
-
-        Returns:
-            dict[str, list[AnyUrl]]: Mapping of message ID → source URLs.
-        """
-        context_index = await self.assistant.get_context_index(self.graph_config)
-        return {
-            msg_id: list(
-                set(
-                    doc.metadata.get("source_url", "")
-                    for doc in docs
-                    if doc.metadata.get("source_url")
-                )
-            )
-            for msg_id, docs in context_index.items()
-        }
-
     async def get_sources(self, message_id: str | None = None) -> list[AnyUrl]:
         """
-        Get the sources of the documents retrieved for a conversation turn.
+        Get the source URLs retrieved for a conversation turn.
 
         Args:
             message_id (str | None): When provided, returns sources only for that
                 AI message. When omitted, returns the union across all turns.
 
         Returns:
-            list[AnyUrl]: The list of document sources.
+            list[AnyUrl]: The list of document source URLs.
         """
-        context = await self.assistant.get_context(
+        metadata_list = await self.assistant.get_sources(
             self.graph_config, message_id=message_id
         )
         return list(
             set(
-                doc.metadata.get("source_url", "")
-                for doc in context
-                if doc.metadata.get("source_url")
+                m.get("source_url", "")
+                for m in metadata_list
+                if m.get("source_url")
             )
         )
 

@@ -154,15 +154,8 @@ class ListResponse(BaseModel, Generic[T]):
 
 
 # ---------------------------------------------------------------------------
-# Retrieval observability models
+# Retrieval models
 # ---------------------------------------------------------------------------
-
-
-class ScoredDocument(BaseModel):
-    doc_id: str | None
-    page_content: str
-    metadata: dict
-    score: float
 
 
 class ContextDoc(BaseModel):
@@ -173,10 +166,3 @@ class ContextDoc(BaseModel):
     metadata: dict
     rrf_score: float
     turn: int  # monotonic retrieval turn index for LRU ordering (0-based)
-
-
-class RetrievalTrace(BaseModel):
-    query: str
-    dense_results: list[ScoredDocument]  # cosine similarity scores
-    sparse_results: list[ScoredDocument]  # BM25 scores (post min-filter)
-    fused_results: list[ScoredDocument]  # RRF scores (post top_k cap)

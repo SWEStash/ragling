@@ -165,9 +165,8 @@ async def list_conversation_items_endpoint(
         assistant=assistant, thread_id=str(conv.id), title=conv.title
     )
     raw_messages = await chat_session.get_all_messages()
-    sources_by_id = await chat_session.get_sources_per_message()
     items = [
-        _msg_to_item(msg, sources=sources_by_id.get(msg.id, []))
+        _msg_to_item(msg, sources=await chat_session.get_sources(message_id=msg.id))
         for msg in raw_messages
     ]
     first_id = items[0].id if items else None
