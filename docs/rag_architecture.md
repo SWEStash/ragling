@@ -261,11 +261,14 @@ or `MemorySaver` in tests.
 - `ask(message)` — full response; returns `(AIMessage, sources, trace_id)`
 - `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
 
-**Source attribution**: `context_index[ai_message.id]` → list of `Document` →
-deduplicated `metadata["source_url"]` URLs. `get_sources_per_message()` returns the full
-per-turn mapping for the entire conversation. Because `context_index` stores the full
-`active_context` snapshot (not just new docs), sources from earlier turns propagate
-forward and remain visible in the API response for follow-up answers.
+**Source attribution**: `sources_index[ai_message.id]` → list of metadata dicts →
+deduplicated URLs extracted via `_get_public_url()`, which prefers `metadata["cms_public_url"]`
+(the public CMS frontend URL, e.g. `https://example.org/contents/<source_id>`)
+over `metadata["source_url"]` (the raw source URL). `cms_public_url` is injected at indexing
+time from the `PUBLIC_CONTENT_BASE_URL` setting. When not set, `source_url` is used as
+fallback. Because `sources_index` stores the full `active_context` snapshot (not just new docs),
+sources from earlier turns propagate forward and remain visible in the API response for
+follow-up answers.
 
 ### Long-term memory
 

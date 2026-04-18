@@ -820,6 +820,12 @@ class IndexingService:
         if not sources:
             raise ValueError(f"No sources found for content {job.source_id}")
 
+        cms_public_url = (
+            f"{self.settings.PUBLIC_CONTENT_BASE_URL.rstrip('/')}/{job.source_id}"
+            if self.settings.PUBLIC_CONTENT_BASE_URL
+            else None
+        )
+
         # 2. Load all sources in parallel
         load_results = await asyncio.gather(
             *[_load_source(url, self.settings) for url in sources],
@@ -837,6 +843,7 @@ class IndexingService:
                 d.metadata.update(
                     {
                         "source_url": d.metadata.get("source_url", src_url),
+                        "cms_public_url": cms_public_url,
                         "documentId": cms_metadata["documentId"],
                         "source_type": job.source_type,
                         "title": title,

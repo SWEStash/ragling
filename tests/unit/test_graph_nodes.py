@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from rag_api.models.chat import ContextDoc, RouteDecision, RouterOutput

@@ -149,6 +149,11 @@ def _format_active_context(active_context: list[ContextDoc]) -> str:
     return "\n\n---\n\n".join(doc_parts)
 
 
+def _get_public_url(m: dict) -> str:
+    """Prefer cms_public_url over source_url for user-facing source exposure."""
+    return m.get("cms_public_url") or m.get("source_url", "")
+
+
 def _apply_window(messages: list, window: int) -> list:
     """Keep only the last *window* messages. 0 or negative = unlimited."""
     if window > 0 and len(messages) > window:
@@ -1008,11 +1013,7 @@ class ChatSession:
         last_message = response["messages"][-1]
         metadata_list = response.get("sources_index", {}).get(last_message.id, [])
         sources = list(
-            set(
-                m.get("source_url", "")
-                for m in metadata_list
-                if m.get("source_url")
-            )
+            {_get_public_url(m) for m in metadata_list if _get_public_url(m)}
         )
         trace_id = minted_trace_id or (
             self._langfuse_handler.last_trace_id if self._langfuse_handler else None
@@ -1085,11 +1086,7 @@ class ChatSession:
             self.graph_config, message_id=message_id
         )
         return list(
-            set(
-                m.get("source_url", "")
-                for m in metadata_list
-                if m.get("source_url")
-            )
+            {_get_public_url(m) for m in metadata_list if _get_public_url(m)}
         )
 
     async def get_active_context(self) -> list[Document]:

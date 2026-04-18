@@ -111,6 +111,10 @@ class Settings(BaseSettings):
     # CMS config
     CMS_URL: str
     CMS_API_TOKEN: str
+    # Public frontend base URL for CMS content pages (e.g. "https://example.org/contents").
+    # When set, the chat API returns <PUBLIC_CONTENT_BASE_URL>/<source_id> as the source URL
+    # instead of the raw source URL (PDF, YouTube, etc.).
+    PUBLIC_CONTENT_BASE_URL: Optional[str] = Field(None)
 
     # API PORT
     API_PORT: int = Field(8000)

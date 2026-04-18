@@ -409,7 +409,7 @@ class EvalCSVExporter:
 
 
 @pytest.fixture(scope="session")
-def eval_csv_exporter(eval_run_name) -> "EvalCSVExporter | None":
+def eval_csv_exporter(eval_run_name):
     """CSV export handle — yields ``None`` when ``EVAL_EXPORT_CSV`` is not set.
 
     Enable with:

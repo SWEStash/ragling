@@ -61,6 +61,7 @@ Edit `.env` with the real values:
 | `LANGFUSE_HOST` | Langfuse host (e.g. `https://cloud.langfuse.com`) |
 | `CMS_URL` | CMS base URL |
 | `CMS_API_TOKEN` | CMS API token |
+| `PUBLIC_CONTENT_BASE_URL` | _(optional)_ Public frontend base URL for CMS content pages (e.g. `https://example.org/contents`). When set, the chat API returns `<PUBLIC_CONTENT_BASE_URL>/<source_id>` as the source URL instead of the raw source URL. Requires re-indexing existing content. |
 | `POSTGRES_HOST` | PostgreSQL host (e.g. `localhost`) |
 | `POSTGRES_PORT` | PostgreSQL port (e.g. `5432`) |
 | `POSTGRES_USER` | PostgreSQL user |
