@@ -112,15 +112,14 @@ class SanitizingChatModel(BaseChatModel):
 _MANIFEST_PATH = (
     Path(__file__).parents[2] / "tests" / "fixtures" / "eval_db_manifest.json"
 )
-_SILVER_PATH = (
-    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_dataset_silver.json"
-)
-_MULTITURN_PATH = (
-    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_multiturn_dataset.json"
+_FIXTURES_DIR = Path(__file__).parents[2] / "tests" / "fixtures"
+_SILVER_PATH = _FIXTURES_DIR / os.getenv("EVAL_DATASET_FILE", "eval_dataset_silver.json")
+_MULTITURN_PATH = _FIXTURES_DIR / os.getenv(
+    "EVAL_MT_DATASET_FILE", "eval_multiturn_dataset.json"
 )
 _EVAL_CACHE_DIR = Path(__file__).parents[2] / "tests" / "fixtures" / "eval_cache"
-_MT_CACHE_FILE = _EVAL_CACHE_DIR / "mt_responses.json"
-_ST_CACHE_FILE = _EVAL_CACHE_DIR / "single_turn_responses.json"
+_MT_CACHE_FILE = _EVAL_CACHE_DIR / os.getenv("EVAL_MT_CACHE_FILE", "mt_responses.json")
+_ST_CACHE_FILE = _EVAL_CACHE_DIR / os.getenv("EVAL_CACHE_FILE", "single_turn_responses.json")
 
 
 # ---------------------------------------------------------------------------
@@ -712,18 +711,22 @@ def eval_assistant(
 
 @pytest.fixture(scope="session")
 def eval_dataset() -> list[dict]:
-    """Load the silver Q&A pairs from tests/fixtures/eval_dataset_silver.json."""
+    """Load Q&A pairs from the configured dataset file (default: eval_dataset_silver.json).
+
+    Override with EVAL_DATASET_FILE env var, e.g.:
+        EVAL_DATASET_FILE=eval_dataset_user_content.json make run-eval
+    """
+    dataset_name = _SILVER_PATH.name
     if not _SILVER_PATH.exists():
         pytest.skip(
-            "Silver dataset not found. Run: make generate-eval-data\n"
+            f"Dataset not found: {dataset_name}. "
+            "Run: make generate-eval-data (or make generate-user-content-eval-data)\n"
             "  (requires real AI credentials)"
         )
     data = json.loads(_SILVER_PATH.read_text(encoding="utf-8"))
     pairs = data.get("pairs", [])
     if not pairs:
-        pytest.skip(
-            "eval_dataset_silver.json is empty — re-run 'make generate-eval-data'"
-        )
+        pytest.skip(f"{dataset_name} is empty — re-run the generate target")
     return pairs
 
 

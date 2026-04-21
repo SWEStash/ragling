@@ -1,4 +1,4 @@
-.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e
+.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full
 
 generate-samples:
 	uv run python tests/samples/generate.py
@@ -43,3 +43,48 @@ seed-e2e-db-clean:
 
 run-e2e:
 	uv run pytest -m e2e -v
+
+# User content eval — your own documents (requires tests/fixtures/user_content/*.pdf)
+seed-user-content-eval-db:
+	uv run python scripts/seed_user_content_eval.py
+
+seed-user-content-eval-db-clean:
+	uv run python scripts/seed_user_content_eval.py --clean
+
+generate-user-content-eval-data:
+	uv run python scripts/generate_user_content_dataset.py
+
+generate-user-content-eval-data-rebuild:
+	uv run python scripts/generate_user_content_dataset.py --rebuild-kg
+
+run-user-content-eval:
+	EVAL_DATASET_FILE=eval_dataset_user_content.json \
+	EVAL_CACHE_FILE=user_content_responses.json \
+	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
+	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
+	uv run pytest -m evaluation -v --log-cli-level=INFO
+
+run-user-content-eval-csv:
+	EVAL_DATASET_FILE=eval_dataset_user_content.json \
+	EVAL_CACHE_FILE=user_content_responses.json \
+	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
+	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
+	EVAL_EXPORT_CSV=1 \
+	uv run pytest -m evaluation -v --log-cli-level=INFO
+
+run-user-content-eval-langfuse:
+	EVAL_DATASET_FILE=eval_dataset_user_content.json \
+	EVAL_CACHE_FILE=user_content_responses.json \
+	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
+	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
+	EVAL_LANGFUSE=1 \
+	uv run pytest -m evaluation -v --log-cli-level=INFO
+
+run-user-content-eval-csv-langfuse:
+	EVAL_DATASET_FILE=eval_dataset_user_content.json \
+	EVAL_CACHE_FILE=user_content_responses.json \
+	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
+	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
+	EVAL_EXPORT_CSV=1 \
+	EVAL_LANGFUSE=1 \
+	uv run pytest -m evaluation -v --log-cli-level=INFO

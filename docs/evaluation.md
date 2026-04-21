@@ -10,11 +10,12 @@ The evaluation system has two complementary parts:
 
 **A. Deterministic test data** — `tests/fixtures/sample_documents.py` provides 25 pre-computed Spanish-language documents with SHA256-based embeddings (no API calls). Used by unit and integration tests via savepoint rollback. This part is already in place and requires no further setup.
 
-**B. Evaluation dataset lifecycle** — a three-tier approach for measuring RAG quality:
+**B. Evaluation dataset lifecycle** — a four-tier approach for measuring RAG quality:
 
 | Tier | Dataset | Location | Purpose |
 |---|---|---|---|
-| 1 | Silver (synthetic) | `tests/fixtures/eval_dataset_silver.json` | Automated Ragas quality gates |
+| 1 | Silver (synthetic) | `tests/fixtures/eval_dataset_silver.json` | Automated Ragas quality gates on synthetic corpus |
+| 1b | User content | `tests/fixtures/eval_dataset_user_content.json` | Ragas quality gates on your own documents |
 | 2 | Golden (curated) | Langfuse dataset `rag-eval-golden` | Human-reviewed regression baseline |
 | 3 | Production-derived | Langfuse traces with negative feedback | Continuous improvement signal |
 
@@ -54,14 +55,18 @@ Each environment (development, production) has a single database; there are no `
 
 ```
 scripts/
-  generate_eval_dataset.py         # Ragas TestsetGenerator
-  generate_multiturn_dataset.py    # Multi-turn dialogue generator
-  seed_eval_database.py            # seeds "rag_eval" via real pipeline
-  upload_eval_dataset_to_langfuse.py  # upload golden dataset
-  review_low_scoring_traces.py     # weekly production feedback loop
+  generate_eval_dataset.py              # Ragas TestsetGenerator (synthetic)
+  generate_multiturn_dataset.py         # Multi-turn dialogue generator
+  seed_eval_database.py                 # seeds "rag_eval" via real pipeline
+  seed_user_content_eval.py             # seeds "rag_eval" with your own documents
+  generate_user_content_dataset.py      # CSV import + Ragas from your own documents
+  upload_eval_dataset_to_langfuse.py    # upload golden dataset
+  review_low_scoring_traces.py          # weekly production feedback loop
 
 tests/evaluation/
   conftest.py                      # Session fixtures (reads seeded DB, no seeding)
+                                   # EVAL_DATASET_FILE env var selects dataset file
+                                   # EVAL_CACHE_FILE env var selects cache file
   test_ragas_metrics.py            # Single-turn Ragas quality gate tests
   test_multiturn_metrics.py        # Multi-turn conversation quality gate tests
                                    # (both files run together via `make run-eval`)
@@ -70,6 +75,8 @@ tests/fixtures/
   eval_dataset_silver.json         # Generated — commit after reviewing
   eval_multiturn_dataset.json      # Generated — commit after reviewing
   eval_db_manifest.json            # Generated — commit after seeding
+  eval_dataset_user_content.json   # Generated — commit after reviewing (user content)
+  user_content/                    # Your own documents (gitignored — copy manually)
 
 Makefile                           # Convenience targets
 ```
@@ -153,6 +160,46 @@ make eval-prepare
 Saves to `tests/fixtures/eval_multiturn_dataset.json`.
 
 **After generation:** review both files, edit `reference` answers if needed, then commit them.
+
+### Step 2b — User content eval (your own documents)
+
+An independent eval track using real documents provided by the user instead of synthetic samples. Both tracks write to the same `rag_eval` pgvector collection and reuse all eval tests — only the dataset file and response cache differ.
+
+**Prerequisites:** copy the user documents into `tests/fixtures/user_content/` (gitignored — they are too large to commit):
+
+```bash
+cd my-documents/
+cp * tests/fixtures/user_content/
+```
+
+**Seed + generate + run:**
+
+```bash
+make seed-user-content-eval-db          # index your own documents into rag_eval (~$0.05)
+make generate-user-content-eval-data    # build dataset: CSV pairs + ~30 Ragas pairs (~$1)
+make run-user-content-eval              # run all 5 Ragas metrics
+```
+
+The dataset generation is two-phase:
+- **Phase A**: imports the manually curated Q&A pairs from `questions.csv` as `type: manual_curated`
+- **Phase B**: extracts text from each PDF and runs Ragas `TestsetGenerator` to supplement with ~30 generated pairs
+
+To clean and re-seed only the user content sources (without touching the synthetic corpus):
+
+```bash
+make seed-user-content-eval-db-clean
+```
+
+The three `run-user-content-eval*` variants match their silver counterparts:
+
+| Target | What it does |
+|---|---|
+| `run-user-content-eval` | Default run |
+| `run-user-content-eval-csv` | Export metrics to `reports/` CSV |
+| `run-user-content-eval-langfuse` | Log scores to Langfuse |
+| `run-user-content-eval-csv-langfuse` | Export metrics to `reports/` CSV and log scores to Langfuse |
+
+Response cache is stored separately (`eval_cache/user_content_responses.json`) so it does not interfere with the silver eval cache.
 
 ### Step 3 — Run quality gate tests
 

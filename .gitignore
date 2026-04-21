@@ -1,6 +1,9 @@
 # Evaluation response cache (generated, potentially large)
 tests/fixtures/eval_cache/
 
+# User-provided PDFs for eval (too large for git, user documents)
+tests/fixtures/user_content/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
