@@ -713,3 +713,114 @@ class TestActiveContextPool:
         assert len(doc_ids) == len(set(doc_ids)), (
             "Duplicate doc_ids found in active_context"
         )
+
+
+# ---------------------------------------------------------------------------
+# 9. TestDetectedLanguage
+# ---------------------------------------------------------------------------
+
+
+class TestDetectedLanguage:
+    """Tests that detected_language is set and propagated correctly through the graph."""
+
+    def test_router_output_default_language_is_spanish(self):
+        """RouterOutput.detected_language defaults to 'es' when not explicitly set."""
+        output = RouterOutput(
+            decision=RouteDecision.CASUAL,
+            reasoning="small talk",
+        )
+        assert output.detected_language == "es"
+
+    def test_router_output_accepts_english(self):
+        """RouterOutput accepts 'en' as detected_language."""
+        output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="knowledge query",
+            retrieval_query="decision trees",
+            detected_language="en",
+        )
+        assert output.detected_language == "en"
+
+    async def test_detected_language_in_state_after_casual(
+        self, rag_assistant, mock_router_model
+    ):
+        """Casual path: detected_language is present in final state."""
+        router_output = RouterOutput(
+            decision=RouteDecision.CASUAL,
+            reasoning="greeting",
+            detected_language="es",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
+        mock_router_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Hello!", id=f"msg-{uuid4()}")
+        )
+        config = {"configurable": {"thread_id": "lang-casual-es-1"}}
+
+        result = await rag_assistant.invoke("Hello", config=config)
+
+        assert result.get("detected_language") == "es"
+
+    async def test_detected_language_english_in_state_after_retrieve(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
+        """RETRIEVE path with English query: detected_language='en' is in final state."""
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query="decision trees depth",
+            detected_language="en",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(
+                content="Here are the documents.", id=f"msg-{uuid4()}"
+            )
+        )
+        config = {"configurable": {"thread_id": "lang-retrieve-en-1"}}
+
+        result = await rag_assistant.invoke(
+            "What decision trees exist?", config=config
+        )
+
+        assert result.get("detected_language") == "en"
+
+    async def test_detected_language_persists_across_turns(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
+        """detected_language from the last router call is preserved in state across turns."""
+        config = {"configurable": {"thread_id": "lang-persist-1"}}
+
+        # Turn 1 — Spanish
+        router_es = RouterOutput(
+            decision=RouteDecision.CASUAL,
+            reasoning="greeting",
+            detected_language="es",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_es
+        )
+        mock_router_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Hello", id=f"msg-{uuid4()}")
+        )
+        await rag_assistant.invoke("Hello", config=config)
+
+        # Turn 2 — English
+        router_en = RouterOutput(
+            decision=RouteDecision.CASUAL,
+            reasoning="greeting",
+            detected_language="en",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_en
+        )
+        mock_router_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Hello", id=f"msg-{uuid4()}")
+        )
+        result = await rag_assistant.invoke("Hello", config=config)
+
+        # Last turn sets detected_language to "en" (reducer: _last_value)
+        assert result.get("detected_language") == "en"

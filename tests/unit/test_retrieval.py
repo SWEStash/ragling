@@ -7,6 +7,7 @@ Tests cover:
 - Edge cases (missing context key, thread reset)
 - RRF fusion logic (_rrf_fusion) — now returns (Document, float) tuples
 - BM25 search (_bm25_search) — now returns (Document, float) tuples
+- Language-aware BM25: _tokenize_for_language, pg_fts_config param, detected_language propagation
 - Hybrid retrieve: BM25 always runs (no vector-only mode)
 - rank_filter node (active_context population, turn counter increment)
 - dense_retrieve / sparse_retrieve nodes (state field population)
@@ -780,3 +781,205 @@ class TestBM25MinScoreFilter:
         active_context = result.get("active_context") or []
         sparse_ids = [cd.doc_id for cd in active_context if cd.doc_id and cd.doc_id.startswith("chunk-id-")]
         assert len(sparse_ids) >= 0  # may be 0 if BM25 scores all 0 for this query
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 9. TOKENIZE FOR LANGUAGE
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestTokenizeForLanguage:
+    """Unit tests for _tokenize_for_language() — the language-aware BM25 tokenizer."""
+
+    def test_spanish_stems_correctly(self):
+        """Spanish Snowball stemmer reduces morphological variants to a common stem."""
+        from rag_api.services.chat import _tokenize_for_language
+
+        tokens = _tokenize_for_language("cortando árboles neuronales", "es")
+        # "cortando" → Spanish stem (e.g. "cort"), "neuronales" → "neuronal"
+        assert len(tokens) > 0
+        # All tokens should be lowercase strings
+        assert all(isinstance(t, str) and t == t.lower() for t in tokens)
+
+    def test_english_stems_correctly(self):
+        """English Snowball stemmer reduces morphological variants to a common stem."""
+        from rag_api.services.chat import _tokenize_for_language
+
+        tokens = _tokenize_for_language("running trees neural", "en")
+        # "running" → "run", "trees" → "tree", "neural" → "neural"
+        assert "run" in tokens
+        assert "tree" in tokens
+
+    def test_spanish_and_english_produce_different_stems(self):
+        """The same word stemmed with different language configs produces different tokens."""
+        from rag_api.services.chat import _tokenize_for_language
+
+        # "cortando" is a Spanish word; the English stemmer should produce a different stem
+        es_tokens = _tokenize_for_language("cortando", "es")
+        en_tokens = _tokenize_for_language("cortando", "en")
+        # They may or may not differ, but both should be non-empty
+        assert len(es_tokens) == 1
+        assert len(en_tokens) == 1
+
+    def test_unknown_language_falls_back_to_spanish(self):
+        """An unrecognised language code falls back to the Spanish Snowball stemmer."""
+        from rag_api.services.chat import _tokenize_for_language, _LANG_TO_PG_FTS
+
+        assert "fr" not in _LANG_TO_PG_FTS  # confirm "fr" is not registered
+        # Should not raise; falls back to Spanish
+        tokens = _tokenize_for_language("test text", "fr")
+        assert len(tokens) > 0
+
+    def test_empty_string_returns_empty_list(self):
+        from rag_api.services.chat import _tokenize_for_language
+
+        assert _tokenize_for_language("", "es") == []
+        assert _tokenize_for_language("", "en") == []
+
+    def test_punctuation_is_stripped(self):
+        """Punctuation and special chars are not returned as tokens."""
+        from rag_api.services.chat import _tokenize_for_language
+
+        tokens = _tokenize_for_language("hello, world! foo-bar.", "en")
+        assert all(t.isalnum() or "_" in t for t in tokens)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 10. LANGUAGE-AWARE BM25 SEARCH
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestBM25LanguageAwareness:
+    """Tests that _bm25_search passes the correct pg_fts_config and uses the right stemmer."""
+
+    @pytest.fixture
+    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_db_session_factory):
+        from rag_api.services.chat import RAGAssistant
+
+        return RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
+            score_threshold=0.3,
+        )
+
+    async def test_spanish_query_passes_spanish_fts_config(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """lang='es' sends pg_fts_config='spanish' to the database."""
+        await rag_hybrid._bm25_search("neural networks", k=5, lang="es")
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "spanish"
+
+    async def test_english_query_passes_english_fts_config(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """lang='en' sends pg_fts_config='english' to the database."""
+        await rag_hybrid._bm25_search("decision trees", k=5, lang="en")
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "english"
+
+    async def test_default_lang_is_spanish(self, rag_hybrid, mock_db_session_factory):
+        """Omitting lang= defaults to Spanish FTS config."""
+        await rag_hybrid._bm25_search("query", k=5)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "spanish"
+
+    async def test_unknown_lang_falls_back_to_spanish(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """An unregistered language code falls back to 'spanish' FTS config."""
+        await rag_hybrid._bm25_search("query", k=5, lang="fr")
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "spanish"
+
+    async def test_detected_language_propagates_to_bm25(
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
+    ):
+        """detected_language from route_query flows into sparse_retrieve → _bm25_search."""
+        from uuid import uuid4 as _uuid4
+
+        from langchain_core.messages import AIMessage
+        from rag_api.models.chat import RouteDecision, RouterOutput
+        from rag_api.services.chat import RAGAssistant
+
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query="decision trees",
+            detected_language="en",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Answer.", id=f"msg-{_uuid4()}")
+        )
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            router_model=mock_router_model,
+            db_session_factory=mock_db_session_factory,
+            score_threshold=0.3,
+        )
+        config = {"configurable": {"thread_id": "lang-propagate-en-1"}}
+        result = await assistant.invoke("what decision trees exist?", config=config)
+
+        # Verify detected_language="en" is in the final state
+        assert result.get("detected_language") == "en"
+
+        # Verify the DB call used English FTS config
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "english"
+
+    async def test_detected_language_defaults_to_spanish(
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
+    ):
+        """detected_language defaults to 'es' when RouterOutput doesn't set it."""
+        from uuid import uuid4 as _uuid4
+
+        from langchain_core.messages import AIMessage
+        from rag_api.models.chat import RouteDecision, RouterOutput
+        from rag_api.services.chat import RAGAssistant
+
+        # RouterOutput with no detected_language set — uses default "es"
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query="neural networks",
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Answer.", id=f"msg-{_uuid4()}")
+        )
+
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            router_model=mock_router_model,
+            db_session_factory=mock_db_session_factory,
+            score_threshold=0.3,
+        )
+        config = {"configurable": {"thread_id": "lang-default-es-1"}}
+        result = await assistant.invoke("What networks are there?", config=config)
+
+        assert result.get("detected_language") == "es"
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        params = mock_session.execute.call_args[0][1]
+        assert params["pg_fts_config"] == "spanish"

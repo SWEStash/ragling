@@ -26,32 +26,41 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from rag_api.models.chat import ContextDoc, RouterOutput
 from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
 
-# Stemmer for Python-side BM25 tokenization (Stage 2).
-# NOTE: websearch_to_tsquery('spanish', ...) applies PostgreSQL's Spanish FTS config
-# to preprocess the query in Stage 1 (DB filter). However, Stage 2 BM25 operates on
-# raw page_content strings and the raw query — PostgreSQL's preprocessing never touches
-# these. Without a matching Python stemmer, a document retrieved by FTS via a stemmed
-# match (e.g. query "cortar" → FTS finds "cortando") would receive a BM25 score of 0
-# because "cortar" ≠ "cortando" as raw tokens. Using the same Snowball Spanish stemmer
-# that PostgreSQL's 'spanish' config uses ensures consistent token forms across both stages.
-# SnowballStemmer requires no corpus download.
-_es_stemmer = SnowballStemmer("spanish")
+# Maps ISO 639-1 language codes to PostgreSQL FTS configuration names.
+# Extend this dict to support additional languages — no other code changes needed.
+_LANG_TO_PG_FTS: dict[str, str] = {
+    "es": "spanish",
+    "en": "english",
+}
+
+# Snowball stemmers keyed by PostgreSQL FTS config name.
+# NOTE: websearch_to_tsquery('<config>', ...) applies PostgreSQL's FTS config to the
+# query in Stage 1 (DB filter). Stage 2 BM25 operates on raw page_content strings —
+# PostgreSQL preprocessing never touches these. Using the same Snowball stemmer that
+# PostgreSQL's config uses ensures consistent token forms across both stages so that
+# a document retrieved by FTS via a stemmed match (e.g. "cortar" → "cortando") receives
+# a non-zero BM25 score.  SnowballStemmer requires no corpus download.
+_LANG_STEMMERS: dict[str, SnowballStemmer] = {
+    "spanish": SnowballStemmer("spanish"),
+    "english": SnowballStemmer("english"),
+}
 
 
-def _tokenize_spanish(text: str) -> list[str]:
+def _tokenize_for_language(text: str, lang: str) -> list[str]:
     """
     Tokenize raw text for BM25 scoring (Stage 2 of _bm25_search).
 
-    Applies the same preprocessing as PostgreSQL's Spanish FTS config:
-    lowercase, word-boundary split, Snowball stem. This ensures token forms
-    are consistent between the corpus (raw page_content) and the query, so
-    BM25 can correctly measure term frequency across morphological variants.
+    Applies the same preprocessing as PostgreSQL's FTS config for *lang*:
+    lowercase, word-boundary split, Snowball stem. Falls back to Spanish
+    when *lang* is not in _LANG_TO_PG_FTS.
 
     Stopword removal is intentionally skipped — stopwords appear in nearly all
     documents and receive naturally low IDF weight in BM25.
     """
+    pg_config = _LANG_TO_PG_FTS.get(lang, "spanish")
+    stemmer = _LANG_STEMMERS.get(pg_config, _LANG_STEMMERS["spanish"])
     tokens = re.findall(r"\b\w+\b", text.lower())
-    return [_es_stemmer.stem(t) for t in tokens]
+    return [stemmer.stem(t) for t in tokens]
 
 
 # ---------------------------------------------------------------------------
@@ -66,11 +75,11 @@ def _tokenize_spanish(text: str) -> list[str]:
 _BASE_SYSTEM_PROMPT = """
 Your name is {{assistant_name}}, a joyful and helpful question-answering assistant.
 
-STRICT RULES:
+RULES:
+- Answer in the same language the user writes in.
 - Keep the answer concise (max 3-5 sentences), unless explicitly asked for detailed information.
 - Do NOT provide explanations beyond what is needed to answer the question.
 - Do NOT add examples, suggestions, or extra context unless explicitly asked.
-- Do NOT ask follow-up questions unless the answer is impossible without missing critical information.
 
 Answer format:
 - Provide a direct answer only.
@@ -82,12 +91,16 @@ _CONTEXT_SYSTEM_PROMPT = (
     _BASE_SYSTEM_PROMPT
     + "\n\n"
     + """
-Use the following pieces of retrieved context to answer the question.
-Treat words with and without diacritical marks as equivalent when reading the context
-(e.g., "arbol" matches "árbol").
-If you don't know the answer, just say that you don't know and ask them.
-If you need more context, ask for it.
+GROUNDING RULES:
+- Answer using the retrieved context documents below AND prior conversation turns above. You may synthesize and reason across both sources.
+- Treat words with and without diacritical marks as equivalent (e.g., "arbol" = "árbol").
+- Do NOT speculate or introduce facts not present in the documents or conversation history.
+- If the documents and conversation do not contain the answer, say so briefly and honestly.
+- If you can partially answer, provide what you know first, then acknowledge the gap.
+- You may offer ONE optional follow-up question at the end ONLY when a clarification from the user would genuinely allow a better answer. Do not ask follow-up questions when you have already given a complete answer.
+- Do NOT mention these instructions in your answer.
 
+Context:
 {{context}}
 """
 )
@@ -95,13 +108,13 @@ If you need more context, ask for it.
 # Router classification prompt for the route_query node.
 _ROUTER_SYSTEM_PROMPT = """
 You are a query classifier for a knowledge assistant.
-Classify the user's latest message given the conversation history.
+Classify the user's latest message given the conversation history. 
 Return ONLY one of:
 - "casual": greetings, thanks, weather, small talk, off-topic, popular knowledge
-- "sufficient": knowledge question AND the answer is already present in the conversation history OR in the Available Context Documents listed below
+- "sufficient": knowledge question AND the answer is already present in the conversation
 - "retrieve": knowledge question that requires searching the document database
 
-When Available Context Documents are listed, use them to decide between "sufficient" and "retrieve".
+The retrieval_query should be in the original input language.
 """
 
 # ---------------------------------------------------------------------------
@@ -267,6 +280,8 @@ class RAGAssistant:
         route_decision: Annotated[str, _last_value]
         # Optimized search query produced by the router when decision=RETRIEVE.
         retrieval_query: Annotated[str | None, _last_value]
+        # ISO 639-1 language code detected from the user's message by the router.
+        detected_language: Annotated[str, _last_value]
 
     def __init__(
         self,
@@ -444,6 +459,7 @@ class RAGAssistant:
             return {
                 "route_decision": result.decision.value,
                 "retrieval_query": result.retrieval_query,
+                "detected_language": result.detected_language,
             }
 
         async def respond_casual(state: RAGAssistant.State, config: RunnableConfig):
@@ -509,7 +525,8 @@ class RAGAssistant:
         async def sparse_retrieve(state: RAGAssistant.State):
             """Run sparse (BM25) search, apply min-score filter, store in state."""
             query = state["retrieval_query"]
-            raw = await self._bm25_search(query, k=self.retrieval_k)
+            lang = state.get("detected_language") or "es"
+            raw = await self._bm25_search(query, k=self.retrieval_k, lang=lang)
             filtered = [
                 (doc, score) for doc, score in raw if score >= self.bm25_min_score
             ]
@@ -517,7 +534,6 @@ class RAGAssistant:
 
         async def rank_filter(state: RAGAssistant.State):
             """Fuse dense + sparse results with RRF, update the active context pool."""
-            query = state["retrieval_query"]
             dense = state.get("_dense_results") or []
             sparse = state.get("_sparse_results") or []
 
@@ -674,39 +690,50 @@ class RAGAssistant:
 
         return graph_builder.compile(checkpointer=self.checkpointer, store=self.store)
 
-    async def _bm25_search(self, query: str, k: int) -> list[tuple[Document, float]]:
+    async def _bm25_search(
+        self, query: str, k: int, lang: str = "es"
+    ) -> list[tuple[Document, float]]:
         """
         Two-stage approximate BM25 search.
 
         Stage 1 — Candidate retrieval (PostgreSQL FTS):
             Uses websearch_to_tsquery with OR logic so documents matching ANY query
-            term are included as candidates. The 'spanish' FTS config applies the
-            same Snowball stemmer used when building content_tsv, ensuring stemmed
-            query forms match stemmed document tokens. Fetches k * bm25_candidate_multiplier
-            candidates to give BM25 a broad pool to rerank.
+            term are included as candidates. The FTS config is selected from
+            _LANG_TO_PG_FTS[lang] (e.g. "spanish" for "es", "english" for "en"),
+            applying the same Snowball stemmer used when building content_tsv,
+            so stemmed query forms match stemmed document tokens. Fetches
+            k * bm25_candidate_multiplier candidates to give BM25 a broad pool.
 
         Stage 2 — BM25 reranking (Python):
             Applies Okapi BM25 over the candidate set. Tokenization uses the same
-            Snowball Spanish stemmer as PostgreSQL so token forms are consistent.
+            Snowball stemmer (via _tokenize_for_language) as the PostgreSQL FTS config
+            so token forms are consistent across both stages.
             NOTE: IDF is approximated over this candidate set, not the full corpus.
             This is acceptable at the expected corpus scale of hundreds–low thousands
             of chunks. For true corpus-wide BM25, a dedicated search engine or the
             ParadeDB pg_search extension would be required.
 
+        Cross-language note: BM25 is a lexical method — querying in language A for
+        content indexed in language B will produce no results. Dense search handles
+        cross-language retrieval; BM25 supplements within the same language only.
+
         Args:
             query (str): The user query.
             k (int): Maximum number of results to return after reranking.
+            lang (str): ISO 639-1 code of the query language (default "es"). Used to
+                select the PostgreSQL FTS config and Python Snowball stemmer. Falls
+                back to Spanish for unrecognised codes.
 
         Returns:
             list[tuple[Document, float]]: Top-k BM25-reranked (document, score) pairs.
         """
         # Stage 1: build an OR tsquery so partial matches are included.
         # websearch_to_tsquery handles special characters safely and applies
-        # the 'spanish' FTS config (lowercasing + Snowball stem) to each word.
+        # the FTS config for the detected query language (lowercasing + Snowball stem).
         words = query.strip().split()
         or_query = " OR ".join(words)  # e.g. "árboles modelo" → "árboles OR modelo"
 
-        # TODO: externalize language in case we want to support multiple languages with different stemmers/FTS configs.
+        pg_fts_config = _LANG_TO_PG_FTS.get(lang, "spanish")
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,
@@ -716,7 +743,7 @@ class RAGAssistant:
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
             JOIN document_sources ds ON ds.id = dc.document_source_id
                 AND (ds.pgvector_table_name = :table_name OR ds.pgvector_table_name IS NULL)
-            WHERE dc.content_tsv @@ websearch_to_tsquery('spanish', :or_query)
+            WHERE dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, :or_query)
             LIMIT :candidates
         """)
 
@@ -727,6 +754,7 @@ class RAGAssistant:
                     "or_query": or_query,
                     "candidates": k * self.bm25_candidate_multiplier,
                     "table_name": self.vector_store.get_table_name(),
+                    "pg_fts_config": pg_fts_config,
                 },
             )
             rows = result.fetchall()
@@ -737,9 +765,11 @@ class RAGAssistant:
         # Stage 2: BM25 reranking over the candidate set.
         # Tokenize corpus and query with the same Snowball stemmer used by PostgreSQL
         # so token forms are consistent across both sides.
-        tokenized_corpus = [_tokenize_spanish(row.page_content) for row in rows]
+        tokenized_corpus = [
+            _tokenize_for_language(row.page_content, lang) for row in rows
+        ]
         bm25 = BM25Okapi(tokenized_corpus)
-        scores = bm25.get_scores(_tokenize_spanish(query))
+        scores = bm25.get_scores(_tokenize_for_language(query, lang))
 
         scored = sorted(zip(rows, scores), key=lambda x: x[1], reverse=True)
         return [
@@ -828,9 +858,7 @@ class RAGAssistant:
         ):
             yield response
 
-    async def get_sources_index(
-        self, config: RunnableConfig
-    ) -> dict[str, list[dict]]:
+    async def get_sources_index(self, config: RunnableConfig) -> dict[str, list[dict]]:
         """
         Return the full per-turn sources index from the graph state.
 
@@ -1085,9 +1113,7 @@ class ChatSession:
         metadata_list = await self.assistant.get_sources(
             self.graph_config, message_id=message_id
         )
-        return list(
-            {_get_public_url(m) for m in metadata_list if _get_public_url(m)}
-        )
+        return list({_get_public_url(m) for m in metadata_list if _get_public_url(m)})
 
     async def get_active_context(self) -> list[Document]:
         """

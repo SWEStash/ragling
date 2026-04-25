@@ -24,6 +24,10 @@ class RouterOutput(BaseModel):
     retrieval_query: str | None = Field(
         default=None, description="Optimized search query when decision=RETRIEVE."
     )
+    detected_language: str = Field(
+        default="es",
+        description="ISO 639-1 code of the language the user wrote in (e.g. 'es', 'en').",
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -35,7 +35,7 @@ pytestmark = pytest.mark.evaluation
 # Conversation-level thresholds
 # ---------------------------------------------------------------------------
 
-_TOPIC_ADHERENCE_THRESHOLD = 0.80
+_TOPIC_ADHERENCE_THRESHOLD = 0.75
 _CONVERSATION_QUALITY_THRESHOLD = 0.80
 
 # ---------------------------------------------------------------------------

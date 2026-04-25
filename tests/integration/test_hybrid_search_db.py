@@ -359,3 +359,221 @@ class TestHybridSearchRealDB:
         assert "optimizador" in top_doc.page_content.lower() or any(
             "optimizadores" in r[0].metadata.get("source_url", "") for r in results
         ), f"Expected optimizadores document, got: {[r[0].page_content[:50] for r in results]}"
+
+
+# ---------------------------------------------------------------------------
+# 3. TestBM25EnglishLanguage
+# ---------------------------------------------------------------------------
+
+# English content seeded for the multi-language tests below.
+_ENGLISH_DOC_CONTENT = (
+    "Random forests average many decision trees grown on bootstrap samples. "
+    "Averaging noisy learners lowers variance without raising bias much."
+)
+_ENGLISH_DOC_ID = "00000000-0000-0000-0000-e09b25000001"
+_ENGLISH_SEARCH_QUERY = "forests averaging variance"
+# "averaging" → English Snowball: "averaging"; Spanish Snowball: "averaging".
+# This stem mismatch guarantees the Spanish tsquery won't match the English-indexed tsvector.
+_ENGLISH_SPANISH_MISMATCH_QUERY = "averaging"
+
+
+@pytest.fixture
+async def english_seeded(
+    pg_async_engine,
+    pg_engine_v2,
+    mock_embedding_model,
+    create_custom_schema,
+):
+    """
+    Seed one English document into rag_int_test (pgvector) and document_chunks
+    (with to_tsvector('english', ...)) to test language-aware BM25 retrieval.
+
+    Uses the same teardown pattern as hybrid_seeded: committed data deleted in teardown.
+    """
+    from langchain_core.documents import Document
+    from langchain_postgres import PGVectorStore
+    from sqlalchemy import delete, select
+
+    from rag_api.models.db import DocumentChunk, DocumentSource, EmbeddingModel
+
+    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+
+    # Pre-cleanup: guard against orphans from a prior failed run
+    async with factory() as session:
+        async with session.begin():
+            orphan_result = await session.execute(
+                select(DocumentSource).where(
+                    DocumentSource.source_type == "contents",
+                    DocumentSource.source_id == "test-eng-bm25-src",
+                    DocumentSource.language == "en",
+                )
+            )
+            orphan_src = orphan_result.scalar_one_or_none()
+            if orphan_src is not None:
+                await session.execute(
+                    delete(DocumentChunk).where(
+                        DocumentChunk.document_source_id == orphan_src.id
+                    )
+                )
+                await session.execute(
+                    delete(DocumentSource).where(DocumentSource.id == orphan_src.id)
+                )
+            await session.execute(
+                text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
+                {"id": _ENGLISH_DOC_ID},
+            )
+
+    vector_store = await PGVectorStore.create(
+        pg_engine_v2, mock_embedding_model, "rag_int_test"
+    )
+
+    # Add the English document to the vector store
+    english_doc = Document(
+        page_content=_ENGLISH_DOC_CONTENT,
+        metadata={"source_url": "https://example.org/en/trees", "language": "en"},
+    )
+    await vector_store.aadd_documents([english_doc], ids=[_ENGLISH_DOC_ID])
+
+    doc_source_id = None
+    embedding_model_id = None
+    inserted_embedding_model = False
+
+    async with factory() as session:
+        async with session.begin():
+            result = await session.execute(
+                select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
+            )
+            model = result.scalar_one_or_none()
+            if model is None:
+                model = EmbeddingModel(
+                    provider="test",
+                    model_name="test-embedding-3-small",
+                    dimensions=1536,
+                    is_active=True,
+                )
+                session.add(model)
+                await session.flush()
+                inserted_embedding_model = True
+            embedding_model_id = model.id
+
+            doc_source = DocumentSource(
+                source_type="contents",
+                source_id="test-eng-bm25-src",
+                title="English BM25 Test",
+                language="en",
+                embedding_model_id=embedding_model_id,
+                pgvector_table_name="rag_int_test",
+            )
+            session.add(doc_source)
+            await session.flush()
+            doc_source_id = doc_source.id
+
+            # Seed with English tsvector — key difference from Spanish seed_document_chunks
+            await session.execute(
+                text(
+                    "INSERT INTO document_chunks "
+                    "(id, document_source_id, chunk_index, content_tsv) "
+                    "VALUES (:id, :sid, 0, to_tsvector('english', :content))"
+                ).bindparams(
+                    id=_ENGLISH_DOC_ID,
+                    sid=doc_source_id,
+                    content=_ENGLISH_DOC_CONTENT,
+                )
+            )
+
+    yield {
+        "doc_source_id": doc_source_id,
+        "vector_store": vector_store,
+        "pg_async_engine": pg_async_engine,
+    }
+
+    # Teardown
+    async with factory() as session:
+        async with session.begin():
+            await session.execute(
+                delete(DocumentChunk).where(
+                    DocumentChunk.document_source_id == doc_source_id
+                )
+            )
+            await session.execute(
+                delete(DocumentSource).where(DocumentSource.id == doc_source_id)
+            )
+            if inserted_embedding_model:
+                await session.execute(
+                    delete(EmbeddingModel).where(
+                        EmbeddingModel.id == embedding_model_id
+                    )
+                )
+            await session.execute(
+                text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
+                {"id": _ENGLISH_DOC_ID},
+            )
+
+
+@pytest.fixture
+def english_bm25_assistant(english_seeded, mock_chat_model, pg_async_engine):
+    """RAGAssistant wired to the English-seeded vector store and DB."""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
+
+    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+    return RAGAssistant(
+        vector_store=english_seeded["vector_store"],
+        chat_model=mock_chat_model,
+        db_session_factory=factory,
+        checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
+        score_threshold=0.0,
+        bm25_min_score=0.0,
+    )
+
+
+class TestBM25EnglishLanguage:
+    """Verify that language-aware BM25 correctly retrieves English-indexed content."""
+
+    async def test_english_query_finds_english_content(
+        self, english_bm25_assistant, english_seeded
+    ):
+        """lang='en' BM25 query retrieves the English document indexed with English tsvector."""
+        results = await english_bm25_assistant._bm25_search(
+            _ENGLISH_SEARCH_QUERY, k=5, lang="en"
+        )
+
+        assert len(results) > 0, (
+            f"Expected at least one result for English query '{_ENGLISH_SEARCH_QUERY}'"
+        )
+        page_contents = [doc.page_content for doc, _ in results]
+        assert any("forests" in c or "variance" in c for c in page_contents), (
+            f"Expected English content in results, got: {page_contents}"
+        )
+
+    async def test_spanish_query_misses_english_content(
+        self, english_bm25_assistant, english_seeded
+    ):
+        """lang='es' BM25 query does not find English-indexed content (no token overlap).
+
+        Uses "averaging" as the query term: English Snowball keeps it as "averaging" at
+        index time, but the Spanish Snowball reduces it to "averaging", so the @@ operator
+        returns no rows — the stems don't match.
+        """
+        results = await english_bm25_assistant._bm25_search(
+            _ENGLISH_SPANISH_MISMATCH_QUERY, k=5, lang="es"
+        )
+
+        # The English document should NOT be found by Spanish FTS
+        page_contents = [doc.page_content for doc, _ in results]
+        assert not any("averaging" in c for c in page_contents), (
+            "English content should not be found by Spanish FTS query"
+        )
+
+    async def test_english_bm25_returns_scored_tuples(
+        self, english_bm25_assistant, english_seeded
+    ):
+        """BM25 with lang='en' returns (Document, float) pairs with valid scores."""
+        results = await english_bm25_assistant._bm25_search(
+            _ENGLISH_SEARCH_QUERY, k=5, lang="en"
+        )
+
+        for doc, score in results:
+            assert isinstance(doc.page_content, str)
+            assert isinstance(score, float)

@@ -435,7 +435,6 @@ class TestRagasQuality:
     ):
         """
         Faithfulness: does the answer contain only claims supported by the retrieved context?
-        Threshold: mean >= 0.70
         """
         score = aggregate_score(ragas_results, "faithfulness")
         logger.info(
@@ -484,7 +483,6 @@ class TestRagasQuality:
     ):
         """
         Answer Relevancy: is the answer relevant to the question (not evasive or off-topic)?
-        Threshold: mean >= 0.65
         """
         score = aggregate_score(ragas_results, "answer_relevancy")
         logger.info(
@@ -535,7 +533,6 @@ class TestRagasQuality:
     ):
         """
         Context Recall: does the retrieved context contain the information needed to answer?
-        Threshold: mean >= 0.60
         """
         score = aggregate_score(ragas_results, "context_recall")
         logger.info(
@@ -585,7 +582,6 @@ class TestRagasQuality:
         """
         Context Precision: are the retrieved documents actually relevant to the question?
         Complements Context Recall — measures retrieval precision.
-        Threshold: mean >= 0.55
         """
         score = aggregate_score(ragas_results, "context_precision")
         logger.info(
@@ -637,7 +633,6 @@ class TestRagasQuality:
         """
         Answer Correctness: does the answer match the ground truth?
         Direct factual accuracy check, not just faithfulness to context.
-        Threshold: mean >= 0.50
         """
         score = aggregate_score(ragas_results, "answer_correctness")
         logger.info(

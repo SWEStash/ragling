@@ -848,26 +848,42 @@ def mt_dataset() -> list[dict]:
 
 
 def _dedup_context_summaries(docs: list) -> list[str]:
-    """Extract page_content strings, stripping duplicate summary prefixes per source.
+    """Format active_context docs into context strings for Ragas, mirroring _format_active_context.
 
-    Mirrors the generate node's dedup: the first chunk per source_url keeps its
-    summary prefix; subsequent chunks from the same source have it stripped.
-    This ensures Ragas sees the same content the LLM received.
+    Groups chunks by source_url so the Source metadata header is emitted once per source,
+    and the [Resumen: ...] summary prefix is kept only on the first chunk per source.
+    Returns one string per source group — exactly what the generate node sends to the LLM.
     """
     from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
 
-    seen_sources: set[str] = set()
-    result = []
+    source_order: list[str] = []
+    chunks_by_source: dict[str, list] = {}
+    no_source_chunks: list = []
+
     for cd in docs:
         if not cd.page_content:
             continue
         src = cd.metadata.get("source_url", "") if hasattr(cd, "metadata") else ""
-        if src and src in seen_sources:
-            result.append(CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1))
+        if src:
+            if src not in chunks_by_source:
+                source_order.append(src)
+                chunks_by_source[src] = []
+            chunks_by_source[src].append(cd)
         else:
-            result.append(cd.page_content)
-            if src:
-                seen_sources.add(src)
+            no_source_chunks.append(cd)
+
+    result = []
+    for src in source_order:
+        chunks = chunks_by_source[src]
+        header = f"Source: {chunks[0].metadata}"
+        chunk_texts = [
+            CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1) if i > 0 else cd.page_content
+            for i, cd in enumerate(chunks)
+        ]
+        result.append(header + "\n" + "\n\n".join(chunk_texts))
+    for cd in no_source_chunks:
+        result.append(f"Source: {cd.metadata}\n{cd.page_content}")
+
     return result
 
 
