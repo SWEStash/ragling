@@ -18,14 +18,6 @@ def fake_settings(**overrides):
 
 
 class TestCORSOriginsValidator:
-    def test_json_array_string_parsed(self, monkeypatch):
-        # pydantic_settings JSON-parses list fields from env vars before the validator runs
-        monkeypatch.setenv("BACKEND_CORS_ORIGINS", '["http://a.com","http://b.com"]')
-        from rag_api.config import Settings
-
-        s = Settings()
-        assert len(s.BACKEND_CORS_ORIGINS) == 2
-
     def test_csv_string_parsed(self):
         s = fake_settings(BACKEND_CORS_ORIGINS="http://a.com,http://b.com")
         assert len(s.BACKEND_CORS_ORIGINS) == 2

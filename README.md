@@ -67,7 +67,7 @@ Edit `.env` with the real values:
 | `POSTGRES_USER` | PostgreSQL user |
 | `POSTGRES_PASSWORD` | PostgreSQL password |
 | `POSTGRES_DB` | Database name |
-| `BACKEND_CORS_ORIGINS` | JSON list of allowed CORS origins |
+| `BACKEND_CORS_ORIGINS` | Comma-separated list of allowed CORS origins for the API, e.g. http://localhost:3000,http://localhost:3001,https://example.com |
 | `API_PORT` | API port (default: `8000`) |
 | `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
 | `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.0`, no filter) |
@@ -475,7 +475,7 @@ Download the installer from [UB Mannheim Tesseract](https://github.com/UB-Mannhe
 
 ```bash
 ENV="production"          # Hides OpenAPI docs
-BACKEND_CORS_ORIGINS='["https://your-domain.com"]'
+BACKEND_CORS_ORIGINS="http://localhost:3000"  # Adjust for your frontend origins
 RAG_THRESHOLD_SCORE=0.5          # Cosine similarity threshold for dense retrieval
 RAG_BM25_MIN_SCORE=0.0           # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
 RAG_FINAL_K=5                    # Max documents kept per retrieval turn after RRF fusion
