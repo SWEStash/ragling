@@ -1,11 +1,12 @@
 import re
 from functools import lru_cache
-from typing import List, Optional, Union
+from typing import Optional
 
 from pydantic import (
-    AnyHttpUrl,
+    AnyUrl,
     Field,
     PostgresDsn,
+    TypeAdapter,
     computed_field,
     field_validator,
     model_validator,
@@ -29,18 +30,20 @@ class Settings(BaseSettings):
 
     # Comma-separated list of allowed CORS origins.
     # e.g: 'http://localhost:3000,http://localhost:3001,https://example.com'
-    BACKEND_CORS_ORIGINS: List[str] = [
-        "http://localhost:3000",
-        "http://localhost",
-    ]
+    BACKEND_CORS_ORIGINS: str = "http://localhost:3000,http://localhost"
 
-    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
-        if isinstance(v, list):
-            return [str(i) for i in v]
-        if isinstance(v, str):
-            return [i.strip() for i in v.split(",") if i.strip()]
-        raise ValueError(v)
+    @field_validator("BACKEND_CORS_ORIGINS")
+    @classmethod
+    def validate_cors_origins(cls, v: str) -> str:
+        _url = TypeAdapter(AnyUrl)
+        for origin in (o.strip() for o in v.split(",") if o.strip()):
+            _url.validate_python(origin)
+        return v
+
+    @computed_field
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.BACKEND_CORS_ORIGINS.split(",") if o.strip()]
 
     # Conexion a la DB del servicio
     POSTGRES_HOST: str = Field("localhost")
