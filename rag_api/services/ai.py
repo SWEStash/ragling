@@ -115,7 +115,7 @@ async def generate_title(
 
     messages = [
         SystemMessage(
-            content="You are an assistant that generates brief titles for content."
+            content="You are an assistant that generates brief titles for content in its original language."
         ),
         HumanMessage(
             content=(
