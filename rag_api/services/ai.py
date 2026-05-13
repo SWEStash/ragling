@@ -30,7 +30,6 @@ def create_chat_model(deployment_name: str, **overrides) -> BaseChatModel:
     kwargs = dict(
         base_url=settings.AI_SERVICE_ENDPOINT,
         api_key=settings.AI_SERVICE_API_KEY,
-        temperature=0,
         max_tokens=None,
         timeout=None,
         max_retries=3,
