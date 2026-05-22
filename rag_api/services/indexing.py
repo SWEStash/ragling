@@ -649,7 +649,7 @@ class IndexingService:
                 IndexingQueue.status.in_(["pending", "processing"]),
             )
         )
-        existing_job = existing.scalar_one_or_none()
+        existing_job = existing.scalars().first()
         if existing_job:
             logger.debug(
                 "Skipping duplicate enqueue for %s/%s/%s",
