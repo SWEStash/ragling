@@ -20,20 +20,19 @@ def fake_settings(**overrides):
 class TestCORSOriginsValidator:
     def test_csv_string_parsed(self):
         s = fake_settings(BACKEND_CORS_ORIGINS="http://a.com,http://b.com")
-        assert len(s.BACKEND_CORS_ORIGINS) == 2
+        assert len(s.cors_origins) == 2
 
     def test_csv_with_whitespace_stripped(self):
         s = fake_settings(BACKEND_CORS_ORIGINS="http://a.com , http://b.com")
-        origins = [str(o) for o in s.BACKEND_CORS_ORIGINS]
-        assert all(" " not in o for o in origins)
-
-    def test_list_passthrough(self):
-        s = fake_settings(BACKEND_CORS_ORIGINS=["http://a.com", "http://b.com"])
-        assert len(s.BACKEND_CORS_ORIGINS) == 2
+        assert all(" " not in o for o in s.cors_origins)
 
     def test_single_origin_string(self):
         s = fake_settings(BACKEND_CORS_ORIGINS="http://a.com")
-        assert len(s.BACKEND_CORS_ORIGINS) == 1
+        assert len(s.cors_origins) == 1
+
+    def test_backend_cors_origins_remains_string(self):
+        s = fake_settings(BACKEND_CORS_ORIGINS="http://a.com,http://b.com")
+        assert isinstance(s.BACKEND_CORS_ORIGINS, str)
 
 
 class TestChatModelTierResolution:

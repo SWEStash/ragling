@@ -44,10 +44,11 @@ def _make_mock_db():
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
     db.get = AsyncMock()
-    # Default: every execute returns a result with scalar_one_or_none → None
+    # Default: every execute returns a result with all query styles → empty/None
     no_result = MagicMock()
     no_result.scalar_one_or_none.return_value = None
     no_result.scalars.return_value.all.return_value = []
+    no_result.scalars.return_value.first.return_value = None
     db.execute = AsyncMock(return_value=no_result)
     return db
 
@@ -1063,7 +1064,7 @@ class TestEnqueueDocument:
 
         db = _make_mock_db()
         existing_result = MagicMock()
-        existing_result.scalar_one_or_none.return_value = existing_job
+        existing_result.scalars.return_value.first.return_value = existing_job
         db.execute.return_value = existing_result
 
         svc = _make_indexing_service(db=db)
@@ -1087,10 +1088,10 @@ class TestEnqueueDocument:
         mock_ds.last_indexed_at = None
 
         db = _make_mock_db()
-        # First execute (check pending job): None
-        # Second execute (find DocumentSource): returns DocumentSource mock
+        # First execute (check pending job via scalars().first()): None
+        # Second execute (find DocumentSource via scalar_one_or_none()): mock_ds
         no_job = MagicMock()
-        no_job.scalar_one_or_none.return_value = None
+        no_job.scalars.return_value.first.return_value = None
 
         existing_ds = MagicMock()
         existing_ds.scalar_one_or_none.return_value = mock_ds
@@ -1850,6 +1851,7 @@ class TestMultiLocale:
         # third (check pending en): None; fourth (check ds en): None
         no_result = MagicMock()
         no_result.scalar_one_or_none.return_value = None
+        no_result.scalars.return_value.first.return_value = None
         db.execute.return_value = no_result
 
         svc = _make_indexing_service(db=db)
@@ -1875,6 +1877,7 @@ class TestMultiLocale:
         # No 'en' DocumentSource exists, so cooldown cannot apply
         no_result = MagicMock()
         no_result.scalar_one_or_none.return_value = None
+        no_result.scalars.return_value.first.return_value = None
         db.execute.return_value = no_result
 
         svc = _make_indexing_service(db=db)
@@ -1949,6 +1952,7 @@ class TestMultiLocale:
         db = _make_mock_db()
         no_result = MagicMock()
         no_result.scalar_one_or_none.return_value = None
+        no_result.scalars.return_value.first.return_value = None
         db.execute.return_value = no_result
 
         svc = _make_indexing_service(db=db)
@@ -2005,11 +2009,13 @@ class TestEnqueueCooldownAndDedup:
     def _no_job_result(self):
         r = MagicMock()
         r.scalar_one_or_none.return_value = None
+        r.scalars.return_value.first.return_value = None
         return r
 
     def _job_result(self, job):
         r = MagicMock()
         r.scalar_one_or_none.return_value = job
+        r.scalars.return_value.first.return_value = job
         return r
 
     def _make_doc_source(self, last_indexed_at, status="indexed"):

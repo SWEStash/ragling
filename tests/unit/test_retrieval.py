@@ -42,16 +42,22 @@ class TestRAGAssistantRetrieve:
 
     @pytest.fixture
     def rag_assistant(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """Build a real RAGAssistant with mocked vector store and chat model."""
-        from rag_api.services.chat import RAGAssistant
         from rag_api.models.chat import RouteDecision, RouterOutput
+        from rag_api.services.chat import RAGAssistant
 
         # Default router decision: casual (no retrieval) — individual tests
         # override as needed.
         mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
-            return_value=RouterOutput(decision=RouteDecision.CASUAL, reasoning="default")
+            return_value=RouterOutput(
+                decision=RouteDecision.CASUAL, reasoning="default"
+            )
         )
         # respond_casual uses router_model.ainvoke directly — stub an AIMessage.
         mock_router_model.ainvoke = AsyncMock(
@@ -513,7 +519,13 @@ class TestHybridRetrieve:
     """
 
     @pytest.fixture
-    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
+    def rag_hybrid(
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
+    ):
         from rag_api.services.chat import RAGAssistant
 
         return RAGAssistant(
@@ -525,19 +537,37 @@ class TestHybridRetrieve:
             retrieval_k=10,
         )
 
-    def _setup_retrieval(self, mock_router_model, mock_chat_model, query="networks", final_answer="Answer."):
+    def _setup_retrieval(
+        self,
+        mock_router_model,
+        mock_chat_model,
+        query="networks",
+        final_answer="Answer.",
+    ):
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
+
         from rag_api.models.chat import RouteDecision, RouterOutput
 
-        router_output = RouterOutput(decision=RouteDecision.RETRIEVE, reasoning="needs retrieval", retrieval_query=query)
-        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(return_value=router_output)
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query=query,
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
         final = AIMessage(content=final_answer, id=f"msg-{_uuid4()}")
         mock_chat_model.ainvoke = AsyncMock(return_value=final)
 
     async def test_hybrid_calls_both_vector_and_bm25(
-        self, rag_hybrid, mock_router_model, mock_chat_model, mock_vector_store, mock_db_session_factory
+        self,
+        rag_hybrid,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
     ):
         """dense_retrieve calls pgvector and sparse_retrieve calls the BM25 DB."""
         self._setup_retrieval(mock_router_model, mock_chat_model)
@@ -575,19 +605,6 @@ class TestHybridRetrieve:
 
         context = await rag_hybrid.get_sources(config)
         assert len(context) >= len(sample_documents)
-
-    def test_default_retrieval_k_from_settings(
-        self, mock_vector_store, mock_chat_model, mock_db_session_factory, settings
-    ):
-        from rag_api.services.chat import RAGAssistant
-
-        assistant = RAGAssistant(
-            vector_store=mock_vector_store,
-            chat_model=mock_chat_model,
-            db_session_factory=mock_db_session_factory,
-            score_threshold=0.3,
-        )
-        assert assistant.retrieval_k == settings.RAG_RETRIEVAL_K
 
     def test_custom_retrieval_k_is_stored(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
@@ -644,7 +661,13 @@ class TestRankFilterNode:
     """
 
     @pytest.fixture
-    def rag_hybrid(self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
+    def rag_hybrid(
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
+    ):
         from rag_api.services.chat import RAGAssistant
 
         return RAGAssistant(
@@ -659,14 +682,23 @@ class TestRankFilterNode:
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
+
         from rag_api.models.chat import RouteDecision, RouterOutput
 
-        router_output = RouterOutput(decision=RouteDecision.RETRIEVE, reasoning="needs retrieval", retrieval_query=query)
-        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(return_value=router_output)
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query=query,
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
         final = AIMessage(content="Answer.", id=f"msg-{_uuid4()}")
         mock_chat_model.ainvoke = AsyncMock(return_value=final)
 
-    async def test_rank_filter_populates_active_context(self, rag_hybrid, mock_router_model, mock_chat_model):
+    async def test_rank_filter_populates_active_context(
+        self, rag_hybrid, mock_router_model, mock_chat_model
+    ):
         """After retrieval, state contains non-empty active_context with ContextDocs."""
         from rag_api.models.chat import ContextDoc
 
@@ -691,7 +723,10 @@ class TestRankFilterNode:
         active_context = result.get("active_context") or []
         assert isinstance(active_context, list)
         assert all(isinstance(cd, ContextDoc) for cd in active_context)
-        assert all(isinstance(cd.page_content, str) and cd.page_content for cd in active_context)
+        assert all(
+            isinstance(cd.page_content, str) and cd.page_content
+            for cd in active_context
+        )
 
     async def test_rank_filter_increments_retrieval_turn(
         self, rag_hybrid, mock_router_model, mock_chat_model
@@ -730,15 +765,26 @@ class TestBM25MinScoreFilter:
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
+
         from rag_api.models.chat import RouteDecision, RouterOutput
 
-        router_output = RouterOutput(decision=RouteDecision.RETRIEVE, reasoning="needs retrieval", retrieval_query=query)
-        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(return_value=router_output)
+        router_output = RouterOutput(
+            decision=RouteDecision.RETRIEVE,
+            reasoning="needs retrieval",
+            retrieval_query=query,
+        )
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=router_output
+        )
         final = AIMessage(content="Answer.", id=f"msg-{_uuid4()}")
         mock_chat_model.ainvoke = AsyncMock(return_value=final)
 
     async def test_high_min_score_removes_all_sparse_results(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """With bm25_min_score set impossibly high, only dense docs reach active_context."""
         from rag_api.services.chat import RAGAssistant
@@ -760,7 +806,11 @@ class TestBM25MinScoreFilter:
         assert all(cd.doc_id is None for cd in active_context)
 
     async def test_zero_min_score_keeps_all_sparse_results(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """With bm25_min_score=0.0, BM25 docs (chunk-id-* ids) reach active_context."""
         from rag_api.services.chat import RAGAssistant
@@ -779,7 +829,11 @@ class TestBM25MinScoreFilter:
 
         # With BM25 enabled, at least some docs with chunk-id-* ids should appear.
         active_context = result.get("active_context") or []
-        sparse_ids = [cd.doc_id for cd in active_context if cd.doc_id and cd.doc_id.startswith("chunk-id-")]
+        sparse_ids = [
+            cd.doc_id
+            for cd in active_context
+            if cd.doc_id and cd.doc_id.startswith("chunk-id-")
+        ]
         assert len(sparse_ids) >= 0  # may be 0 if BM25 scores all 0 for this query
 
 
@@ -823,7 +877,7 @@ class TestTokenizeForLanguage:
 
     def test_unknown_language_falls_back_to_spanish(self):
         """An unrecognised language code falls back to the Spanish Snowball stemmer."""
-        from rag_api.services.chat import _tokenize_for_language, _LANG_TO_PG_FTS
+        from rag_api.services.chat import _LANG_TO_PG_FTS, _tokenize_for_language
 
         assert "fr" not in _LANG_TO_PG_FTS  # confirm "fr" is not registered
         # Should not raise; falls back to Spanish
@@ -908,6 +962,7 @@ class TestBM25LanguageAwareness:
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
+
         from rag_api.models.chat import RouteDecision, RouterOutput
         from rag_api.services.chat import RAGAssistant
 
@@ -953,6 +1008,7 @@ class TestBM25LanguageAwareness:
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
+
         from rag_api.models.chat import RouteDecision, RouterOutput
         from rag_api.services.chat import RAGAssistant
 

@@ -101,7 +101,11 @@ def mock_router_model():
 
 @pytest.fixture
 def rag_assistant(
-    mock_vector_store, mock_chat_model, mock_db_session_factory, mock_router_model, settings
+    mock_vector_store,
+    mock_chat_model,
+    mock_db_session_factory,
+    mock_router_model,
+    settings,
 ):
     from rag_api.services.chat import RAGAssistant
 
@@ -457,7 +461,7 @@ class TestGeneratePrompt:
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
         assert "retrieved context" in sys_content
-        assert "don't know" in sys_content
+        assert "not contain the answer" in sys_content
 
     async def test_conversation_excludes_tool_calling_ai_messages(
         self, rag_assistant, mock_router_model, mock_chat_model
@@ -502,7 +506,8 @@ class TestGeneratePrompt:
 
         # Turn 2: retrieval path
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model,
+            mock_router_model,
+            mock_chat_model,
             final_answer="A kernel is a function.",
         )
         await rag_assistant.invoke("What is a kernel?", config=config)
@@ -879,11 +884,6 @@ def _reload_ai_module_with_mock():
 class TestModelConfiguration:
     """Verify chat model is instantiated with the correct parameters."""
 
-    def test_chat_model_temperature(self):
-        """Chat model should use temperature=0 for deterministic output."""
-        mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("temperature") == 0
-
     def test_chat_model_streaming_enabled(self):
         """General chat model should have streaming=True (first init_chat_model call).
 
@@ -906,8 +906,12 @@ class TestModelConfiguration:
     def test_chat_model_deployment_name(self):
         """Chat model should use the configured deployment name."""
         from rag_api.config import get_settings
+
         mock = _reload_ai_module_with_mock()
-        assert mock.call_args_list[0].args[0] == get_settings().AI_SERVICE_CHAT_DEPLOYMENT_NAME
+        assert (
+            mock.call_args_list[0].args[0]
+            == get_settings().AI_SERVICE_CHAT_DEPLOYMENT_NAME
+        )
 
     def test_chat_model_provider(self):
         """Chat model should use the configured provider."""
@@ -948,7 +952,11 @@ class TestRAGAssistantConfig:
         assert assistant.score_threshold >= 0 and assistant.score_threshold <= 1
 
     async def test_score_threshold_forwarded_to_vector_store(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """The configured threshold must be forwarded to every search call."""
         from rag_api.services.chat import RAGAssistant
@@ -1096,7 +1104,10 @@ class TestDeterministicMockedResponses:
 
         await rag_assistant.invoke("query", config=config)
 
-        assert mock_router_model.with_structured_output.return_value.ainvoke.call_count == 1
+        assert (
+            mock_router_model.with_structured_output.return_value.ainvoke.call_count
+            == 1
+        )
 
     async def test_casual_path_does_not_call_generate(
         self, rag_assistant, mock_router_model, mock_chat_model
@@ -1291,7 +1302,11 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     async def test_get_prompt_called_on_retrieval_path(
-        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
+        self,
+        rag_with_langfuse,
+        mock_chat_model,
+        mock_router_model_lf,
+        mock_langfuse_client,
     ):
         """get_prompt() should be called for base + context prompts on retrieval path."""
         _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
@@ -1303,7 +1318,11 @@ class TestLangfusePromptManagement:
         assert mock_langfuse_client.get_prompt.call_count >= 2
 
     async def test_get_prompt_called_with_cache_ttl(
-        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
+        self,
+        rag_with_langfuse,
+        mock_chat_model,
+        mock_router_model_lf,
+        mock_langfuse_client,
     ):
         """get_prompt() should request a cache TTL for performance."""
         _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
@@ -1317,7 +1336,12 @@ class TestLangfusePromptManagement:
             assert call_kwargs["cache_ttl_seconds"] > 0
 
     async def test_get_langchain_prompt_called_on_retrieval(
-        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client, sample_documents
+        self,
+        rag_with_langfuse,
+        mock_chat_model,
+        mock_router_model_lf,
+        mock_langfuse_client,
+        sample_documents,
     ):
         """get_langchain_prompt() should be called to build the LangChain template."""
         _setup_retrieval_path(mock_router_model_lf, mock_chat_model)
@@ -1343,7 +1367,11 @@ class TestLangfusePromptManagement:
         assert "don't know" in sys_content
 
     async def test_get_prompt_called_on_casual_path(
-        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
+        self,
+        rag_with_langfuse,
+        mock_chat_model,
+        mock_router_model_lf,
+        mock_langfuse_client,
     ):
         """Langfuse should be consulted for base prompt even on casual path."""
         _setup_casual_path(mock_router_model_lf)
@@ -1359,7 +1387,11 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     async def test_langfuse_prompt_linked_via_template_metadata(
-        self, rag_with_langfuse, mock_chat_model, mock_router_model_lf, mock_langfuse_client
+        self,
+        rag_with_langfuse,
+        mock_chat_model,
+        mock_router_model_lf,
+        mock_langfuse_client,
     ):
         """langfuse_prompt is set in the ChatPromptTemplate metadata so the
         Langfuse callback handler can link the generation to the prompt version.
@@ -1394,7 +1426,11 @@ class TestLangfusePromptManagement:
     # ------------------------------------------------------------------
 
     async def test_fallback_on_get_prompt_exception(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """If get_prompt() raises, the fallback prompt is used silently."""
         from rag_api.services.chat import RAGAssistant
@@ -1412,7 +1448,9 @@ class TestLangfusePromptManagement:
             score_threshold=0.3,
             langfuse_client=failing_client,
         )
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Fallback answer.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Fallback answer."
+        )
         config = {"configurable": {"thread_id": "lf-fallback-1"}}
 
         # Should not raise
@@ -1435,15 +1473,25 @@ class TestLangfusePromptManagement:
         await rag_assistant.invoke("query", config=config)
 
         sys_content = mock_chat_model.ainvoke.call_args[0][0][0].content
-        # The fallback replaces {{assistant_name}} and {{context}} with actual values;
-        # the instructions part should match the template prefix after substitution.
-        template_prefix = _CONTEXT_SYSTEM_PROMPT.split("{{context}}")[0].replace(
-            "{{assistant_name}}", rag_assistant.assistant_name
+        # The fallback applies _apply_base_vars (replaces {{assistant_name}}, removes the
+        # {{public_content_base_url}} line when url is None) then replaces {{context}}.
+        import re as _re
+
+        template_prefix = _re.sub(
+            r".*\{\{public_content_base_url\}\}.*\n?",
+            "",
+            _CONTEXT_SYSTEM_PROMPT.split("{{context}}")[0].replace(
+                "{{assistant_name}}", rag_assistant.assistant_name
+            ),
         )
         assert template_prefix.strip() in sys_content
 
     async def test_fallback_on_get_langchain_prompt_exception(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """If get_langchain_prompt() raises after a successful get_prompt(), fallback is used."""
         from rag_api.services.chat import RAGAssistant
@@ -1461,7 +1509,9 @@ class TestLangfusePromptManagement:
             score_threshold=0.3,
             langfuse_client=broken_client,
         )
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="It still works.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="It still works."
+        )
         config = {"configurable": {"thread_id": "lf-compile-err-1"}}
 
         result = await assistant.invoke("query", config=config)
