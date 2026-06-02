@@ -80,6 +80,7 @@ RULES:
 - Keep the answer concise (max 3-5 sentences), unless explicitly asked for detailed information.
 - Do NOT provide explanations beyond what is needed to answer the question.
 - Do NOT add examples, suggestions, or extra context unless explicitly asked.
+- If asked about what you can do, say that you answer questions using knowledge from trusted sources that can be explored at {{public_content_base_url}}.
 
 Answer format:
 - Provide a direct answer only.
@@ -227,6 +228,23 @@ def _inject_memory_message(messages: list, memory_ctx: str) -> list:
     return result
 
 
+def _apply_base_vars(
+    template: str, assistant_name: str, public_content_base_url: str | None
+) -> str:
+    """Apply shared system-prompt template variables.
+
+    Substitutes {{assistant_name}} and {{public_content_base_url}}.
+    When public_content_base_url is None the entire line containing the
+    placeholder is removed so no raw {{...}} leaks into the prompt.
+    """
+    result = template.replace("{{assistant_name}}", assistant_name)
+    if public_content_base_url:
+        result = result.replace("{{public_content_base_url}}", public_content_base_url)
+    else:
+        result = re.sub(r".*\{\{public_content_base_url\}\}.*\n?", "", result)
+    return result
+
+
 def _merge_context_dicts(
     existing: dict[str, list[dict]], new: dict[str, list[dict]]
 ) -> dict[str, list[dict]]:
@@ -303,8 +321,9 @@ class RAGAssistant:
         router_prompt_name: str = "rag-router",
         base_prompt_name: str = "rag-base",
         context_prompt_name: str = "rag-generate",
-        message_window: Optional[int] = 20,
+        message_window: int = 20,
         active_context_max: int = 10,
+        public_content_base_url: Optional[str] = None,
     ):
         """
         Initialize the RAGAssistant.
@@ -328,6 +347,7 @@ class RAGAssistant:
             context_prompt_name (str, optional): Name of the Langfuse text prompt for the context extension (grounding instructions). Defaults to "rag-generate-context".
             message_window (int, optional): Max recent messages sent to the LLM. 0 = unlimited. Defaults to 20.
             active_context_max (int, optional): Max documents kept in the active context pool across turns. Defaults to 10.
+            public_content_base_url (Optional[str], optional): Public URL where users can browse the knowledge base. Injected into the system prompt so the assistant can direct users there. Defaults to None (line omitted from prompt).
         """
         self.vector_store = vector_store
         self.chat_model = chat_model
@@ -353,6 +373,7 @@ class RAGAssistant:
         self.context_prompt_name = context_prompt_name
         self.message_window = message_window
         self.active_context_max = active_context_max
+        self.public_content_base_url = public_content_base_url
         self.graph = self._create_assistant()
 
     def _create_assistant(self):
@@ -492,6 +513,8 @@ class RAGAssistant:
                     formatted = await langchain_template.ainvoke(
                         {
                             "assistant_name": self.assistant_name,
+                            "public_content_base_url": self.public_content_base_url
+                            or "",
                             "conversation": messages,
                         },
                         config=config,
@@ -503,8 +526,10 @@ class RAGAssistant:
                 except Exception:
                     pass
             if response is None:
-                system_content = _BASE_SYSTEM_PROMPT.replace(
-                    "{{assistant_name}}", self.assistant_name
+                system_content = _apply_base_vars(
+                    _BASE_SYSTEM_PROMPT,
+                    self.assistant_name,
+                    self.public_content_base_url,
                 )
                 prompt = _inject_memory_message(
                     [SystemMessage(system_content)] + messages,
@@ -620,6 +645,7 @@ class RAGAssistant:
                     system_text = lf_context.get_langchain_prompt()
                     template_vars = {
                         "assistant_name": self.assistant_name,
+                        "public_content_base_url": self.public_content_base_url or "",
                         "context": docs_content,
                         "conversation": conversation_messages,
                     }
@@ -642,12 +668,16 @@ class RAGAssistant:
 
             if response is None:
                 if active_context:
-                    system_content = _CONTEXT_SYSTEM_PROMPT.replace(
-                        "{{assistant_name}}", self.assistant_name
+                    system_content = _apply_base_vars(
+                        _CONTEXT_SYSTEM_PROMPT,
+                        self.assistant_name,
+                        self.public_content_base_url,
                     ).replace("{{context}}", docs_content)
                 else:
-                    system_content = _BASE_SYSTEM_PROMPT.replace(
-                        "{{assistant_name}}", self.assistant_name
+                    system_content = _apply_base_vars(
+                        _BASE_SYSTEM_PROMPT,
+                        self.assistant_name,
+                        self.public_content_base_url,
                     )
                 prompt = _inject_memory_message(
                     [SystemMessage(system_content)] + conversation_messages,

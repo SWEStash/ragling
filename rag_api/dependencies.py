@@ -78,6 +78,7 @@ def build_rag_assistant(
         message_window=settings.CONVERSATION_MESSAGE_WINDOW,
         active_context_max=settings.RAG_ACTIVE_CONTEXT_MAX
         or (2 * settings.RAG_FINAL_K),
+        public_content_base_url=settings.PUBLIC_CONTENT_BASE_URL,
     )
 
 

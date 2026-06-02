@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     # Conexion a la DB del servicio
     POSTGRES_HOST: str = Field("localhost")
-    POSTGRES_PORT: str = Field(5432)
+    POSTGRES_PORT: str = Field("5432")
     POSTGRES_USER: str = Field("postgres")
     POSTGRES_PASSWORD: str = Field("postgres")
     POSTGRES_DB: str = Field("postgres")
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def DATABASE_URI(self) -> PostgresDsn:
-        return f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        return f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"  # type: ignore[return-value]
 
     @computed_field
     @property
@@ -217,4 +217,4 @@ class Settings(BaseSettings):
 
 @lru_cache()
 def get_settings():
-    return Settings()
+    return Settings()  # type: ignore[call-arg]
