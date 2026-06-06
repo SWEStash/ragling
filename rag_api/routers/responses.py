@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rag_api.dependencies import (
+    check_llm_rate_limit,
     get_assistant,
     get_async_db,
     get_chat_session,
@@ -175,7 +176,12 @@ def _sse_event(event_name: str, data: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-@router.post("/", response_model=ResponseObject, status_code=status.HTTP_200_OK)
+@router.post(
+    "/",
+    response_model=ResponseObject,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(check_llm_rate_limit)],
+)
 async def create_response_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),
@@ -193,7 +199,7 @@ async def create_response_endpoint(
     )
 
 
-@router.post("/stream", status_code=status.HTTP_200_OK)
+@router.post("/stream", status_code=status.HTTP_200_OK, dependencies=[Depends(check_llm_rate_limit)])
 async def create_response_stream_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),

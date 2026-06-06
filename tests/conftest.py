@@ -498,11 +498,18 @@ async def async_client(
         ):
             importlib.reload(rag_api.main)
 
-            from rag_api.dependencies import get_async_db, get_current_user
+            from rag_api.dependencies import (
+                check_llm_rate_limit,
+                check_m2m_rate_limit,
+                get_async_db,
+                get_current_user,
+            )
             from rag_api.main import app
 
             app.dependency_overrides[get_async_db] = _mock_get_async_db
             app.dependency_overrides[get_current_user] = _mock_get_current_user
+            app.dependency_overrides[check_llm_rate_limit] = lambda: None
+            app.dependency_overrides[check_m2m_rate_limit] = lambda: None
 
             transport = ASGITransport(app=app)
             async with AsyncClient(

@@ -19,7 +19,6 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-
 pytestmark = pytest.mark.integration
 
 
@@ -56,7 +55,9 @@ async def http_integration_client(
     mock_user.external_id = "dev-user"
 
     with (
-        patch("rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model),
+        patch(
+            "rag_api.services.ai.OpenAIEmbeddings", return_value=mock_embedding_model
+        ),
         patch("rag_api.services.ai.init_chat_model", return_value=mock_chat_model),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
@@ -101,7 +102,11 @@ async def http_integration_client(
         with patch("rag_api.services.chat.RAGAssistant", return_value=real_assistant):
             importlib.reload(rag_api.main)
 
-            from rag_api.dependencies import get_chat_session, get_current_user
+            from rag_api.dependencies import (
+                check_llm_rate_limit,
+                get_chat_session,
+                get_current_user,
+            )
             from rag_api.main import app
             from rag_api.models.chat import CreateResponseRequest
 
@@ -120,9 +125,14 @@ async def http_integration_client(
 
             app.dependency_overrides[get_current_user] = _mock_get_current_user
             app.dependency_overrides[get_chat_session] = _mock_get_chat_session
+            app.dependency_overrides[check_llm_rate_limit] = lambda: (
+                None
+            )  # Disable rate limiting for tests
 
             transport = ASGITransport(app=app)
-            async with AsyncClient(transport=transport, base_url="http://test") as client:
+            async with AsyncClient(
+                transport=transport, base_url="http://test"
+            ) as client:
                 yield client
 
             app.dependency_overrides.clear()
@@ -204,9 +214,9 @@ class TestStreamingIntegration:
         current: dict = {}
         for line in raw.decode().splitlines():
             if line.startswith("event: "):
-                current["event"] = line[len("event: "):]
+                current["event"] = line[len("event: ") :]
             elif line.startswith("data: "):
-                payload = line[len("data: "):]
+                payload = line[len("data: ") :]
                 try:
                     current["data"] = json.loads(payload)
                 except json.JSONDecodeError:
@@ -218,9 +228,7 @@ class TestStreamingIntegration:
             events.append(current)
         return events
 
-    async def test_stream_emits_at_least_4_sse_events(
-        self, http_integration_client
-    ):
+    async def test_stream_emits_at_least_4_sse_events(self, http_integration_client):
         """SSE stream emits at least 4 events (created, item_added, text.done, done)."""
         response = await http_integration_client.post(
             "/api/v1/chat/responses/stream",
@@ -298,7 +306,10 @@ class TestConversationContinuationIntegration:
         # Second request — continue the conversation
         r2 = await http_integration_client.post(
             "/api/v1/chat/responses/",
-            json={"input": "And what is it used for?", "conversation_id": conv_id},
+            json={
+                "input": "And what is it used for?",
+                "conversation_id": conv_id,
+            },
         )
         assert r2.status_code == 200
         # Same thread → same conversation_id in response

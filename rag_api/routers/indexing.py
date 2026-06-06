@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rag_api.dependencies import get_async_db, get_indexing_service, require_api_key
+from rag_api.dependencies import check_m2m_rate_limit, get_async_db, get_indexing_service, require_api_key
 from rag_api.models.db import IndexingQueue
 from rag_api.models.indexing import (
     EnqueueRequest,
@@ -46,6 +46,7 @@ def _operation_from_event(event: str) -> Optional[str]:
     "/webhook",
     status_code=status.HTTP_202_ACCEPTED,
     summary="CMS webhook — enqueues an indexing job",
+    dependencies=[Depends(check_m2m_rate_limit)],
 )
 async def cms_webhook(
     payload: CmsWebhookPayload,
@@ -116,6 +117,7 @@ async def cms_webhook(
     response_model=IndexingQueueItem,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Manually enqueue a document for indexing",
+    dependencies=[Depends(check_m2m_rate_limit)],
 )
 async def enqueue_document(
     body: EnqueueRequest,
@@ -146,6 +148,7 @@ async def enqueue_document(
     response_model=list[IndexingQueueItem],
     status_code=status.HTTP_200_OK,
     summary="List indexing queue items",
+    dependencies=[Depends(check_m2m_rate_limit)],
 )
 async def list_queue(
     status_filter: Optional[str] = None,
@@ -171,6 +174,7 @@ async def list_queue(
     response_model=IndexingQueueItem,
     status_code=status.HTTP_200_OK,
     summary="Reset a failed job back to pending",
+    dependencies=[Depends(check_m2m_rate_limit)],
 )
 async def retry_job(
     job_id: UUID,

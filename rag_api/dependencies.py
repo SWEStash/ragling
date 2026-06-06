@@ -1,8 +1,10 @@
 import asyncio
+import hashlib
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Generator
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -32,6 +34,7 @@ from rag_api.services.ai import (
 from rag_api.services.auth import validate_api_key, validate_internal_jwt
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
+from rag_api.services.rate_limit import RateLimiterService
 
 # ---------------------------------------------------------------------------
 # RAGAssistant construction helper
@@ -179,6 +182,16 @@ async def lifespan(app: FastAPI):
     app.state.vector_store = vector_store
     app.state.store = store
     app.state.pg_pool = pool
+    app.state.rate_limiter = RateLimiterService(
+        storage_uri=settings.RATE_LIMIT_STORAGE_URI,
+        limits_config={
+            "llm": [
+                f"{settings.RATE_LIMIT_LLM_PER_MINUTE}/minute",
+                f"{settings.RATE_LIMIT_LLM_PER_DAY}/day",
+            ],
+            "m2m": [f"{settings.RATE_LIMIT_M2M_PER_MINUTE}/minute"],
+        },
+    )
 
     # Start the indexing worker as a background task.
     # db=None because run_worker opens its own sessions per job.
@@ -268,6 +281,11 @@ async def get_current_user(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Missing X-User-Id header",
                 )
+            if not user_id.isdigit():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="X-User-Id must be a numeric CMS user ID",
+                )
             external_id = user_id
         else:
             # frontend gateway path (internal JWT)
@@ -347,7 +365,7 @@ async def _ensure_user_name_in_store(store, user: User, settings: Settings) -> N
         if existing is not None:
             return
 
-        url = f"{settings.CMS_URL.rstrip('/')}/api/users/{user.external_id}"
+        url = f"{settings.CMS_URL.rstrip('/')}/api/users/{quote(str(user.external_id), safe='')}"
         headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
 
         async with httpx.AsyncClient(timeout=10) as client:
@@ -500,3 +518,37 @@ def get_indexing_service(
         vector_store=vector_store,
         settings=get_settings(),
     )
+
+
+# ---------------------------------------------------------------------------
+# Rate limiting dependencies
+# ---------------------------------------------------------------------------
+
+
+def get_rate_limiter(request: Request) -> RateLimiterService:
+    return request.app.state.rate_limiter
+
+
+async def check_llm_rate_limit(
+    current_user: User = Depends(get_current_user),
+    limiter: RateLimiterService = Depends(get_rate_limiter),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Enforce LLM generation rate limits (per-minute + per-day) per user."""
+    if settings.AUTH_DISABLED or not settings.RATE_LIMIT_ENABLED:
+        return
+    limiter.check("llm", str(current_user.id))
+
+
+async def check_m2m_rate_limit(
+    request: Request,
+    _: None = Depends(require_api_key),
+    limiter: RateLimiterService = Depends(get_rate_limiter),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Enforce M2M rate limits (per-minute) per hashed API key."""
+    if settings.AUTH_DISABLED or not settings.RATE_LIMIT_ENABLED:
+        return
+    api_key = request.headers.get("X-API-Key", "")
+    key_hash = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    limiter.check("m2m", key_hash)

@@ -36,6 +36,7 @@ def _system_contents(prompt) -> str:
     """Concatenate content of all SystemMessages in a prompt list."""
     return "\n".join(m.content for m in prompt if m.type == "system")
 
+
 _MEMORY_ITEMS = [
     ("name", {"content": "The user's name is Sam", "category": "identity"}),
     ("field", {"content": "Works with sensor data", "category": "identity"}),
@@ -68,7 +69,11 @@ async def seeded_memory_store(memory_store):
 
 @pytest.fixture
 def memory_assistant(
-    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory, seeded_memory_store
+    mock_vector_store,
+    mock_chat_model,
+    mock_router_model,
+    mock_db_session_factory,
+    seeded_memory_store,
 ):
     """RAGAssistant with real LangGraph, mock LLM, and seeded InMemoryStore."""
     from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
@@ -86,7 +91,9 @@ def memory_assistant(
 
 
 @pytest.fixture
-def no_store_assistant(mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
+def no_store_assistant(
+    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+):
     """RAGAssistant with store=None — no memory support."""
     from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
 
@@ -196,7 +203,11 @@ class TestLoadMemoriesNode:
         assert "The user's name is Sam" in _system_contents(turn2_prompt)
 
     async def test_different_users_get_different_memories(
-        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_router_model,
+        mock_chat_model,
+        mock_db_session_factory,
     ):
         """Each user sees only their own memories."""
         from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
@@ -314,7 +325,11 @@ async def memory_http_client(
         with patch("rag_api.services.chat.RAGAssistant", return_value=real_assistant):
             importlib.reload(rag_api.main)
 
-            from rag_api.dependencies import get_chat_session, get_current_user
+            from rag_api.dependencies import (
+                check_llm_rate_limit,
+                get_chat_session,
+                get_current_user,
+            )
             from rag_api.main import app
             from rag_api.models.chat import CreateResponseRequest
 
@@ -335,6 +350,7 @@ async def memory_http_client(
 
             app.dependency_overrides[get_current_user] = _mock_get_current_user
             app.dependency_overrides[get_chat_session] = _mock_get_chat_session
+            app.dependency_overrides[check_llm_rate_limit] = lambda: None
 
             transport = ASGITransport(app=app)
             async with AsyncClient(
@@ -441,7 +457,7 @@ class TestMemoryInGraphViaAPI:
     """Seed memory via CRUD → ask question → memory appears in LLM prompt."""
 
     async def test_seeded_memory_appears_in_graph_execution(
-        self, memory_http_client, mock_router_model, mock_chat_model
+        self, memory_http_client, mock_router_model
     ):
         client, mock_user, _ = memory_http_client
 

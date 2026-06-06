@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from langchain_core.documents.base import Document
 from pydantic import UUID4
 
-from rag_api.dependencies import get_vector_store, require_api_key
+from rag_api.dependencies import check_m2m_rate_limit, get_vector_store, require_api_key
 
 router = APIRouter()
 
@@ -11,7 +11,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{document_id}", response_model=Document, status_code=status.HTTP_200_OK)
+@router.get("/{document_id}", response_model=Document, status_code=status.HTTP_200_OK, dependencies=[Depends(check_m2m_rate_limit)])
 async def get_document_endpoint(
     document_id: UUID4,
     db=Depends(get_vector_store),
@@ -23,7 +23,7 @@ async def get_document_endpoint(
     return docs[0]
 
 
-@router.get("/findByCMS", response_model=list[Document], status_code=status.HTTP_200_OK)
+@router.get("/findByCMS", response_model=list[Document], status_code=status.HTTP_200_OK, dependencies=[Depends(check_m2m_rate_limit)])
 async def get_findbycms_endpoint(
     cms_document_id: str,
     db=Depends(get_vector_store),

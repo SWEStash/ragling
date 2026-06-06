@@ -191,6 +191,17 @@ class Settings(BaseSettings):
     # Service key for Trusted service (X-Service-Key header)
     TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
 
+    # Rate limiting (LLM generation and M2M endpoints only)
+    # Set RATE_LIMIT_ENABLED=False to disable globally (e.g. in integration tests).
+    # Use RATE_LIMIT_STORAGE_URI=redis://host:6379/0 for multi-worker deployments.
+    RATE_LIMIT_ENABLED: bool = Field(True)
+    RATE_LIMIT_STORAGE_URI: str = Field("memory://")
+    # LLM tier: burst cap (per-minute) + sustained daily cap per user
+    RATE_LIMIT_LLM_PER_MINUTE: int = Field(5, gt=0)
+    RATE_LIMIT_LLM_PER_DAY: int = Field(50, gt=0)
+    # M2M tier: per-minute cap per hashed API key
+    RATE_LIMIT_M2M_PER_MINUTE: int = Field(100, gt=0)
+
     @model_validator(mode="after")
     def _resolve_chat_model_tiers(self) -> "Settings":
         if self.LANGFUSE_TRACING_ENVIRONMENT is None:

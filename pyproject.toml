@@ -26,6 +26,7 @@ dependencies = [
     "alembic>=1.18.4",
     "docling>=2.77.0",
     "rarfile>=4.2",
+    "limits>=3.0,<4",
     "rank-bm25>=0.2.2",
     "nltk>=3.9",
     "torch",

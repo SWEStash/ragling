@@ -278,17 +278,46 @@ class TestGetCurrentUser:
         from rag_api.models.db import User
 
         existing_user = MagicMock(spec=User)
-        existing_user.external_id = "service-user-7"
+        existing_user.external_id = "42"
 
         request = self._make_request(
-            service_key="my-service-key", user_id="service-user-7"
+            service_key="my-service-key", user_id="42"
         )
         db = self._make_db(existing_user=existing_user)
         settings = self._make_settings(service_service_key="my-service-key")
 
         result = await get_current_user(request=request, db=db, settings=settings)
 
-        assert result.external_id == "service-user-7"
+        assert result.external_id == "42"
+
+    async def test_service_key_invalid_user_id_format_raises_400(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request(
+            service_key="my-service-key", user_id="service-user-7"
+        )
+        db = self._make_db()
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 400
+        assert "numeric" in exc_info.value.detail.lower()
+
+    async def test_service_key_user_id_path_traversal_raises_400(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request(
+            service_key="my-service-key", user_id="../admin"
+        )
+        db = self._make_db()
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 400
 
     async def test_service_key_missing_user_id_raises_400(self):
         from rag_api.dependencies import get_current_user
