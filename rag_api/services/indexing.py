@@ -371,6 +371,7 @@ async def fetch_cms_content(
     qs = (
         "include[sources][include]=*"
         "&include[autores][include][fields][0]=nombre"
+        "&include[autores][include][fields][1]=apellido"
         "&include[etiquetas][include]=*"
     )
     if locale:
@@ -402,7 +403,10 @@ async def fetch_cms_content(
         "titulo": entry.get("titulo") or entry.get("title") or f"Documento {entry_id}",
         "descripcion": entry.get("descripcion") or "",
         "fecha": entry.get("fecha") or "",
-        "autores": ", ".join(a.get("nombre", "") for a in (entry.get("autores") or [])),
+        "autores": ", ".join(
+            " ".join(filter(None, [a.get("nombre", ""), a.get("apellido", "")])).strip()
+            for a in (entry.get("autores") or [])
+        ),
         "etiquetas": ", ".join(
             e.get("nombre", "") for e in (entry.get("etiquetas") or [])
         ),

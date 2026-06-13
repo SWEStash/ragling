@@ -506,7 +506,7 @@ class TestFetchCmsContenido:
                 "titulo": "Model Basics",
                 "descripcion": "An article about networks",
                 "fecha": "2024-01-15",
-                "autores": [{"name": "María García"}, {"name": "Juan López"}],
+                "autores": [{"name": "María", "apellido": "García"}, {"name": "Juan", "apellido": "López"}],
                 "etiquetas": [{"name": "redes"}, {"name": "modelo"}],
                 "sources": [
                     {
@@ -544,7 +544,7 @@ class TestFetchCmsContenido:
                     "titulo": "Model Basics",
                     "descripcion": "An article about networks",
                     "fecha": "2024-01-15",
-                    "autores": [{"name": "María García"}],
+                    "autores": [{"name": "María", "apellido": "García"}],
                     "etiquetas": [],
                     "sources": [
                         {
