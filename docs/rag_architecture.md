@@ -145,16 +145,29 @@ Instead, a two-stage approximation keeps memory usage bounded:
 SELECT d.langchain_id, d.content, d.langchain_metadata
 FROM {vector_store_table} d
 JOIN document_chunks dc ON dc.id = d.langchain_id::text
-WHERE dc.content_tsv @@ websearch_to_tsquery('spanish', :or_query)
+WHERE dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, :or_query)
+-- :pg_fts_config is 'spanish' or 'english', derived from detected_language
 LIMIT :candidates
 ```
 
 - Query words are OR-joined: `"árboles modelo"` → `"árboles OR modelo"`. OR maximizes
   recall for the candidate set; precision is handled in Stage 2.
-- `websearch_to_tsquery('spanish', …)` applies PostgreSQL's Spanish Snowball stemmer
-  to query terms, matching the stemming applied to `content_tsv` at index time.
+- `:pg_fts_config` is derived from `detected_language` (the ISO 639-1 code the router
+  LLM infers from the user's message) via `_LANG_TO_PG_FTS` (e.g. `"es"` → `"spanish"`).
+  Both sides apply the same Snowball stemmer — index time via `to_tsvector`, query time
+  via `websearch_to_tsquery` — so stemmed token forms match on both sides.
+- **Cross-language note**: BM25 is lexical — querying in language A for content indexed
+  in language B produces no candidates. Dense retrieval handles cross-language retrieval;
+  BM25 supplements within the same language only.
 - Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 10 × 5 = 50)
   via the GIN index on `content_tsv`.
+
+**Two language signals, different roles**: `content_language` (LLM-detected at index
+time via `generate_summary_with_language()`, stored in `metadata_["content_language"]`)
+determines which FTS stemmer is baked into each document chunk's `content_tsv`.
+`detected_language` (LLM-classified at query time from the user's message) determines
+which stemmer to apply to the search query. When both match, BM25 finds the correct
+stemmed tokens on both sides. See `docs/indexing.md` §8 for the index-side details.
 
 ### Stage 2 — Python BM25 reranking
 
@@ -302,7 +315,7 @@ All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
 |-----------|-------------|--------|
 | `chat_model_general` | Full-capability model (RAG generation) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
 | `chat_model_mini` | Mid-tier model (reserved; falls back to general) | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` |
-| `chat_model_nano` | Cheapest tier — used by `route_query`, `respond_casual`, `generate_title`, `generate_summary` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
+| `chat_model_nano` | Cheapest tier — used by `route_query`, `respond_casual`, `generate_title`, `generate_summary`, `generate_summary_with_language` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
 | `get_ragas_eval_llm()` | Ragas-native LLM for eval metrics + dataset generation (falls back: eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
 | `embedding_model` | `OpenAIEmbeddings` | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 

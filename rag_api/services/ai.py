@@ -5,10 +5,19 @@ from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import OpenAIEmbeddings
+from pydantic import BaseModel, Field
 
 from rag_api.config import get_settings
 
 settings = get_settings()
+
+
+class SummaryWithLanguage(BaseModel):
+    """Structured output for generate_summary_with_language."""
+
+    summary: str = Field(description="Brief summary in the content's original language.")
+    language: str = Field(description="ISO 639-1 code of the content language (e.g. 'es', 'en').")
+
 
 # ---------------------------------------------------------------------------
 # LLMs and embeddings
@@ -104,6 +113,33 @@ async def generate_summary(
     ]
     response = await model.ainvoke(messages)
     return response.content.strip().strip('"')
+
+
+async def generate_summary_with_language(
+    text: str,
+    title: Optional[str] = None,
+    max_length: int = 500,
+    model: BaseChatModel = chat_model_nano,
+) -> SummaryWithLanguage:
+    """Generate a brief summary and detect the content language in one LLM call."""
+    structured_model = model.with_structured_output(SummaryWithLanguage)
+    messages = [
+        SystemMessage(
+            content=(
+                "You are an assistant that generates brief summaries and detects content language. "
+                f"Respond with a summary (max {max_length} characters) in the content's original "
+                "language and the ISO 639-1 code of that language (e.g. 'es', 'en', 'pt')."
+            )
+        ),
+        HumanMessage(
+            content=(
+                f'Summarize the following content titled "{title}":\n\n{text}'
+                if title
+                else f"Summarize the following content:\n\n{text}"
+            )
+        ),
+    ]
+    return await structured_model.ainvoke(messages)
 
 
 async def generate_title(

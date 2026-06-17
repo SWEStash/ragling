@@ -41,7 +41,7 @@ from rag_api.models.db import (
     EmbeddingModel,
     IndexingQueue,
 )
-from rag_api.services.ai import generate_summary
+from rag_api.services.ai import generate_summary, generate_summary_with_language
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,10 @@ async def seed_active_embedding_model(
 # ---------------------------------------------------------------------------
 
 _YOUTUBE_RE = re.compile(r"(youtu\.be/|youtube\.com/watch\?.*v=)([\w-]+)")
+
+# Language codes supported for PostgreSQL FTS configs — must stay in sync with
+# _LANG_TO_PG_FTS in chat.py. Unknown codes fall back to the CMS locale.
+_SUPPORTED_CONTENT_LANGS = {"es", "en"}
 
 # Summary prefix injected into each chunk's page_content during indexing.
 # Exported so consumers (e.g. the generate node) can strip it without
@@ -974,17 +978,32 @@ class IndexingService:
             else:
                 source_summaries[src] = result[1]
 
-        # 9. Generate overall summary from concatenated per-source summaries (cheap)
+        # 9. Generate overall summary and detect content language from concatenated summaries.
+        # Using the aggregated summary (not raw source text) is cheaper and sufficient for
+        # language detection — summaries preserve the dominant language of the document.
+        # Falls back to ds_language (CMS locale) if the call fails or returns an
+        # unsupported language code.
         overall_summary = ""
+        content_language = ds_language
         try:
             if source_summaries:
                 combined_summaries = "\n\n".join(source_summaries.values())
-                overall_summary = await generate_summary(
+                result = await generate_summary_with_language(
                     text=combined_summaries, title=title
                 )
+                overall_summary = result.summary
+                if result.language and result.language in _SUPPORTED_CONTENT_LANGS:
+                    content_language = result.language
+                    if content_language != ds_language:
+                        logger.info(
+                            "Detected content language '%s' (CMS locale: '%s') for %s",
+                            content_language,
+                            ds_language,
+                            job.source_id,
+                        )
         except Exception as exc:
             logger.warning(
-                "Overall summary generation failed for %s: %s", job.source_id, exc
+                "Overall summary/language detection failed for %s: %s", job.source_id, exc
             )
 
         # 10. Build contextualized documents with per-source summary prefix for embedding.
@@ -1021,7 +1040,7 @@ class IndexingService:
                 language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
                 pgvector_table_name=self.vector_store.get_table_name(),
-                metadata_={**cms_metadata, "language": ds_language},
+                metadata_={**cms_metadata, "language": ds_language, "content_language": content_language},
             )
             self.db.add(doc_source)
             await self.db.flush()  # populate doc_source.id
@@ -1032,7 +1051,7 @@ class IndexingService:
         doc_source.chunk_count = len(texts)
         doc_source.status = "indexed"
         doc_source.last_indexed_at = datetime.now(timezone.utc)
-        doc_source.metadata_ = {**cms_metadata, "language": ds_language}
+        doc_source.metadata_ = {**cms_metadata, "language": ds_language, "content_language": content_language}
         doc_source.pgvector_table_name = self.vector_store.get_table_name()
         if active_model:
             doc_source.embedding_model_id = active_model.id
@@ -1045,7 +1064,7 @@ class IndexingService:
         await self._insert_document_chunks(
             source_id=doc_source.id,
             chunks_data=list(zip(embedding_ids, chunk_text_list)),
-            language=ds_language,
+            language=content_language,
         )
 
         await self.db.flush()

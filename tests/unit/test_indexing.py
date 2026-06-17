@@ -120,6 +120,13 @@ def _make_loaded_docs(texts=None):
     ]
 
 
+def _make_summary_with_language(summary="test summary", language="es"):
+    """Return a SummaryWithLanguage instance for use in test patches."""
+    from rag_api.services.ai import SummaryWithLanguage
+
+    return SummaryWithLanguage(summary=summary, language=language)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 1. _extract_youtube_id
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1573,6 +1580,10 @@ class TestHandleIndex:
                 "rag_api.services.indexing.generate_summary",
                 AsyncMock(return_value="test summary"),
             ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
         ):
             await svc._handle_index(job)
 
@@ -1613,6 +1624,10 @@ class TestHandleIndex:
                 "rag_api.services.indexing.generate_summary",
                 AsyncMock(return_value="test summary"),
             ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
         ):
             await svc._handle_index(job)
 
@@ -1651,7 +1666,7 @@ class TestHandleIndex:
         assert all(not d.page_content.startswith("[Resumen:") for d in embedded_docs)
 
     async def test_overall_summary_uses_per_source_summaries(self):
-        """generate_summary is called per source + once overall; doc_source gets summary key."""
+        """generate_summary is called per source; generate_summary_with_language once overall."""
         from rag_api.models.db import DocumentSource
 
         docs = [
@@ -1665,12 +1680,19 @@ class TestHandleIndex:
         svc = _make_indexing_service(db=db, vector_store=vs)
         svc._active_embedding_model = None
 
-        call_count = 0
+        per_source_count = 0
 
-        async def _fake_summary(text, title):
-            nonlocal call_count
-            call_count += 1
+        async def _fake_per_source_summary(text, title):
+            nonlocal per_source_count
+            per_source_count += 1
             return "resumen"
+
+        overall_count = 0
+
+        async def _fake_overall(text, title):
+            nonlocal overall_count
+            overall_count += 1
+            return _make_summary_with_language()
 
         job = _make_job()
         cms = _make_cms_result(sources=["http://a.com", "http://b.com"])
@@ -1686,13 +1708,18 @@ class TestHandleIndex:
             patch("rag_api.services.indexing._load_source", side_effect=_loader),
             patch(
                 "rag_api.services.indexing.generate_summary",
-                side_effect=_fake_summary,
+                side_effect=_fake_per_source_summary,
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                side_effect=_fake_overall,
             ),
         ):
             await svc._handle_index(job)
 
-        # 2 per-source + 1 overall = at least 3 calls (may differ if sources collapse)
-        assert call_count >= 2
+        # 2 per-source calls via generate_summary, 1 overall via generate_summary_with_language
+        assert per_source_count == 2
+        assert overall_count == 1
         added = db.add.call_args[0][0]
         assert isinstance(added, DocumentSource)
         # After flush/commit the metadata_ is set on the object; check the attribute was set
@@ -2203,6 +2230,10 @@ class TestHashBasedChangeDetection:
                 AsyncMock(return_value="summary"),
             ),
             patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+            patch(
                 "rag_api.services.indexing.IndexingService._update_cms_post_index",
                 AsyncMock(),
             ),
@@ -2251,6 +2282,10 @@ class TestHashBasedChangeDetection:
             patch(
                 "rag_api.services.indexing.generate_summary",
                 AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
             ),
             patch(
                 "rag_api.services.indexing.IndexingService._update_cms_post_index",
@@ -2302,6 +2337,10 @@ class TestHashBasedChangeDetection:
             patch(
                 "rag_api.services.indexing.generate_summary",
                 AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
             ),
             patch(
                 "rag_api.services.indexing.IndexingService._update_cms_post_index",
@@ -2737,3 +2776,206 @@ class TestTokenLeakagePrevention:
             await _load_source(external_url, settings)
 
         assert "Authorization" not in captured_headers
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Content language detection
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestContentLanguageDetection:
+    """Tests for LLM-based content language detection during indexing."""
+
+    async def test_detected_language_used_for_tsvector(self):
+        """When LLM detects 'en', _insert_document_chunks receives language='en'."""
+        docs = _make_loaded_docs(["This is English content."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        chunk_id = str(uuid4())
+        vs.aadd_documents = AsyncMock(return_value=[chunk_id])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        captured_language = []
+        original_insert = svc._insert_document_chunks
+
+        async def _capture_insert(source_id, chunks_data, language):
+            captured_language.append(language)
+            return await original_insert(source_id, chunks_data, language)
+
+        svc._insert_document_chunks = _capture_insert
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language(language="en")),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert captured_language == ["en"]
+
+    async def test_fallback_when_detection_fails(self):
+        """When generate_summary_with_language raises, falls back to ds_language."""
+        docs = _make_loaded_docs(["Test content."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        captured_language = []
+        original_insert = svc._insert_document_chunks
+
+        async def _capture_insert(source_id, chunks_data, language):
+            captured_language.append(language)
+            return await original_insert(source_id, chunks_data, language)
+
+        svc._insert_document_chunks = _capture_insert
+
+        job = _make_job()  # ds_language defaults to "es"
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(side_effect=RuntimeError("LLM unavailable")),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert captured_language == ["es"]
+
+    async def test_unknown_language_code_falls_back_to_ds_language(self):
+        """When LLM returns an unsupported code (e.g. 'pt'), falls back to ds_language."""
+        docs = _make_loaded_docs(["Conteúdo em português."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        captured_language = []
+        original_insert = svc._insert_document_chunks
+
+        async def _capture_insert(source_id, chunks_data, language):
+            captured_language.append(language)
+            return await original_insert(source_id, chunks_data, language)
+
+        svc._insert_document_chunks = _capture_insert
+
+        job = _make_job()  # ds_language = "es"
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumo"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language(language="pt")),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert captured_language == ["es"]
+
+    async def test_content_language_stored_in_metadata(self):
+        """Detected content_language is persisted in doc_source.metadata_."""
+        from rag_api.models.db import DocumentSource
+
+        docs = _make_loaded_docs(["This is English content."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language(language="en")),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        added = db.add.call_args[0][0]
+        assert isinstance(added, DocumentSource)
+        assert added.metadata_.get("content_language") == "en"
+
+    async def test_no_sources_skips_detection(self):
+        """When all per-source summaries fail, generate_summary_with_language is not called."""
+        docs = _make_loaded_docs(["Text."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        mock_with_lang = AsyncMock(return_value=_make_summary_with_language())
+
+        job = _make_job()
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(side_effect=RuntimeError("summary failed")),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                mock_with_lang,
+            ),
+        ):
+            await svc._handle_index(job)
+
+        mock_with_lang.assert_not_called()

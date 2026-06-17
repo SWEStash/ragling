@@ -5,6 +5,9 @@ Extracted from test_indexing_db.py so they can be reused across integration
 test files (webhook, queue, pipeline tests).
 """
 
+from unittest.mock import AsyncMock
+from unittest.mock import patch as mock_patch
+
 import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -19,6 +22,30 @@ from rag_api.models.db import (
 # All test source_ids share this prefix so the safety-net sweep in
 # cleanup_source can catch orphans even if a test crashes before registering.
 _IDX_PREFIX = "test-idx-"
+
+
+# ---------------------------------------------------------------------------
+# Language detection mock (autouse)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _mock_generate_summary_with_language():
+    """Patch generate_summary_with_language for all integration tests.
+
+    Integration tests mock all external I/O (LLM, CMS, Docling). This fixture
+    prevents the language detection call from reaching the real chat_model_nano.
+    Default language 'es' matches the CMS locale used in most test jobs.
+    Tests that exercise English FTS can add an inner patch override returning
+    language='en' inside their own with-patch block.
+    """
+    from rag_api.services.ai import SummaryWithLanguage
+
+    with mock_patch(
+        "rag_api.services.indexing.generate_summary_with_language",
+        AsyncMock(return_value=SummaryWithLanguage(summary="", language="es")),
+    ):
+        yield
 
 
 # ---------------------------------------------------------------------------

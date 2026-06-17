@@ -20,7 +20,7 @@ Four tables form the indexing domain (`rag_api/models/db.py`):
 | Table | Purpose |
 |-------|---------|
 | `EmbeddingModel` | Catalog of embedding model deployments. A partial-unique index enforces at most one active model (`is_active = True`). |
-| `DocumentSource` | One row per `(source_type, source_id, language)`. Holds the SHA-256 content hash used for change detection and a `metadata_` JSONB column containing the document summary written back from CMS. |
+| `DocumentSource` | One row per `(source_type, source_id, language)`. `language` is the CMS locale (e.g. `"es"`, `"en"`) — used as the identity key for deduplication and change detection only, **not** for stemming or search. Holds the SHA-256 content hash and a `metadata_` JSONB column with `"summary"` (written back from CMS after indexing), `"language"` (CMS locale copy), and `"content_language"` (LLM-detected actual content language — see §8). |
 | `DocumentChunk` | Shadow row per chunk. `id` matches the `langchain_id` in the pgvector table. `content_tsv` is a pre-computed `TSVECTOR` used for BM25 candidate retrieval. |
 | `IndexingQueue` | Job queue with a status machine: `pending → processing → completed/failed`. Supports exponential backoff and a cooldown guard. |
 
@@ -111,7 +111,7 @@ after step 13 starts the cooldown window.
 | 6 | Delete old chunks (`_delete_chunks`) | Cascade: `adelete` from pgvector + `DELETE` from `document_chunks` |
 | 7 | Split with `RecursiveCharacterTextSplitter.from_tiktoken_encoder` | Token-based splits (cl100k_base, 512 tokens, 50 overlap) — see §7 |
 | 8 | Generate per-source summaries in parallel | Each source summarized independently; failures are non-fatal (no prefix for that source) |
-| 9 | Generate overall summary from concatenated per-source summaries | Input is small (N × ≤500 chars) vs. full raw content (≤16k tokens) |
+| 9 | Generate overall summary **and detect content language** from concatenated per-source summaries via `generate_summary_with_language()` | Single LLM call returns both `summary` and ISO 639-1 `language` code. Detected language falls back to CMS locale if the call fails or returns an unsupported code. See §8. |
 | 10 | Build `contextualized_texts` — new `Document`s with `[Resumen: …]\n\n{chunk}` prefix | Contextual chunking — see §7 |
 | 11 | `aadd_documents(contextualized_texts)` → returns `embedding_ids` | Prefix-enhanced vectors stored in pgvector |
 | 12 | Upsert `DocumentSource` (title, hash, char_count, chunk_count, status, metadata_) | — |
@@ -158,17 +158,28 @@ is embedded in the vector only — it is **not** stored in `DocumentChunk.conten
 `DocumentChunk` stores a `content_tsv TSVECTOR` column precomputed at insert time:
 
 ```python
-func.to_tsvector('spanish', content)
+func.to_tsvector(content_language_pg_config, content)
+# content_language_pg_config ∈ {'spanish', 'english'}
 ```
 
-- **Spanish Snowball stemmer**: applied at indexing time. "red", "redes", and
-  "redndo" all stem to the same form — the same stemmer is applied to queries at
-  search time via `websearch_to_tsquery('spanish', …)`.
+- **Content language detection**: at step 9 of `_handle_index`,
+  `generate_summary_with_language()` returns an ISO 639-1 code alongside the overall
+  summary. This code (e.g. `"es"` → `"spanish"`, `"en"` → `"english"`) is mapped to
+  the PostgreSQL FTS config used for `to_tsvector()`. Falls back to the CMS locale
+  when detection fails or returns an unsupported code. Supported codes live in
+  `_SUPPORTED_CONTENT_LANGS` in `indexing.py` and must stay in sync with
+  `_LANG_TO_PG_FTS` in `chat.py`.
+- **`DocumentSource.language` is NOT used here.** It holds the CMS locale (e.g.
+  `"es"`) for identity and deduplication only. The LLM-detected `content_language`
+  (stored in `metadata_["content_language"]` for observability) drives the FTS config.
+- **Snowball stemmer**: once the FTS config is determined, the same stemmer applied at
+  index time (`to_tsvector`) is reused at query time (`websearch_to_tsquery`) — see
+  `docs/rag_architecture.md` §6 for the query-side language signal.
 - **GIN index** on `content_tsv`: enables fast `@@` operator queries for FTS candidate
   retrieval without a full table scan.
 - **No `content` column**: the original text lives only in the pgvector table
   (`langchain_id`). The shadow table stores only the tsvector and the chunk metadata
-  needed for BM25 reranking (see `docs/rag_architecture.md` §5 for the two-stage search).
+  needed for BM25 reranking (see `docs/rag_architecture.md` §6 for the two-stage search).
 
 ---
 
