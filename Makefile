@@ -1,7 +1,16 @@
-.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full
+.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run
 
 generate-samples:
 	uv run python tests/samples/generate.py
+
+# Re-index every DocumentSource: clears content_hash and enqueues a fresh
+# index job per source. Use after deploying changes that alter embedded
+# chunk text or the indexed metadata signal (e.g. migration 0007).
+reindex-all:
+	uv run python scripts/reindex_all.py
+
+reindex-all-dry-run:
+	uv run python scripts/reindex_all.py --dry-run
 
 seed-eval-db:
 	uv run python scripts/seed_eval_database.py

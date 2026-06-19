@@ -308,6 +308,129 @@ class TestDocumentSourceUpsert:
         )
 
 
+class TestMetadataTsvPopulation:
+    """_handle_index populates metadata_tsv on DocumentSource with weighted FTS."""
+
+    async def test_metadata_tsv_populated_after_indexing(
+        self, indexing_service, indexing_db_session, embedding_model_row, cleanup_source
+    ):
+        """After indexing, document_sources.metadata_tsv is non-NULL and matches FTS queries."""
+        source_id = f"{_IDX_PREFIX}meta-tsv-001"
+        cleanup_source.append(("contents", source_id))
+
+        job = _make_job(source_id=source_id)
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_CMS_RESPONSE),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(
+                    return_value=[
+                        Document(
+                            page_content=_SPANISH_CONTENT,
+                            metadata={"source_url": "http://localhost:1400/uploads/x.pdf"},
+                        )
+                    ]
+                ),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        ):
+            await indexing_service._handle_index(job)
+
+        from sqlalchemy import text
+
+        # 1. metadata_tsv is populated
+        row = await indexing_db_session.execute(
+            text(
+                "SELECT metadata_tsv IS NOT NULL AS has_tsv "
+                "FROM document_sources WHERE source_id = :sid"
+            ),
+            {"sid": source_id},
+        )
+        assert row.scalar_one() is True
+
+        # 2. FTS query against metadata_tsv matches title/author/tag terms.
+        #    _CMS_RESPONSE.metadata uses titulo="Model Basics",
+        #    autores="Test Autor", etiquetas="redes, similitud".
+        for term in ("redes", "autor", "modelo"):
+            match = await indexing_db_session.execute(
+                text(
+                    "SELECT source_id FROM document_sources "
+                    "WHERE source_id = :sid "
+                    "AND metadata_tsv @@ websearch_to_tsquery('spanish', unaccent(:q))"
+                ),
+                {"sid": source_id, "q": term},
+            )
+            assert match.scalar_one_or_none() == source_id, (
+                f"metadata_tsv should match '{term}'"
+            )
+
+    async def test_metadata_tsv_null_when_metadata_empty(
+        self, indexing_service, indexing_db_session, embedding_model_row, cleanup_source
+    ):
+        """A document with no titulo/autores/etiquetas/fecha has NULL metadata_tsv."""
+        source_id = f"{_IDX_PREFIX}meta-tsv-empty-001"
+        cleanup_source.append(("contents", source_id))
+
+        empty_response = {
+            "sources": ["http://localhost:1400/uploads/x.pdf"],
+            "metadata": {
+                "documentId": "doc-empty",
+                "titulo": "",
+                "descripcion": "",
+                "fecha": "",
+                "autores": "",
+                "etiquetas": "",
+            },
+        }
+        job = _make_job(source_id=source_id)
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=empty_response),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(
+                    return_value=[
+                        Document(
+                            page_content=_SPANISH_CONTENT,
+                            metadata={"source_url": "http://localhost:1400/uploads/x.pdf"},
+                        )
+                    ]
+                ),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        ):
+            await indexing_service._handle_index(job)
+
+        from sqlalchemy import text
+
+        row = await indexing_db_session.execute(
+            text(
+                "SELECT metadata_tsv FROM document_sources WHERE source_id = :sid"
+            ),
+            {"sid": source_id},
+        )
+        assert row.scalar_one() is None
+
+
 # ---------------------------------------------------------------------------
 # 2. TestDocumentChunkPersistence
 # ---------------------------------------------------------------------------

@@ -854,7 +854,15 @@ def _dedup_context_summaries(docs: list) -> list[str]:
     and the [Resumen: ...] summary prefix is kept only on the first chunk per source.
     Returns one string per source group — exactly what the generate node sends to the LLM.
     """
-    from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
+    from rag_api.services.indexing import (
+        CHUNK_METADATA_PREFIX_RE,
+        CHUNK_SUMMARY_PREFIX_RE,
+    )
+
+    def _strip_prefixes(text: str) -> str:
+        text = CHUNK_METADATA_PREFIX_RE.sub("", text, count=1)
+        text = CHUNK_SUMMARY_PREFIX_RE.sub("", text, count=1)
+        return text
 
     source_order: list[str] = []
     chunks_by_source: dict[str, list] = {}
@@ -877,7 +885,7 @@ def _dedup_context_summaries(docs: list) -> list[str]:
         chunks = chunks_by_source[src]
         header = f"Source: {chunks[0].metadata}"
         chunk_texts = [
-            CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1) if i > 0 else cd.page_content
+            _strip_prefixes(cd.page_content) if i > 0 else cd.page_content
             for i, cd in enumerate(chunks)
         ]
         result.append(header + "\n" + "\n\n".join(chunk_texts))

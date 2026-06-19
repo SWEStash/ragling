@@ -139,17 +139,29 @@ Chunks lose document-level context when split: a chunk about "the second phase" 
 embedding model no signal about whether the document is about optimization, evaluation, or
 something else.
 
-The pipeline prepends a source summary before embedding:
+The pipeline prepends two structured headers before embedding:
 
 ```
+[Metadatos: Título: … | Autores: … | Etiquetas: … | Fecha: …]
 [Resumen: <source summary>]
 
 <original chunk text>
 ```
 
-Each vector encodes both what the chunk says *and* what the document is about. The prefix
-is embedded in the vector only — it is **not** stored in `DocumentChunk.content_tsv` and
-**not** sent to the BM25 pipeline, so keyword search operates on clean text.
+Each vector encodes the chunk content, the document-level summary, **and** the document
+metadata. The metadata header makes dense retrieval metadata-aware: BPE tokenizers
+embed proper nouns and short label tokens coherently, so queries that mention an
+author, tag, or year literal surface chunks from the matching documents through
+vector similarity. Empty metadata fields are omitted; if no metadata is available the
+`[Metadatos: …]` line is skipped entirely.
+
+Both prefixes are part of `page_content` in the vector store and are stripped from
+non-first chunks per source by `_format_active_context` at prompt-formatting time
+(see `rag_api/services/chat.py`) so the LLM receives them only once per source.
+
+The prefixes are **not** stored in `DocumentChunk.content_tsv`. BM25's chunk-body
+candidate pool stays clean of metadata noise; the metadata signal enters BM25 through
+the separate `metadata_tsv` column on `DocumentSource` (see §9).
 
 ---
 
@@ -183,7 +195,42 @@ func.to_tsvector(content_language_pg_config, content)
 
 ---
 
-## 9. Config Reference
+## 9. Metadata-Aware BM25 (`DocumentSource.metadata_tsv`)
+
+`DocumentSource` carries a separate `metadata_tsv TSVECTOR` column populated at
+upsert time in step 12 of `_handle_index`:
+
+```python
+to_tsvector(content_language_pg_config, unaccent(title || ' ' || autores || ' ' || etiquetas || ' ' || fecha))
+```
+
+- The `unaccent` PostgreSQL extension (`CREATE EXTENSION IF NOT EXISTS unaccent`,
+  applied by migration `0007`) normalises diacritics on both index and query sides
+  so `"García"` ↔ `"Garcia"` match. BM25 Stage 1 SQL also wraps the query in
+  `unaccent(:or_query)` for the same reason.
+- Same FTS config as `content_tsv` (Spanish or English) so Snowball stemming is
+  symmetric across both branches.
+- GIN-indexed (`ix_document_sources_metadata_tsv`) for fast `@@` queries.
+- OR-joined with `content_tsv` in BM25 Stage 1 (see `docs/rag_architecture.md` §6).
+- `NULL` when all four metadata fields are empty — the OR branch is simply not
+  matched in that case.
+
+### Why two channels?
+
+| Path | What metadata it sees | Mechanism |
+|------|----------------------|-----------|
+| Dense (vector) | `[Metadatos: …]` header prepended to chunk text before embedding | Semantic: BPE tokens for proper nouns, year literals, tag terms |
+| Sparse (BM25) | `metadata_tsv` on `document_sources`, OR-joined into Stage 1 SQL | Lexical: stemmed/unaccented exact match on title/authors/tags/fecha |
+
+The two channels are complementary and fuse via existing RRF: dense handles
+semantic matches (synonyms, fuzzy author references, topical tag relations);
+sparse handles literal matches (exact names, year literals, exact tag terms).
+Re-indexing existing documents is required to populate `metadata_tsv` and to
+inject the metadata header into every chunk's embedding.
+
+---
+
+## 10. Config Reference
 
 All settings are in `rag_api/config.py` (`Settings` class):
 

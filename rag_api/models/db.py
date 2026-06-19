@@ -166,6 +166,11 @@ class DocumentSource(Base):
             postgresql_using="gin",
             postgresql_ops={"metadata": "jsonb_path_ops"},
         ),
+        Index(
+            "ix_document_sources_metadata_tsv",
+            "metadata_tsv",
+            postgresql_using="gin",
+        ),
     )
 
     id: Mapped[uuid4] = mapped_column(
@@ -200,6 +205,11 @@ class DocumentSource(Base):
         DateTime(timezone=True), nullable=True
     )
     metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB, nullable=True)
+    # Weighted FTS vector built from title + autores + etiquetas + fecha at index
+    # time (with unaccent applied). OR-joined into BM25 Stage 1 so author/tag/year
+    # queries surface chunks whose document metadata matches even when the chunk
+    # body does not contain the query terms.
+    metadata_tsv: Mapped[Optional[Any]] = mapped_column(TSVECTOR, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

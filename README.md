@@ -140,7 +140,7 @@ Migration chain:
 | `0002` | `embedding_models`, `document_sources`, `document_chunks`, `indexing_queue` tables |
 | `0003` | `feedback` table |
 
-> **Note:** There is no need to run `CREATE EXTENSION vector` manually. Migration `0000` handles it with `CREATE EXTENSION IF NOT EXISTS vector`.
+> **Note:** There is no need to run `CREATE EXTENSION` manually. Migration `0000` creates the `vector` extension and migration `0007` creates the `unaccent` extension (used for diacritic-insensitive metadata-aware retrieval) — both with `CREATE EXTENSION IF NOT EXISTS`.
 
 ### Additional tables (created at app startup)
 

@@ -824,3 +824,84 @@ class TestDetectedLanguage:
 
         # Last turn sets detected_language to "en" (reducer: _last_value)
         assert result.get("detected_language") == "en"
+
+
+class TestFormatActiveContext:
+    """Verify the _format_active_context helper strips metadata + summary
+    prefixes from non-first chunks per source so the LLM context isn't
+    cluttered with the same header repeated for every chunk."""
+
+    def test_strips_both_prefixes_for_non_first_chunk(self):
+        from rag_api.services.chat import _format_active_context
+
+        meta_prefix = "[Metadatos: Título: T | Autores: A]\n"
+        summ_prefix = "[Resumen: summary]\n\n"
+        body1 = "Body 1."
+        body2 = "Body 2."
+
+        cd1 = ContextDoc(
+            doc_id="1",
+            page_content=meta_prefix + summ_prefix + body1,
+            metadata={"source_url": "http://src/a"},
+            rrf_score=0.9,
+            turn=1,
+        )
+        cd2 = ContextDoc(
+            doc_id="2",
+            page_content=meta_prefix + summ_prefix + body2,
+            metadata={"source_url": "http://src/a"},
+            rrf_score=0.8,
+            turn=1,
+        )
+
+        out = _format_active_context([cd1, cd2])
+
+        # First chunk keeps both prefixes (attribution for the LLM)
+        assert meta_prefix in out
+        assert summ_prefix in out
+        # Second chunk has both stripped — exactly one occurrence of each prefix
+        assert out.count("[Metadatos:") == 1
+        assert out.count("[Resumen:") == 1
+        # Both bodies are still present
+        assert body1 in out
+        assert body2 in out
+
+    def test_strips_metadata_when_summary_prefix_absent(self):
+        from rag_api.services.chat import _format_active_context
+
+        meta_prefix = "[Metadatos: Título: T]\n"
+        body = "Chunk body."
+
+        cd1 = ContextDoc(
+            doc_id="1",
+            page_content=meta_prefix + body,
+            metadata={"source_url": "http://src/a"},
+            rrf_score=0.9,
+            turn=1,
+        )
+        cd2 = ContextDoc(
+            doc_id="2",
+            page_content=meta_prefix + body,
+            metadata={"source_url": "http://src/a"},
+            rrf_score=0.8,
+            turn=1,
+        )
+
+        out = _format_active_context([cd1, cd2])
+        # Metadata prefix appears exactly once (first chunk); second chunk stripped.
+        assert out.count("[Metadatos:") == 1
+        assert out.count(body) == 2
+
+    def test_no_prefix_chunks_pass_through_unchanged(self):
+        from rag_api.services.chat import _format_active_context
+
+        body = "Text without prefixes."
+        cd = ContextDoc(
+            doc_id="1",
+            page_content=body,
+            metadata={"source_url": "http://src/a"},
+            rrf_score=0.9,
+            turn=1,
+        )
+        out = _format_active_context([cd])
+        assert body in out

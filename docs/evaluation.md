@@ -230,6 +230,23 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 7. Logs scores to Langfuse (if credentials are real): per-question scores to each question's trace (`ragas_*`) and aggregated means to the shared eval run span
 8. Generates a per-question-type breakdown (single-hop vs multi-hop)
 
+**Metadata-aware retrieval regression (`tests/evaluation/test_metadata_aware_retrieval.py`):**
+
+A lightweight regression suite (no Ragas, no LLM scoring) that exercises
+metadata-aware retrieval against the same `rag_eval` collection. Hand-crafted
+queries that mention author names, multi-word tags, accent-variant author
+names, and year literals must each surface their target document in the
+retrieved `active_context`. Guards against regressions in:
+
+- `document_sources.metadata_tsv` population at index time
+- The `[Metadatos: …]` chunk header used by dense retrieval
+- The OR-joined `ds.metadata_tsv @@ websearch_to_tsquery(…, unaccent(...))`
+  branch in BM25 Stage 1 SQL
+
+When this suite is run after a content or topic-metadata change, re-seed the
+eval DB with `make seed-eval-db-clean` so the new metadata fields propagate
+into `metadata_tsv` and the embedded chunk headers.
+
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
 1. Loads `eval_multiturn_dataset.json` (skips if missing)
 2. Replays each conversation through the real `RAGAssistant` with LangGraph checkpointing

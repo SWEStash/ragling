@@ -318,6 +318,16 @@ async def e2e_client(e2e_assistant, e2e_store, e2e_sync_engine):
     app.dependency_overrides[rag_api.dependencies.get_assistant] = _get_e2e_assistant
     app.state.store = e2e_store
 
+    from rag_api.services.rate_limit import RateLimiterService
+
+    app.state.rate_limiter = RateLimiterService(
+        storage_uri="memory://",
+        limits_config={
+            "llm": ["10000/minute", "100000/day"],
+            "m2m": ["10000/minute"],
+        },
+    )
+
     with patch(
         "rag_api.dependencies.generate_title",
         new=AsyncMock(return_value="E2E Test Conversation"),

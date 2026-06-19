@@ -52,6 +52,23 @@ make generate-eval-data      # generate silver Q&A pairs (~$2 in LLM costs)
 make generate-multiturn-data # generate multi-turn conversations (~$0.50 in LLM costs)
 ```
 
+**Re-seeding required after metadata-aware retrieval changes.** Schema migration
+`0007` adds the `metadata_tsv` column to `document_sources` and creates the
+`unaccent` extension. Both the embedded chunk text (now prefixed with
+`[Metadatos: …]`) and the document-level `metadata_tsv` are populated at index
+time, so existing test/eval/e2e databases must be re-seeded with the `-clean`
+variants after applying the migration:
+
+```bash
+uv run alembic upgrade head
+make seed-e2e-db-clean
+make seed-eval-db-clean
+make seed-user-content-eval-db-clean
+```
+
+The hand-crafted eval dataset JSON files (`tests/evaluation/datasets/*.json`) do
+not need regeneration.
+
 ### Makefile targets
 
 | Target | Command | Purpose |

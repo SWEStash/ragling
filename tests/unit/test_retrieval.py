@@ -951,6 +951,17 @@ class TestBM25LanguageAwareness:
         params = mock_session.execute.call_args[0][1]
         assert params["pg_fts_config"] == "spanish"
 
+    async def test_sql_includes_metadata_tsv_branch_with_unaccent(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """BM25 Stage 1 SQL OR-joins metadata_tsv and wraps the query with unaccent()."""
+        await rag_hybrid._bm25_search("García", k=5, lang="es")
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        rendered_sql = str(mock_session.execute.call_args[0][0])
+        assert "dc.content_tsv @@" in rendered_sql
+        assert "ds.metadata_tsv @@" in rendered_sql
+        assert "unaccent(:or_query)" in rendered_sql
+
     async def test_detected_language_propagates_to_bm25(
         self,
         mock_vector_store,

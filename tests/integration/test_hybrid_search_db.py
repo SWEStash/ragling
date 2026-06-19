@@ -577,3 +577,247 @@ class TestBM25EnglishLanguage:
         for doc, score in results:
             assert isinstance(doc.page_content, str)
             assert isinstance(score, float)
+
+
+# ---------------------------------------------------------------------------
+# 4. TestBM25MetadataAware — metadata_tsv participation in Stage 1 candidate retrieval
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def metadata_aware_seeded(
+    pg_async_engine, pg_engine_v2, mock_embedding_model, create_custom_schema
+):
+    """Seed a DocumentSource whose chunk body never mentions the author/tag/year,
+    so the only way to retrieve it via BM25 is through metadata_tsv.
+
+    Body: a generic Spanish sentence with no proper nouns or year literals.
+    Metadata:
+        - autores: "García López" (diacritic — tests unaccent + symmetric FTS)
+        - etiquetas: "validación, métricas" (multi-word tag)
+        - fecha: "2023-05-15" (year literal)
+    """
+    from langchain_postgres import PGVectorStore
+
+    from rag_api.services.indexing import _CHUNK_METADATA_OPEN
+
+    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+    vector_store = await PGVectorStore.create(
+        engine=pg_engine_v2,
+        table_name="rag_int_test",
+        embedding_service=mock_embedding_model,
+    )
+
+    body = "Este documento describe técnicas para usar un modelo base."
+    # Mimic the indexing pipeline: the embedded/stored page_content carries the
+    # metadata header so BM25 Stage 2 ranking sees metadata terms even though
+    # the raw body doesn't contain them.
+    metadata_header = (
+        f"{_CHUNK_METADATA_OPEN}"
+        "Título: Uso de Modelos | Autores: García López | "
+        "Etiquetas: validación, métricas | Fecha: 2023-05-15]\n"
+    )
+    embedded_content = metadata_header + body
+
+    chunk_id = cms_id("metadata-aware-doc-1")
+    inserted_embedding_model = False
+    doc_source_id = None
+
+    async with factory() as session:
+        async with session.begin():
+            result = await session.execute(
+                select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
+            )
+            model = result.scalar_one_or_none()
+            if model is None:
+                model = EmbeddingModel(
+                    provider="test",
+                    model_name="test-embedding-3-small",
+                    dimensions=1536,
+                    is_active=True,
+                )
+                session.add(model)
+                await session.flush()
+                inserted_embedding_model = True
+            embedding_model_id = model.id
+
+            # DocumentSource with populated metadata_tsv (mimics indexing.py step 12)
+            doc_source = DocumentSource(
+                source_type="contents",
+                source_id="test-metadata-aware",
+                title="Uso de Modelos",
+                language="es",
+                embedding_model_id=embedding_model_id,
+                pgvector_table_name="rag_int_test",
+                metadata_={
+                    "titulo": "Uso de Modelos",
+                    "autores": "García López",
+                    "etiquetas": "validación, métricas",
+                    "fecha": "2023-05-15",
+                    "language": "es",
+                },
+            )
+            session.add(doc_source)
+            await session.flush()
+            doc_source_id = doc_source.id
+
+            # Populate metadata_tsv exactly as indexing.py does
+            await session.execute(
+                text(
+                    "UPDATE document_sources "
+                    "SET metadata_tsv = to_tsvector('spanish', unaccent(:meta_text)) "
+                    "WHERE id = :id"
+                ),
+                {
+                    "meta_text": (
+                        "Uso de Modelos García López "
+                        "validación, métricas 2023-05-15"
+                    ),
+                    "id": doc_source_id,
+                },
+            )
+
+            # content_tsv stays clean of metadata noise (matches indexing.py step 13).
+            await session.execute(
+                text(
+                    "INSERT INTO document_chunks "
+                    "(id, document_source_id, chunk_index, content_tsv) "
+                    "VALUES (:id, :sid, 0, to_tsvector('spanish', :content))"
+                ),
+                {"id": chunk_id, "sid": doc_source_id, "content": body},
+            )
+
+    # Insert vector row with embedded_content as page_content (mirrors aadd_documents)
+    from langchain_core.documents import Document as LCDocument
+
+    await vector_store.aadd_documents(
+        [LCDocument(page_content=embedded_content, metadata={"source_url": "x"})],
+        ids=[chunk_id],
+    )
+
+    yield {
+        "doc_source_id": doc_source_id,
+        "chunk_id": chunk_id,
+        "vector_store": vector_store,
+        "body": body,
+    }
+
+    # Teardown
+    async with factory() as session:
+        async with session.begin():
+            await session.execute(
+                delete(DocumentChunk).where(
+                    DocumentChunk.document_source_id == doc_source_id
+                )
+            )
+            await session.execute(
+                delete(DocumentSource).where(DocumentSource.id == doc_source_id)
+            )
+            if inserted_embedding_model:
+                await session.execute(
+                    delete(EmbeddingModel).where(
+                        EmbeddingModel.id == embedding_model_id
+                    )
+                )
+            await session.execute(
+                text("DELETE FROM rag_int_test WHERE langchain_id::text = :id"),
+                {"id": chunk_id},
+            )
+
+
+@pytest.fixture
+def metadata_aware_assistant(
+    metadata_aware_seeded, mock_chat_model, pg_async_engine
+):
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
+
+    factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+    return RAGAssistant(
+        vector_store=metadata_aware_seeded["vector_store"],
+        chat_model=mock_chat_model,
+        db_session_factory=factory,
+        checkpointer=MemorySaver(serde=CHECKPOINT_SERDE),
+        score_threshold=0.0,
+        bm25_min_score=0.0,
+    )
+
+
+class TestBM25MetadataAware:
+    async def test_bm25_finds_document_by_author_name(
+        self, metadata_aware_assistant, metadata_aware_seeded
+    ):
+        """Author query surfaces chunk whose body never mentions the author."""
+        results = await metadata_aware_assistant._bm25_search("García", k=5, lang="es")
+        chunk_id = metadata_aware_seeded["chunk_id"]
+        ids = [doc.id for doc, _ in results]
+        assert chunk_id in ids, (
+            f"Expected metadata-aware chunk {chunk_id} in BM25 results; got {ids}"
+        )
+
+    async def test_bm25_finds_document_by_accent_variant(
+        self, metadata_aware_assistant, metadata_aware_seeded
+    ):
+        """unaccent() lets 'Garcia' (no accent) match autores 'García' (with accent)."""
+        results = await metadata_aware_assistant._bm25_search(
+            "Garcia", k=5, lang="es"
+        )
+        chunk_id = metadata_aware_seeded["chunk_id"]
+        ids = [doc.id for doc, _ in results]
+        assert chunk_id in ids
+
+    async def test_bm25_finds_document_by_tag(
+        self, metadata_aware_assistant, metadata_aware_seeded
+    ):
+        """Tag query surfaces chunk via metadata_tsv even though body lacks the term."""
+        results = await metadata_aware_assistant._bm25_search(
+            "validación", k=5, lang="es"
+        )
+        chunk_id = metadata_aware_seeded["chunk_id"]
+        ids = [doc.id for doc, _ in results]
+        assert chunk_id in ids
+
+    async def test_bm25_finds_document_by_year_literal(
+        self, metadata_aware_assistant, metadata_aware_seeded
+    ):
+        """Year-only query matches fecha lexeme '2023' parsed from '2023-05-15'."""
+        results = await metadata_aware_assistant._bm25_search(
+            "2023", k=5, lang="es"
+        )
+        chunk_id = metadata_aware_seeded["chunk_id"]
+        ids = [doc.id for doc, _ in results]
+        assert chunk_id in ids
+
+
+class TestMetadataTsvSchema:
+    async def test_unaccent_extension_available(self, pg_async_engine):
+        """The unaccent extension must be present (created by migration 0007)."""
+        factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+        async with factory() as session:
+            result = await session.execute(
+                text("SELECT extname FROM pg_extension WHERE extname = 'unaccent'")
+            )
+            assert result.scalar_one_or_none() == "unaccent"
+
+    async def test_metadata_tsv_column_and_index_present(self, pg_async_engine):
+        """document_sources has metadata_tsv TSVECTOR column with GIN index."""
+        factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
+        async with factory() as session:
+            col = await session.execute(
+                text(
+                    "SELECT data_type FROM information_schema.columns "
+                    "WHERE table_name = 'document_sources' "
+                    "AND column_name = 'metadata_tsv'"
+                )
+            )
+            assert col.scalar_one_or_none() == "tsvector"
+
+            idx = await session.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE tablename = 'document_sources' "
+                    "AND indexname = 'ix_document_sources_metadata_tsv'"
+                )
+            )
+            assert idx.scalar_one_or_none() == "ix_document_sources_metadata_tsv"

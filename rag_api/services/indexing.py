@@ -106,6 +106,42 @@ CHUNK_SUMMARY_PREFIX_RE = re.compile(
     r"^" + re.escape(_CHUNK_SUMMARY_OPEN) + r".*?" + re.escape(_CHUNK_SUMMARY_CLOSE),
     re.DOTALL,
 )
+
+# Metadata header prepended to each chunk before embedding. Makes dense
+# retrieval metadata-aware: queries mentioning authors, titles, tags, or
+# year literals embed close to chunks from the matching documents because
+# BPE tokenizers encode named entities coherently. Stripped from non-first
+# chunks per source at prompt-formatting time (see chat._format_active_context).
+_CHUNK_METADATA_OPEN = "[Metadatos: "
+_CHUNK_METADATA_CLOSE = "]\n"
+CHUNK_METADATA_PREFIX_RE = re.compile(
+    r"^" + re.escape(_CHUNK_METADATA_OPEN) + r".*?" + re.escape(_CHUNK_METADATA_CLOSE),
+    re.DOTALL,
+)
+
+
+def _metadata_header(cms_metadata: dict) -> str:
+    """Build a compact metadata header to prepend to each chunk before embedding.
+
+    Fields are joined with ' | ' separators in label-value form so the embedding
+    model receives them as natural text tokens. Empty fields are omitted. Returns
+    "" when no metadata is available so callers can concatenate unconditionally.
+    """
+    parts = []
+    for label, key in (
+        ("Título", "titulo"),
+        ("Autores", "autores"),
+        ("Etiquetas", "etiquetas"),
+        ("Fecha", "fecha"),
+    ):
+        val = (cms_metadata.get(key) or "").strip()
+        if val:
+            parts.append(f"{label}: {val}")
+    if not parts:
+        return ""
+    return f"{_CHUNK_METADATA_OPEN}{' | '.join(parts)}{_CHUNK_METADATA_CLOSE}"
+
+
 _IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tiff", ".tif", ".bmp", ".gif", ".webp"}
 _SUPPORTED_EXTENSIONS = {
     ".pdf",
@@ -1006,16 +1042,25 @@ class IndexingService:
                 "Overall summary/language detection failed for %s: %s", job.source_id, exc
             )
 
-        # 10. Build contextualized documents with per-source summary prefix for embedding.
-        # split_documents propagates each parent doc's metadata (including "source_url")
-        # to its chunks, so `doc.metadata["source_url"]` here is the same source URL used
-        # as the key in source_summaries — the lookup correctly maps chunk → source summary.
+        # 10. Build contextualized documents with metadata header + per-source
+        # summary prefix for embedding. split_documents propagates each parent
+        # doc's metadata (including "source_url") to its chunks, so
+        # `doc.metadata["source_url"]` here is the same source URL used as the
+        # key in source_summaries — the lookup correctly maps chunk → source summary.
+        # The metadata header makes dense retrieval metadata-aware without
+        # touching the retrieval pipeline; sparse retrieval gets metadata
+        # awareness via the metadata_tsv column populated in step 12.
+        metadata_header = _metadata_header(cms_metadata)
         contextualized_texts = [
             Document(
                 page_content=(
-                    f"{_CHUNK_SUMMARY_OPEN}{source_summaries[src]}{_CHUNK_SUMMARY_CLOSE}{doc.page_content}"
-                    if (src := doc.metadata.get("source_url", "")) in source_summaries
-                    else doc.page_content
+                    metadata_header
+                    + (
+                        f"{_CHUNK_SUMMARY_OPEN}{source_summaries[src]}{_CHUNK_SUMMARY_CLOSE}"
+                        if (src := doc.metadata.get("source_url", "")) in source_summaries
+                        else ""
+                    )
+                    + doc.page_content
                 ),
                 metadata=doc.metadata,
             )
@@ -1055,6 +1100,25 @@ class IndexingService:
         doc_source.pgvector_table_name = self.vector_store.get_table_name()
         if active_model:
             doc_source.embedding_model_id = active_model.id
+
+        # Populate metadata_tsv for BM25 Stage 1 metadata-aware candidate retrieval.
+        # Uses the same FTS config as content_tsv (content_language) so query-side
+        # stemming is symmetric. Wrapped in unaccent() so author names match across
+        # diacritic variants ("García" ↔ "Garcia").
+        pg_fts_config = "spanish" if content_language == "es" else "english"
+        metadata_text_parts = [
+            title or "",
+            cms_metadata.get("autores") or "",
+            cms_metadata.get("etiquetas") or "",
+            cms_metadata.get("fecha") or "",
+        ]
+        metadata_text = " ".join(p for p in metadata_text_parts if p.strip())
+        if metadata_text.strip():
+            doc_source.metadata_tsv = func.to_tsvector(
+                pg_fts_config, func.unaccent(metadata_text)
+            )
+        else:
+            doc_source.metadata_tsv = None
 
         job.document_source_id = doc_source.id
 

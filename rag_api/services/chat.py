@@ -24,7 +24,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from rag_api.models.chat import ContextDoc, RouterOutput
-from rag_api.services.indexing import CHUNK_SUMMARY_PREFIX_RE
+from rag_api.services.indexing import (
+    CHUNK_METADATA_PREFIX_RE,
+    CHUNK_SUMMARY_PREFIX_RE,
+)
 
 # Maps ISO 639-1 language codes to PostgreSQL FTS configuration names.
 # Extend this dict to support additional languages — no other code changes needed.
@@ -146,14 +149,22 @@ def _format_active_context(active_context: list[ContextDoc]) -> str:
         else:
             no_source_chunks.append(cd)
 
+    def _strip_chunk_prefixes(text: str) -> str:
+        """Strip both metadata and summary prefixes from a chunk's page_content.
+
+        Used for non-first chunks in a source group so the prompt doesn't repeat
+        the same metadata/summary header for every chunk from the same source.
+        """
+        text = CHUNK_METADATA_PREFIX_RE.sub("", text, count=1)
+        text = CHUNK_SUMMARY_PREFIX_RE.sub("", text, count=1)
+        return text
+
     doc_parts: list[str] = []
     for src in source_order:
         chunks = chunks_by_source[src]
         header = f"Source: {chunks[0].metadata}"
         chunk_texts = [
-            CHUNK_SUMMARY_PREFIX_RE.sub("", cd.page_content, count=1)
-            if i > 0
-            else cd.page_content
+            _strip_chunk_prefixes(cd.page_content) if i > 0 else cd.page_content
             for i, cd in enumerate(chunks)
         ]
         doc_parts.append(header + "\n" + "\n\n".join(chunk_texts))
@@ -764,6 +775,10 @@ class RAGAssistant:
         or_query = " OR ".join(words)  # e.g. "árboles modelo" → "árboles OR modelo"
 
         pg_fts_config = _LANG_TO_PG_FTS.get(lang, "spanish")
+        # Candidate pool expands to include chunks from documents whose metadata
+        # tsvector matches (title / autores / etiquetas / fecha — see indexing.py
+        # step 12). Both branches use unaccent() on the query so author names
+        # match across diacritic variants ("García" ↔ "Garcia").
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,
@@ -773,7 +788,9 @@ class RAGAssistant:
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
             JOIN document_sources ds ON ds.id = dc.document_source_id
                 AND (ds.pgvector_table_name = :table_name OR ds.pgvector_table_name IS NULL)
-            WHERE dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, :or_query)
+            WHERE
+                dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+                OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
             LIMIT :candidates
         """)
 

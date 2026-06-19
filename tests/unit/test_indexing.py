@@ -1589,7 +1589,11 @@ class TestHandleIndex:
 
         vs.aadd_documents.assert_called_once()
         embedded_docs = vs.aadd_documents.call_args[0][0]
-        assert all(d.page_content.startswith("[Resumen:") for d in embedded_docs)
+        # CMS result fixture has all metadata fields populated, so each chunk's
+        # page_content gets both the metadata header and the summary prefix.
+        for d in embedded_docs:
+            assert d.page_content.startswith("[Metadatos:")
+            assert "[Resumen: test summary]" in d.page_content
 
     async def test_document_chunks_use_original_text(self):
         """_insert_document_chunks receives original chunk text without the summary prefix."""
@@ -2979,3 +2983,197 @@ class TestContentLanguageDetection:
             await svc._handle_index(job)
 
         mock_with_lang.assert_not_called()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 13. Metadata header — _metadata_header, CHUNK_METADATA_PREFIX_RE, _handle_index
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestMetadataHeader:
+    def test_renders_all_fields(self):
+        from rag_api.services.indexing import _metadata_header
+
+        header = _metadata_header(
+            {
+                "titulo": "Uso de Modelos",
+                "autores": "García López",
+                "etiquetas": "validación, métricas",
+                "fecha": "2023-05-15",
+            }
+        )
+        assert header == (
+            "[Metadatos: Título: Uso de Modelos | Autores: García López | "
+            "Etiquetas: validación, métricas | Fecha: 2023-05-15]\n"
+        )
+
+    def test_omits_empty_fields(self):
+        from rag_api.services.indexing import _metadata_header
+
+        header = _metadata_header({"titulo": "Solo Título", "autores": "", "etiquetas": None})
+        assert header == "[Metadatos: Título: Solo Título]\n"
+
+    def test_returns_empty_when_no_metadata(self):
+        from rag_api.services.indexing import _metadata_header
+
+        assert _metadata_header({}) == ""
+        assert _metadata_header({"titulo": "", "autores": "", "etiquetas": "", "fecha": ""}) == ""
+
+    def test_strips_whitespace_from_values(self):
+        from rag_api.services.indexing import _metadata_header
+
+        header = _metadata_header({"titulo": "  Padded  ", "autores": "   "})
+        assert header == "[Metadatos: Título: Padded]\n"
+
+
+class TestChunkMetadataPrefixRegex:
+    def test_strips_prefix(self):
+        from rag_api.services.indexing import CHUNK_METADATA_PREFIX_RE
+
+        text = "[Metadatos: Título: T | Autores: A]\nCuerpo del documento."
+        assert CHUNK_METADATA_PREFIX_RE.sub("", text) == "Body of the document."
+
+    def test_strips_only_first_occurrence(self):
+        from rag_api.services.indexing import CHUNK_METADATA_PREFIX_RE
+
+        # Re-using the regex with count=1 (as in chat._strip_chunk_prefixes) ensures
+        # only the leading metadata block is removed even if "[Metadatos:" appears
+        # later in the body verbatim.
+        text = "[Metadatos: A]\n[Metadatos: B]\nBody"
+        assert CHUNK_METADATA_PREFIX_RE.sub("", text, count=1) == "[Metadatos: B]\nBody"
+
+    def test_does_not_match_body_without_prefix(self):
+        from rag_api.services.indexing import CHUNK_METADATA_PREFIX_RE
+
+        text = "Plain text without a prefix."
+        assert CHUNK_METADATA_PREFIX_RE.sub("", text) == text
+
+    def test_handles_pipe_separators_inside_brackets(self):
+        from rag_api.services.indexing import CHUNK_METADATA_PREFIX_RE
+
+        text = "[Metadatos: Título: A | Autores: B | Etiquetas: C | Fecha: D]\nBody"
+        assert CHUNK_METADATA_PREFIX_RE.sub("", text) == "Body"
+
+
+class TestHandleIndexMetadataHeader:
+    async def test_prepends_metadata_header_before_summary(self):
+        """Embedded chunks start with [Metadatos: ...] followed by [Resumen: ...]."""
+        docs = _make_loaded_docs(["Body of the document."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="test summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        embedded_docs = vs.aadd_documents.call_args[0][0]
+        for d in embedded_docs:
+            assert d.page_content.startswith("[Metadatos:")
+            metadata_end = d.page_content.index("]\n") + 2
+            # Summary prefix follows immediately after the metadata closing
+            assert d.page_content[metadata_end:].startswith("[Resumen:")
+
+    async def test_omits_metadata_header_when_metadata_empty(self):
+        """No [Metadatos:] prefix when all metadata fields are empty."""
+        docs = _make_loaded_docs(["Body of the document."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+        job = _make_job()
+
+        empty_metadata_result = {
+            "sources": ["https://youtube.com/watch?v=vid1"],
+            "metadata": {
+                "documentId": "doc-empty",
+                "titulo": "",
+                "descripcion": "",
+                "fecha": "",
+                "autores": "",
+                "etiquetas": "",
+            },
+        }
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=empty_metadata_result),
+            ),
+            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="test summary"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        embedded_docs = vs.aadd_documents.call_args[0][0]
+        for d in embedded_docs:
+            assert not d.page_content.startswith("[Metadatos:")
+
+    async def test_document_chunks_get_clean_text(self):
+        """Shadow document_chunks rows get raw chunk text — no metadata or summary prefix.
+
+        BM25 Stage 1 content_tsv must stay clean of metadata noise; metadata
+        candidates come through the new metadata_tsv branch on document_sources.
+        """
+        docs = _make_loaded_docs(["Pure text without prefixes."])
+        db = _make_mock_db()
+        vs = _make_mock_vector_store()
+        vs.aadd_documents = AsyncMock(return_value=[str(uuid4())])
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = None
+
+        captured = []
+        original_insert = svc._insert_document_chunks
+
+        async def _capture_insert(source_id, chunks_data, language):
+            captured.extend(chunks_data)
+            return await original_insert(source_id, chunks_data, language)
+
+        svc._insert_document_chunks = _capture_insert
+        job = _make_job()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch("rag_api.services.indexing._load_source", AsyncMock(return_value=docs)),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+        ):
+            await svc._handle_index(job)
+
+        assert captured
+        for _chunk_id, content in captured:
+            assert not content.startswith("[Metadatos:")
+            assert not content.startswith("[Resumen:")

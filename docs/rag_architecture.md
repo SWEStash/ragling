@@ -145,7 +145,10 @@ Instead, a two-stage approximation keeps memory usage bounded:
 SELECT d.langchain_id, d.content, d.langchain_metadata
 FROM {vector_store_table} d
 JOIN document_chunks dc ON dc.id = d.langchain_id::text
-WHERE dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, :or_query)
+JOIN document_sources ds ON ds.id = dc.document_source_id
+WHERE
+    dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+    OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
 -- :pg_fts_config is 'spanish' or 'english', derived from detected_language
 LIMIT :candidates
 ```
@@ -156,11 +159,19 @@ LIMIT :candidates
   LLM infers from the user's message) via `_LANG_TO_PG_FTS` (e.g. `"es"` → `"spanish"`).
   Both sides apply the same Snowball stemmer — index time via `to_tsvector`, query time
   via `websearch_to_tsquery` — so stemmed token forms match on both sides.
+- `unaccent()` wraps the query (and the indexed `metadata_tsv`) so author names with
+  diacritics — `"García"` ↔ `"Garcia"` — match across accent variants.
+- **Metadata branch (`ds.metadata_tsv`)** — a per-document tsvector built at index
+  time from `titulo`, `autores`, `etiquetas`, and `fecha` (see `docs/indexing.md` §9).
+  OR-joining it into Stage 1 expands the candidate pool to include chunks whose
+  document metadata matches even when the chunk body does not contain the query
+  terms (e.g. `"papers by García"`, `"ensemble_methods"`, `"2023"`). Backed by a GIN
+  index on `document_sources.metadata_tsv`.
 - **Cross-language note**: BM25 is lexical — querying in language A for content indexed
   in language B produces no candidates. Dense retrieval handles cross-language retrieval;
   BM25 supplements within the same language only.
 - Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 10 × 5 = 50)
-  via the GIN index on `content_tsv`.
+  via the GIN indexes on `content_tsv` and `metadata_tsv`.
 
 **Two language signals, different roles**: `content_language` (LLM-detected at index
 time via `generate_summary_with_language()`, stored in `metadata_["content_language"]`)
