@@ -85,9 +85,16 @@ class TestChatModelTierResolution:
         assert s.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME == "gpt-general"
 
 
+_PROD_SECRETS = {
+    "POSTGRES_PASSWORD": "x" * 32,
+    "ASSISTANT_JWT_SECRET": "x" * 32,
+    "M2M_API_KEYS": "x" * 32,
+}
+
+
 class TestComputedFields:
     def test_is_production_true_when_env_production(self):
-        s = fake_settings(ENV="production")
+        s = fake_settings(ENV="production", **_PROD_SECRETS)
         assert s.IS_PRODUCTION is True
 
     def test_is_production_false_when_env_testing(self):
@@ -112,6 +119,8 @@ class TestComputedFields:
         kwargs = {"ENV": env}
         # ensure OVERRIDE_AUTH_DISABLED is not set even if is set in the .env, to avoid confusion in this test
         kwargs["OVERRIDE_AUTH_DISABLED"] = override
+        if env == "production":
+            kwargs.update(_PROD_SECRETS)
         s = fake_settings(**kwargs)
         assert s.AUTH_DISABLED is expected
 
@@ -152,6 +161,95 @@ class TestIndexingChunkSettings:
     def test_chunk_overlap_is_less_than_chunk_size(self):
         s = fake_settings()
         assert s.INDEXING_CHUNK_OVERLAP < s.INDEXING_CHUNK_SIZE
+
+
+class TestProductionSecretValidation:
+    """Production env must reject weak/missing secrets."""
+
+    _strong = "x" * 32
+
+    def _prod_base(self):
+        return dict(
+            ENV="production",
+            POSTGRES_PASSWORD=self._strong,
+            ASSISTANT_JWT_SECRET=self._strong,
+            M2M_API_KEYS=self._strong,
+        )
+
+    def test_production_with_strong_secrets_ok(self):
+        s = fake_settings(**self._prod_base())
+        assert s.IS_PRODUCTION is True
+
+    @pytest.mark.parametrize(
+        "field",
+        ["POSTGRES_PASSWORD", "ASSISTANT_JWT_SECRET", "M2M_API_KEYS"],
+    )
+    def test_production_rejects_default_value(self, field):
+        kwargs = self._prod_base()
+        kwargs[field] = "postgres"
+        with pytest.raises(ValueError, match="weak/default|chars in production"):
+            fake_settings(**kwargs)
+
+    @pytest.mark.parametrize(
+        "field",
+        ["POSTGRES_PASSWORD", "ASSISTANT_JWT_SECRET"],
+    )
+    def test_production_rejects_short_secret(self, field):
+        kwargs = self._prod_base()
+        kwargs[field] = "short"
+        with pytest.raises(ValueError, match="chars in production"):
+            fake_settings(**kwargs)
+
+    def test_production_rejects_missing_jwt_secret(self):
+        kwargs = self._prod_base()
+        kwargs["ASSISTANT_JWT_SECRET"] = None
+        with pytest.raises(ValueError, match="ASSISTANT_JWT_SECRET"):
+            fake_settings(**kwargs)
+
+    def test_production_rejects_missing_m2m_keys(self):
+        kwargs = self._prod_base()
+        kwargs["M2M_API_KEYS"] = None
+        with pytest.raises(ValueError, match="M2M_API_KEYS"):
+            fake_settings(**kwargs)
+
+    def test_production_rejects_weak_token_in_csv(self):
+        kwargs = self._prod_base()
+        kwargs["M2M_API_KEYS"] = f"{self._strong},postgres"
+        with pytest.raises(ValueError, match="weak/default|chars in production"):
+            fake_settings(**kwargs)
+
+    def test_non_production_allows_weak_secrets(self):
+        # dev/testing keep the trivial-creds workflow
+        s = fake_settings(ENV="development", POSTGRES_PASSWORD="postgres")
+        assert s.POSTGRES_PASSWORD == "postgres"
+
+
+class TestAuthDisabledFailClosed:
+    """OVERRIDE_AUTH_DISABLED=True outside dev/testing must raise."""
+
+    def test_dev_allows_auth_disabled(self):
+        s = fake_settings(ENV="development", OVERRIDE_AUTH_DISABLED=True)
+        assert s.AUTH_DISABLED is True
+
+    def test_testing_allows_auth_disabled(self):
+        s = fake_settings(ENV="testing", OVERRIDE_AUTH_DISABLED=True)
+        assert s.AUTH_DISABLED is True
+
+    def test_staging_rejects_auth_disabled(self):
+        with pytest.raises(ValueError, match="OVERRIDE_AUTH_DISABLED"):
+            fake_settings(ENV="staging", OVERRIDE_AUTH_DISABLED=True)
+
+    def test_production_silently_forces_auth_enabled(self):
+        # production computed_field forces AUTH_DISABLED=False before the validator
+        # runs, so the validator does not raise — auth is simply on.
+        s = fake_settings(
+            ENV="production",
+            OVERRIDE_AUTH_DISABLED=True,
+            POSTGRES_PASSWORD="x" * 32,
+            ASSISTANT_JWT_SECRET="x" * 32,
+            M2M_API_KEYS="x" * 32,
+        )
+        assert s.AUTH_DISABLED is False
 
 
 class TestGetSettingsCache:

@@ -16,6 +16,14 @@ logging.basicConfig(
     format="%(levelname)-8s %(asctime)s [%(name)s]: %(message)s",
 )
 
+if settings.AUTH_DISABLED:
+    logging.getLogger(__name__).critical(
+        "================================================================\n"
+        "AUTHENTICATION IS DISABLED (OVERRIDE_AUTH_DISABLED=True). All\n"
+        "endpoints are unauthenticated. This is only safe in ENV=development.\n"
+        "================================================================"
+    )
+
 # OpenAPI Specs only in non-production environments
 openapi_url = "/openapi.json" if not settings.IS_PRODUCTION else None
 redoc_url = "/redoc" if not settings.IS_PRODUCTION else None

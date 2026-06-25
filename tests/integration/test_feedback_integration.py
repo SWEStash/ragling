@@ -297,3 +297,50 @@ class TestFeedbackHTTPEndpoint:
             },
         )
         assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# 4. TestFeedbackOwnershipIDOR
+# ---------------------------------------------------------------------------
+
+
+class TestFeedbackOwnershipIDOR:
+    """Regression: GET /feedback/{message_id} must not leak feedback to non-owners."""
+
+    async def test_get_feedback_returns_404_for_non_owner(self, fb_session):
+        from fastapi import HTTPException
+
+        from rag_api.models.db import Conversation, Feedback, User
+        from rag_api.routers.feedback import get_feedback
+
+        owner = User(external_id=f"owner-{uuid4().hex[:8]}")
+        attacker = User(external_id=f"attacker-{uuid4().hex[:8]}")
+        fb_session.add_all([owner, attacker])
+        await fb_session.flush()
+
+        conv = Conversation(user_id=owner.id, title="owned")
+        fb_session.add(conv)
+        await fb_session.flush()
+
+        msg_id = f"msg-{uuid4().hex[:8]}"
+        fb = Feedback(
+            message_id=msg_id,
+            thread_id=str(conv.id),
+            score=1,
+            comment="secret",
+        )
+        fb_session.add(fb)
+        await fb_session.flush()
+
+        # Owner can read it
+        result = await get_feedback(
+            message_id=msg_id, db=fb_session, current_user=owner
+        )
+        assert result.message_id == msg_id
+
+        # Attacker gets 404 (no existence oracle)
+        with pytest.raises(HTTPException) as exc:
+            await get_feedback(
+                message_id=msg_id, db=fb_session, current_user=attacker
+            )
+        assert exc.value.status_code == 404

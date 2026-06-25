@@ -1,6 +1,6 @@
 import re
 from functools import lru_cache
-from typing import Optional
+from typing import ClassVar, Optional
 
 from pydantic import (
     AnyUrl,
@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = Field("localhost")
     POSTGRES_PORT: str = Field("5432")
     POSTGRES_USER: str = Field("postgres")
-    POSTGRES_PASSWORD: str = Field("postgres")
+    POSTGRES_PASSWORD: str
     POSTGRES_DB: str = Field("postgres")
 
     @computed_field
@@ -156,7 +156,7 @@ class Settings(BaseSettings):
     # Seconds after indexing during which a new enqueue is silently dropped.
     # Prevents the post-index CMS update (indexed_at/resumen) from triggering
     # an infinite webhook → re-index loop.
-    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(3600)
+    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(3600, ge=60)
     # Dimensions of the active embedding model (text-embedding-3-small = 1536)
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
     # Minimum total characters for loaded content to be considered non-thin
@@ -201,6 +201,65 @@ class Settings(BaseSettings):
     RATE_LIMIT_LLM_PER_DAY: int = Field(50, gt=0)
     # M2M tier: per-minute cap per hashed API key
     RATE_LIMIT_M2M_PER_MINUTE: int = Field(100, gt=0)
+
+    # ---- Production hardening validators -----------------------------------
+    # Trivially-weak secret values that must never appear in production.
+    _WEAK_SECRETS: ClassVar[frozenset[str]] = frozenset(
+        {"postgres", "password", "changeme", "secret", "admin", ""}
+    )
+    _MIN_PROD_SECRET_LEN: ClassVar[int] = 16
+
+    @model_validator(mode="after")
+    def _validate_production_secrets(self) -> "Settings":
+        """Reject weak/default/missing secrets when running in production.
+
+        Bypassed outside production so dev/test environments can use trivial
+        values. Checks: POSTGRES_PASSWORD, ASSISTANT_JWT_SECRET, M2M_API_KEYS,
+        TRUSTED_SERVICE_KEY.
+        """
+        if not self.IS_PRODUCTION:
+            return self
+
+        errors: list[str] = []
+
+        def _check(name: str, value: Optional[str], required: bool) -> None:
+            if value is None or value == "":
+                if required:
+                    errors.append(f"{name} must be set in production")
+                return
+            if value.strip().lower() in self._WEAK_SECRETS:
+                errors.append(f"{name} uses a known weak/default value")
+            if len(value) < self._MIN_PROD_SECRET_LEN:
+                errors.append(
+                    f"{name} must be at least {self._MIN_PROD_SECRET_LEN} chars in production"
+                )
+
+        _check("POSTGRES_PASSWORD", self.POSTGRES_PASSWORD, required=True)
+        _check("ASSISTANT_JWT_SECRET", self.ASSISTANT_JWT_SECRET, required=True)
+        # M2M_API_KEYS is a CSV — check each token individually
+        if self.M2M_API_KEYS:
+            for token in (t.strip() for t in self.M2M_API_KEYS.split(",") if t.strip()):
+                _check("M2M_API_KEYS entry", token, required=True)
+        else:
+            errors.append("M2M_API_KEYS must be set in production")
+        # TRUSTED_SERVICE_KEY is optional (only used if Trusted service is enabled),
+        # but if set, must be strong.
+        if self.TRUSTED_SERVICE_KEY is not None:
+            _check("TRUSTED_SERVICE_KEY", self.TRUSTED_SERVICE_KEY, required=False)
+
+        if errors:
+            raise ValueError("Insecure production config: " + "; ".join(errors))
+        return self
+
+    @model_validator(mode="after")
+    def _validate_auth_disabled(self) -> "Settings":
+        """Fail-closed: AUTH_DISABLED only allowed in development or testing envs."""
+        if self.AUTH_DISABLED and self.ENV not in ("development", "testing"):
+            raise ValueError(
+                f"OVERRIDE_AUTH_DISABLED=True is not allowed when ENV={self.ENV!r}. "
+                "Authentication can only be disabled in ENV in {'development', 'testing'}."
+            )
+        return self
 
     @model_validator(mode="after")
     def _resolve_chat_model_tiers(self) -> "Settings":
