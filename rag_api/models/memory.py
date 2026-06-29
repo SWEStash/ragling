@@ -6,8 +6,14 @@ from pydantic import BaseModel, Field
 class MemoryItem(BaseModel):
     """A single user-level memory entry."""
 
-    key: str = Field(..., description="Unique key for this memory (e.g. 'nombre', 'campo')")
-    content: str = Field(..., description="The memory content in natural language")
+    key: str = Field(
+        ...,
+        max_length=100,
+        description="Unique key for this memory (e.g. 'nombre', 'campo')",
+    )
+    content: str = Field(
+        ..., max_length=4000, description="The memory content in natural language"
+    )
     category: Literal["identity", "preference", "fact"] = Field(
         "fact", description="Memory category"
     )

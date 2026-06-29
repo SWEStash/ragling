@@ -89,6 +89,8 @@ _PROD_SECRETS = {
     "POSTGRES_PASSWORD": "x" * 32,
     "ASSISTANT_JWT_SECRET": "x" * 32,
     "M2M_API_KEYS": "x" * 32,
+    "CMS_WEBHOOK_SECRET": "x" * 32,
+    "BACKEND_CORS_ORIGINS": "https://example.com",
 }
 
 
@@ -174,6 +176,8 @@ class TestProductionSecretValidation:
             POSTGRES_PASSWORD=self._strong,
             ASSISTANT_JWT_SECRET=self._strong,
             M2M_API_KEYS=self._strong,
+            CMS_WEBHOOK_SECRET=self._strong,
+            BACKEND_CORS_ORIGINS="https://example.com",
         )
 
     def test_production_with_strong_secrets_ok(self):
@@ -245,11 +249,67 @@ class TestAuthDisabledFailClosed:
         s = fake_settings(
             ENV="production",
             OVERRIDE_AUTH_DISABLED=True,
-            POSTGRES_PASSWORD="x" * 32,
-            ASSISTANT_JWT_SECRET="x" * 32,
-            M2M_API_KEYS="x" * 32,
+            **_PROD_SECRETS,
         )
         assert s.AUTH_DISABLED is False
+
+
+class TestCORSHardening:
+    """reject '*' anywhere; require https + non-empty in production."""
+
+    def test_wildcard_rejected_in_dev(self):
+        with pytest.raises(ValueError, match=r"\*"):
+            fake_settings(ENV="development", BACKEND_CORS_ORIGINS="*")
+
+    def test_wildcard_rejected_in_production(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["BACKEND_CORS_ORIGINS"] = "*"
+        with pytest.raises(ValueError, match=r"\*"):
+            fake_settings(ENV="production", **kwargs)
+
+    def test_production_rejects_http_origin(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["BACKEND_CORS_ORIGINS"] = "http://x.com"
+        with pytest.raises(ValueError, match="https"):
+            fake_settings(ENV="production", **kwargs)
+
+    def test_production_rejects_empty_origins(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["BACKEND_CORS_ORIGINS"] = ""
+        with pytest.raises(ValueError, match="at least one origin"):
+            fake_settings(ENV="production", **kwargs)
+
+    def test_production_accepts_https_origin(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["BACKEND_CORS_ORIGINS"] = "https://a.com,https://b.com"
+        s = fake_settings(ENV="production", **kwargs)
+        assert s.cors_origins == ["https://a.com", "https://b.com"]
+
+    def test_dev_still_allows_http_localhost(self):
+        s = fake_settings(
+            ENV="development", BACKEND_CORS_ORIGINS="http://localhost:3000"
+        )
+        assert s.cors_origins == ["http://localhost:3000"]
+
+
+class TestCmsWebhookSecretValidation:
+    """CMS_WEBHOOK_SECRET required and strong in production."""
+
+    def test_production_rejects_missing_secret(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["CMS_WEBHOOK_SECRET"] = None
+        with pytest.raises(ValueError, match="CMS_WEBHOOK_SECRET"):
+            fake_settings(ENV="production", **kwargs)
+
+    def test_production_rejects_weak_secret(self):
+        kwargs = dict(_PROD_SECRETS)
+        kwargs["CMS_WEBHOOK_SECRET"] = "secret"
+        with pytest.raises(ValueError, match="weak/default|chars in production"):
+            fake_settings(ENV="production", **kwargs)
+
+    def test_dev_allows_missing_secret(self):
+        s = fake_settings(ENV="development", CMS_WEBHOOK_SECRET=None)
+        assert s.CMS_WEBHOOK_SECRET is None
 
 
 class TestGetSettingsCache:

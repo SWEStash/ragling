@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     def validate_cors_origins(cls, v: str) -> str:
         _url = TypeAdapter(AnyUrl)
         for origin in (o.strip() for o in v.split(",") if o.strip()):
+            if origin == "*":
+                raise ValueError(
+                    "BACKEND_CORS_ORIGINS must not contain '*' — list explicit origins"
+                )
             _url.validate_python(origin)
         return v
 
@@ -190,6 +194,10 @@ class Settings(BaseSettings):
     ASSISTANT_JWT_SECRET: Optional[str] = Field(None)
     # Service key for Trusted service (X-Service-Key header)
     TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
+    # Shared HMAC-SHA256 secret used to sign CMS webhook payloads.
+    # CMS (lifecycle hook) computes hex(HMAC) of the raw body and sends it as
+    # X-CMS-Signature; rag-api verifies on /indexing/webhook.
+    CMS_WEBHOOK_SECRET: Optional[str] = Field(None)
 
     # Rate limiting (LLM generation and M2M endpoints only)
     # Set RATE_LIMIT_ENABLED=False to disable globally (e.g. in integration tests).
@@ -246,9 +254,27 @@ class Settings(BaseSettings):
         # but if set, must be strong.
         if self.TRUSTED_SERVICE_KEY is not None:
             _check("TRUSTED_SERVICE_KEY", self.TRUSTED_SERVICE_KEY, required=False)
+        _check("CMS_WEBHOOK_SECRET", self.CMS_WEBHOOK_SECRET, required=True)
 
         if errors:
             raise ValueError("Insecure production config: " + "; ".join(errors))
+        return self
+
+    @model_validator(mode="after")
+    def _validate_cors_origins_production(self) -> "Settings":
+        """In production, every CORS origin must be https and the list must be non-empty."""
+        if not self.IS_PRODUCTION:
+            return self
+        origins = self.cors_origins
+        if not origins:
+            raise ValueError(
+                "BACKEND_CORS_ORIGINS must list at least one origin in production"
+            )
+        bad = [o for o in origins if not o.lower().startswith("https://")]
+        if bad:
+            raise ValueError(
+                f"BACKEND_CORS_ORIGINS must use https in production, got: {bad}"
+            )
         return self
 
     @model_validator(mode="after")

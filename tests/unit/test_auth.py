@@ -396,6 +396,58 @@ class TestValidateApiKey:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# 3b. validate_webhook_signature
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestValidateWebhookSignature:
+    """Tests for rag_api.services.auth.validate_webhook_signature."""
+
+    _SECRET = "test-webhook-secret-32-chars-xxxxx"
+    _BODY = b'{"event":"entry.update","entry":{"id":1}}'
+
+    def _sig(self, body: bytes = None, secret: str = None) -> str:
+        import hashlib
+        import hmac as _hmac
+
+        return _hmac.new(
+            (secret or self._SECRET).encode(),
+            body if body is not None else self._BODY,
+            hashlib.sha256,
+        ).hexdigest()
+
+    def test_accepts_correct_signature(self):
+        from rag_api.services.auth import validate_webhook_signature
+
+        assert validate_webhook_signature(self._BODY, self._sig(), self._SECRET) is True
+
+    def test_rejects_wrong_signature(self):
+        from rag_api.services.auth import validate_webhook_signature
+
+        assert (
+            validate_webhook_signature(self._BODY, "0" * 64, self._SECRET) is False
+        )
+
+    def test_rejects_tampered_body(self):
+        from rag_api.services.auth import validate_webhook_signature
+
+        good = self._sig()
+        tampered = self._BODY + b"x"
+        assert validate_webhook_signature(tampered, good, self._SECRET) is False
+
+    def test_rejects_wrong_secret(self):
+        from rag_api.services.auth import validate_webhook_signature
+
+        good = self._sig(secret="other-secret")
+        assert validate_webhook_signature(self._BODY, good, self._SECRET) is False
+
+    def test_rejects_empty_signature(self):
+        from rag_api.services.auth import validate_webhook_signature
+
+        assert validate_webhook_signature(self._BODY, "", self._SECRET) is False
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # 4. require_api_key dependency
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -483,3 +535,96 @@ class TestRequireApiKey:
         settings = self._make_settings(m2m_api_keys=" my-key , other-key ")
 
         await require_api_key(request=request, settings=settings)  # no exception
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 5. require_cms_signature dependency
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class TestRequireCmsSignature:
+    """Tests for rag_api.dependencies.require_cms_signature."""
+
+    _SECRET = "webhook-secret-32chars-xxxxxxxxxxx"
+    _BODY = b'{"event":"entry.update"}'
+
+    def _sig(self) -> str:
+        import hashlib
+        import hmac as _hmac
+
+        return _hmac.new(self._SECRET.encode(), self._BODY, hashlib.sha256).hexdigest()
+
+    def _make_request(self, signature=None, body=None) -> MagicMock:
+        request = MagicMock()
+        headers = {}
+        if signature is not None:
+            headers["X-CMS-Signature"] = signature
+        request.headers = headers
+        request.body = AsyncMock(return_value=body if body is not None else self._BODY)
+        return request
+
+    def _make_settings(
+        self, *, secret=_SECRET, is_production=False, auth_disabled=False
+    ) -> MagicMock:
+        s = MagicMock()
+        s.CMS_WEBHOOK_SECRET = secret
+        s.IS_PRODUCTION = is_production
+        s.AUTH_DISABLED = auth_disabled
+        return s
+
+    async def test_auth_disabled_bypasses(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature=None)
+        settings = self._make_settings(auth_disabled=True, secret=None)
+        await require_cms_signature(request=request, settings=settings)
+
+    async def test_dev_no_secret_skipped(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature=None)
+        settings = self._make_settings(secret=None, is_production=False)
+        await require_cms_signature(request=request, settings=settings)
+
+    async def test_production_missing_secret_raises_500(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature="anything")
+        settings = self._make_settings(secret=None, is_production=True)
+        with pytest.raises(HTTPException) as exc_info:
+            await require_cms_signature(request=request, settings=settings)
+        assert exc_info.value.status_code == 500
+
+    async def test_missing_signature_header_raises_401(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature=None)
+        settings = self._make_settings()
+        with pytest.raises(HTTPException) as exc_info:
+            await require_cms_signature(request=request, settings=settings)
+        assert exc_info.value.status_code == 401
+
+    async def test_valid_signature_passes(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature=self._sig())
+        settings = self._make_settings()
+        await require_cms_signature(request=request, settings=settings)
+
+    async def test_invalid_signature_raises_401(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature="0" * 64)
+        settings = self._make_settings()
+        with pytest.raises(HTTPException) as exc_info:
+            await require_cms_signature(request=request, settings=settings)
+        assert exc_info.value.status_code == 401
+
+    async def test_tampered_body_raises_401(self):
+        from rag_api.dependencies import require_cms_signature
+
+        request = self._make_request(signature=self._sig(), body=self._BODY + b"x")
+        settings = self._make_settings()
+        with pytest.raises(HTTPException) as exc_info:
+            await require_cms_signature(request=request, settings=settings)
+        assert exc_info.value.status_code == 401

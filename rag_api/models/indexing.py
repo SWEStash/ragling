@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
 # Request / response models
@@ -28,7 +28,7 @@ class IndexingQueueItem(BaseModel):
     document_source_id: Optional[UUID]
     source_type: str
     source_id: str
-    language: str
+    language: Optional[str]
     operation: str
     status: str
     priority: int
@@ -44,8 +44,8 @@ class IndexingQueueItem(BaseModel):
 
 
 class EnqueueRequest(BaseModel):
-    source_type: str
-    source_id: str
-    language: str = "es"
-    operation: str = "index"
+    source_type: str = Field(..., max_length=50)
+    source_id: str = Field(..., max_length=255)
+    language: Optional[str] = Field(None, max_length=10)
+    operation: str = Field("index", max_length=20)
     priority: int = 0

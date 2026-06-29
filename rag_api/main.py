@@ -67,7 +67,7 @@ async def add_process_time_header(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS", "DELETE", "PUT"],
     allow_headers=["Authorization", "X-API-KEY", "X-Service-Key", "X-User-Id"],
 )

@@ -69,7 +69,29 @@ same row.
 - At first authentication the user's display name is fetched from the CMS API and
   stored in the LangGraph memory store; this is non-fatal and logged on failure
 
-### 2.5 Development Mode Bypass
+### 2.5 CMS Webhook Signature
+
+The CMS webhook endpoint (`POST /api/v1/indexing/webhook`) is gated by **two**
+checks: the M2M `X-API-Key` (§2.3) **and** an HMAC-SHA256 signature over the raw
+request body.
+
+- **Header**: `X-CMS-Signature: <hex digest>`
+- **Algorithm**: HMAC-SHA256 of the raw JSON body, keyed by `CMS_WEBHOOK_SECRET`
+- **Validation**: constant-time comparison (`hmac.compare_digest`) via
+  `validate_webhook_signature()` in `rag_api/services/auth.py`
+- **Dependency**: `require_cms_signature()` in `rag_api/dependencies.py`
+- **In production** (`ENV=production`): `CMS_WEBHOOK_SECRET` is required; the
+  service refuses to start without it. Missing or mismatched signature → `401`.
+- **Outside production**: enforced only when `CMS_WEBHOOK_SECRET` is set;
+  otherwise a startup warning is logged and the check is skipped (so existing
+  dev workflows keep working through the cutover).
+- **Bypassed** when `AUTH_DISABLED=True`.
+
+The CMS side signs payloads from a `content` lifecycle hook
+(`lifecycles`)
+— there is no admin-UI webhook to configure.
+
+### 2.6 Development Mode Bypass
 
 Setting `OVERRIDE_AUTH_DISABLED=True` (via environment variable or `.env`) disables all
 authentication and returns a fixed `"dev-user"` identity. This bypass is only active when
@@ -187,8 +209,15 @@ external documents:
 ## 6. CORS and Infrastructure
 
 CORS is configured via `BACKEND_CORS_ORIGINS` (comma-separated list of origins, each
-validated as a URL at startup). `allow_credentials=True` is set, which means wildcard
-origins (`*`) cannot be used — each origin must be listed explicitly.
+validated as a URL at startup). The middleware runs with `allow_credentials=False`
+because all auth uses bearer tokens (`Authorization`, `X-API-Key`, `X-Service-Key`)
+and never cookies — credentialed CORS would only matter for cookie-based auth.
+
+Two extra rules are enforced by the config validator:
+
+- `*` is rejected in **all** environments — origins must be listed explicitly.
+- In production, every origin must use `https://` and the list cannot be empty;
+  the service refuses to start otherwise.
 
 OpenAPI documentation endpoints (`/docs`, `/redoc`, `/openapi.json`) are disabled when
 `ENV=production` (`IS_PRODUCTION=True`). They are only accessible in development.
@@ -211,8 +240,10 @@ Before deploying to production, verify the following:
   discontinued.
 - `OVERRIDE_AUTH_DISABLED` is unset (or explicitly `False`) in production. The application
   enforces this, but the environment should not rely on that guard alone.
-- `BACKEND_CORS_ORIGINS` lists specific frontend origins. Wildcards are not accepted by the
-  framework when credentials are enabled, but verify that no unexpected origins are listed.
+- `BACKEND_CORS_ORIGINS` lists specific frontend origins, every entry uses `https://`,
+  and `*` is absent. The config validator enforces this in production.
+- `CMS_WEBHOOK_SECRET` is set and matches the value in the CMS container.
+  The service refuses to start without it in production. Treat as a shared HMAC secret.
 - `RATE_LIMIT_STORAGE_URI` is set to a Redis URI if running with multiple Uvicorn workers
   or multiple instances. In-memory storage gives each worker an independent counter,
   effectively multiplying all limits by the worker count.

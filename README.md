@@ -265,13 +265,19 @@ The key is configured in `TRUSTED_SERVICE_KEY`. Each user ID becomes the user's 
 
 ### Machine-to-machine endpoints (API key)
 
-Content and indexing endpoints (including the CMS webhook) use static API key authentication:
+Content and indexing endpoints use static API key authentication:
 
 ```
 X-API-Key: <api-key>
 ```
 
-Keys are configured in `M2M_API_KEYS` (comma-separated). To generate a secure key:
+Keys are configured in `M2M_API_KEYS` (comma-separated). The CMS webhook
+endpoint (`/api/v1/indexing/webhook`) additionally requires an HMAC-SHA256
+signature header `X-CMS-Signature` over the raw body, keyed by
+`CMS_WEBHOOK_SECRET` (required in production). See `docs/security.md` §2.5
+for details.
+
+To generate a secure key:
 
 ```bash
 openssl rand -hex 32

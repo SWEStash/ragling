@@ -1,7 +1,13 @@
 from enum import Enum
 from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
 
-from pydantic import AnyUrl, BaseModel, Field
+from pydantic import AnyUrl, BaseModel, Field, field_validator
+
+# Maximum characters for a single user-message turn. Bounds prompt size so a
+# single request cannot trigger huge token bills or blow up DB columns.
+MAX_USER_INPUT_CHARS = 8000
+# Maximum number of items in a multi-item input list.
+MAX_INPUT_ITEMS = 20
 
 # ---------------------------------------------------------------------------
 # Router models for Adaptive RAG
@@ -37,15 +43,30 @@ class RouterOutput(BaseModel):
 
 class TextInputItem(BaseModel):
     role: Literal["user"] = "user"
-    content: str
+    content: str = Field(..., max_length=MAX_USER_INPUT_CHARS)
 
 
 class CreateResponseRequest(BaseModel):
     input: Union[str, list[TextInputItem]]
-    conversation_id: Optional[str] = None  # maps to thread_id; continue existing conv
-    previous_response_id: Optional[str] = None
+    conversation_id: Optional[str] = Field(default=None, max_length=64)
+    previous_response_id: Optional[str] = Field(default=None, max_length=64)
     store: bool = True  # reserved; no-op for now
-    instructions: Optional[str] = None  # reserved; RAG uses Langfuse prompt
+    instructions: Optional[str] = Field(default=None, max_length=4000)
+
+    @field_validator("input")
+    @classmethod
+    def _validate_input(
+        cls, v: Union[str, list[TextInputItem]]
+    ) -> Union[str, list[TextInputItem]]:
+        if isinstance(v, str):
+            if len(v) > MAX_USER_INPUT_CHARS:
+                raise ValueError(
+                    f"input must be at most {MAX_USER_INPUT_CHARS} characters"
+                )
+        else:
+            if len(v) > MAX_INPUT_ITEMS:
+                raise ValueError(f"input must contain at most {MAX_INPUT_ITEMS} items")
+        return v
 
     @property
     def input_text(self) -> str:
@@ -131,7 +152,7 @@ ConversationItem = Annotated[
 
 
 class ConversationUpdateRequest(BaseModel):
-    title: Optional[str] = None
+    title: Optional[str] = Field(default=None, max_length=200)
     is_archived: Optional[bool] = None
     metadata: Optional[dict] = None
 

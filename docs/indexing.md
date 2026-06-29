@@ -7,9 +7,17 @@ The indexing pipeline ingests content from CMS into a dual-store retrieval syste
 (keyword-based) search. Both stores are populated from the same chunking run, allowing
 the RAG query pipeline (see `docs/rag_architecture.md`) to run hybrid retrieval.
 
-The pipeline is driven by a persistent job queue. CMS sends a webhook whenever content
-changes; the webhook enqueues a job; a background worker claims and processes it. Each
-processed document becomes a `DocumentSource` row with many `DocumentChunk` shadow rows.
+The pipeline is driven by a persistent job queue. CMS sends a signed webhook
+(HMAC-SHA256 over the body, header `X-CMS-Signature` + `X-API-Key`) whenever
+a `content` entry changes; the webhook enqueues a job; a background worker
+claims and processes it. Each processed document becomes a `DocumentSource` row
+with many `DocumentChunk` shadow rows.
+
+The webhook is fired from a CMS lifecycle hook
+(`lifecycles`),
+not from an admin-UI webhook entry. Signature verification
+(`CMS_WEBHOOK_SECRET`) is required in production — see
+`docs/security.md` §2.5.
 
 ---
 

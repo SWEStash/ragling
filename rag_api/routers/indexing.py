@@ -7,7 +7,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rag_api.dependencies import check_m2m_rate_limit, get_async_db, get_indexing_service, require_api_key
+from rag_api.dependencies import (
+    check_m2m_rate_limit,
+    get_async_db,
+    get_indexing_service,
+    require_api_key,
+    require_cms_signature,
+)
 from rag_api.models.db import IndexingQueue
 from rag_api.models.indexing import (
     EnqueueRequest,
@@ -46,7 +52,10 @@ def _operation_from_event(event: str) -> Optional[str]:
     "/webhook",
     status_code=status.HTTP_202_ACCEPTED,
     summary="CMS webhook — enqueues an indexing job",
-    dependencies=[Depends(check_m2m_rate_limit)],
+    dependencies=[
+        Depends(check_m2m_rate_limit),
+        Depends(require_cms_signature),
+    ],
 )
 async def cms_webhook(
     payload: CmsWebhookPayload,
@@ -92,7 +101,7 @@ async def cms_webhook(
             "reason": f"content type '{source_type}' not supported",
         }
 
-    locale = entry.get("locale", "es")
+    locale = entry.get("locale")
 
     job = await svc.enqueue_document(
         source_type=source_type,

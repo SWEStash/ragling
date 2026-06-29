@@ -31,7 +31,11 @@ from rag_api.services.ai import (
     embedding_model,
     generate_title,
 )
-from rag_api.services.auth import validate_api_key, validate_internal_jwt
+from rag_api.services.auth import (
+    validate_api_key,
+    validate_internal_jwt,
+    validate_webhook_signature,
+)
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 from rag_api.services.rate_limit import RateLimiterService
@@ -342,6 +346,53 @@ async def require_api_key(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
+        )
+
+
+# ---------------------------------------------------------------------------
+# CMS webhook signature verification
+# ---------------------------------------------------------------------------
+
+_webhook_sig_logger = logging.getLogger(__name__)
+
+
+async def require_cms_signature(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Verify the X-CMS-Signature HMAC over the raw request body.
+
+    In production: the header is required and CMS_WEBHOOK_SECRET must be set.
+    Outside production: enforced only if CMS_WEBHOOK_SECRET is set; otherwise
+    a no-op (with a warning) so existing dev workflows still function.
+    Bypassed entirely when AUTH_DISABLED=True.
+    """
+    if settings.AUTH_DISABLED:
+        return
+
+    secret = settings.CMS_WEBHOOK_SECRET
+    if not secret:
+        if settings.IS_PRODUCTION:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="CMS webhook secret not configured",
+            )
+        _webhook_sig_logger.warning(
+            "CMS_WEBHOOK_SECRET not set — webhook signature check skipped"
+        )
+        return
+
+    signature = request.headers.get("X-CMS-Signature", "").strip()
+    if not signature:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-CMS-Signature header",
+        )
+    raw_body = await request.body()
+    if not validate_webhook_signature(raw_body, signature, secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid webhook signature",
         )
 
 
