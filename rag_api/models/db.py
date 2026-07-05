@@ -189,9 +189,9 @@ class DocumentSource(Base):
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
     source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    # Drives to_tsvector() config in document_chunks; defaults to Spanish
-    language: Mapped[str] = mapped_column(
-        String(10), nullable=False, server_default="es"
+    # Drives to_tsvector() config in document_chunks; None when CMS has no localization
+    language: Mapped[Optional[str]] = mapped_column(
+        String(10), nullable=True, server_default="es"
     )
     # pending | indexed | stale | archived | error
     status: Mapped[str] = mapped_column(
@@ -300,8 +300,8 @@ class IndexingQueue(Base):
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    language: Mapped[str] = mapped_column(
-        String(10), nullable=False, server_default="es"
+    language: Mapped[Optional[str]] = mapped_column(
+        String(10), nullable=True, server_default="es"
     )
     # index | reindex | delete
     operation: Mapped[str] = mapped_column(

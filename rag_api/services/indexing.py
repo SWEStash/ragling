@@ -670,7 +670,7 @@ class IndexingService:
         self,
         source_type: str,
         source_id: str,
-        language: str = "es",
+        language: Optional[str] = None,
         operation: str = "index",
         priority: int = 0,
         skip_cooldown: bool = False,
@@ -709,7 +709,7 @@ class IndexingService:
             select(DocumentSource).where(
                 DocumentSource.source_type == source_type,
                 DocumentSource.source_id == source_id,
-                DocumentSource.language == language.split("-")[0],
+                DocumentSource.language == (language.split("-")[0] if language else None),
             )
         )
         doc_source = ds_result.scalar_one_or_none()

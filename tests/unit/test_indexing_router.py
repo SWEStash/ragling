@@ -105,17 +105,29 @@ class TestWebhookPayloadParsing:
         assert result["queued"] is False
         svc.enqueue_document.assert_not_called()
 
-    async def test_locale_defaults_to_es(self):
+    async def test_locale_none_when_absent(self):
         from rag_api.routers.indexing import cms_webhook
 
-        entry = {"documentId": "doc-002"}  # no locale key
+        entry = {"documentId": "doc-002"}  # no locale key — CMS has no localization
         payload = _make_payload(entry=entry)
         mock_job = MagicMock()
         mock_job.id = uuid4()
         svc = _make_svc(job=mock_job)
         await cms_webhook(payload, svc=svc, _=None)
         call_kwargs = svc.enqueue_document.call_args.kwargs
-        assert call_kwargs["language"] == "es"
+        assert call_kwargs["language"] is None
+
+    async def test_locale_none_when_explicit_null(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        entry = {"documentId": "doc-003", "locale": None}  # CMS sends null
+        payload = _make_payload(entry=entry)
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        await cms_webhook(payload, svc=svc, _=None)
+        call_kwargs = svc.enqueue_document.call_args.kwargs
+        assert call_kwargs["language"] is None
 
     async def test_document_id_preferred_over_id(self):
         from rag_api.routers.indexing import cms_webhook
@@ -204,7 +216,7 @@ class TestEnqueueEndpoint:
         call_kwargs = svc.enqueue_document.call_args.kwargs
         assert call_kwargs["skip_cooldown"] is True
 
-    async def test_enqueue_defaults_language_es(self):
+    async def test_enqueue_defaults_language_none(self):
         from rag_api.routers.indexing import enqueue_document
         from rag_api.models.indexing import EnqueueRequest
 
@@ -214,7 +226,7 @@ class TestEnqueueEndpoint:
 
         await enqueue_document(body=body, svc=svc, _=None)
         call_kwargs = svc.enqueue_document.call_args.kwargs
-        assert call_kwargs["language"] == "es"
+        assert call_kwargs["language"] is None
 
     async def test_enqueue_custom_priority_forwarded(self):
         from rag_api.routers.indexing import enqueue_document
