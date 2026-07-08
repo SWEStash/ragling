@@ -196,9 +196,7 @@ def _validate_url(url: str, allowed_schemes: list[str]) -> None:
     for _family, _, _, _, sockaddr in addrinfos:
         ip = ipaddress.ip_address(sockaddr[0])
         if ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local:
-            raise ValueError(
-                f"URL resolves to private/reserved IP ({ip}): {url}"
-            )
+            raise ValueError(f"URL resolves to private/reserved IP ({ip}): {url}")
 
 
 def _safe_extract(archive, dest: str) -> None:
@@ -212,7 +210,10 @@ def _safe_extract(archive, dest: str) -> None:
     for member in archive.infolist():
         name = member.filename if hasattr(member, "filename") else str(member)
         target = (dest_path / name).resolve()
-        if not (str(target) + os.sep).startswith(str(dest_path) + os.sep) and target != dest_path:
+        if (
+            not (str(target) + os.sep).startswith(str(dest_path) + os.sep)
+            and target != dest_path
+        ):
             raise ValueError(f"Archive member escapes target directory: {name!r}")
     archive.extractall(dest)
 
@@ -353,9 +354,7 @@ async def _load_compressed(
             )
 
         supported_files = [
-            p
-            for p in extracted_files
-            if p.suffix.lower() in _SUPPORTED_EXTENSIONS
+            p for p in extracted_files if p.suffix.lower() in _SUPPORTED_EXTENSIONS
         ]
         logger.debug(
             "Archive contains %d supported file(s): %s",
@@ -532,9 +531,7 @@ async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
         raw = r.content
 
     if len(raw) > max_bytes:
-        raise RuntimeError(
-            f"CMS file exceeds size limit ({max_bytes} bytes)"
-        )
+        raise RuntimeError(f"CMS file exceeds size limit ({max_bytes} bytes)")
 
     suffix = Path(url.split("?")[0]).suffix.lower() or ".bin"
 
@@ -709,7 +706,8 @@ class IndexingService:
             select(DocumentSource).where(
                 DocumentSource.source_type == source_type,
                 DocumentSource.source_id == source_id,
-                DocumentSource.language == (language.split("-")[0] if language else None),
+                DocumentSource.language
+                == (language.split("-")[0] if language else None),
             )
         )
         doc_source = ds_result.scalar_one_or_none()
@@ -922,7 +920,7 @@ class IndexingService:
 
         # 4. Fetch or create DocumentSource
         # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
-        ds_language = (job.language or "es").split("-")[0]
+        ds_language = job.language.split("-")[0] if job.language else None
         ds_result = await self.db.execute(
             select(DocumentSource).where(
                 DocumentSource.source_type == job.source_type,
@@ -1020,7 +1018,7 @@ class IndexingService:
         # Falls back to ds_language (CMS locale) if the call fails or returns an
         # unsupported language code.
         overall_summary = ""
-        content_language = ds_language
+        content_language = ds_language or "es"
         try:
             if source_summaries:
                 combined_summaries = "\n\n".join(source_summaries.values())
@@ -1039,7 +1037,9 @@ class IndexingService:
                         )
         except Exception as exc:
             logger.warning(
-                "Overall summary/language detection failed for %s: %s", job.source_id, exc
+                "Overall summary/language detection failed for %s: %s",
+                job.source_id,
+                exc,
             )
 
         # 10. Build contextualized documents with metadata header + per-source
@@ -1057,7 +1057,8 @@ class IndexingService:
                     metadata_header
                     + (
                         f"{_CHUNK_SUMMARY_OPEN}{source_summaries[src]}{_CHUNK_SUMMARY_CLOSE}"
-                        if (src := doc.metadata.get("source_url", "")) in source_summaries
+                        if (src := doc.metadata.get("source_url", ""))
+                        in source_summaries
                         else ""
                     )
                     + doc.page_content
@@ -1085,7 +1086,11 @@ class IndexingService:
                 language=ds_language,
                 embedding_model_id=active_model.id if active_model else None,
                 pgvector_table_name=self.vector_store.get_table_name(),
-                metadata_={**cms_metadata, "language": ds_language, "content_language": content_language},
+                metadata_={
+                    **cms_metadata,
+                    "language": ds_language,
+                    "content_language": content_language,
+                },
             )
             self.db.add(doc_source)
             await self.db.flush()  # populate doc_source.id
@@ -1096,7 +1101,11 @@ class IndexingService:
         doc_source.chunk_count = len(texts)
         doc_source.status = "indexed"
         doc_source.last_indexed_at = datetime.now(timezone.utc)
-        doc_source.metadata_ = {**cms_metadata, "language": ds_language, "content_language": content_language}
+        doc_source.metadata_ = {
+            **cms_metadata,
+            "language": ds_language,
+            "content_language": content_language,
+        }
         doc_source.pgvector_table_name = self.vector_store.get_table_name()
         if active_model:
             doc_source.embedding_model_id = active_model.id
@@ -1163,7 +1172,8 @@ class IndexingService:
             select(DocumentSource).where(
                 DocumentSource.source_type == job.source_type,
                 DocumentSource.source_id == job.source_id,
-                DocumentSource.language == (job.language or "es").split("-")[0],
+                DocumentSource.language
+                == (job.language.split("-")[0] if job.language else None),
             )
         )
         doc_source = ds_result.scalar_one_or_none()
@@ -1264,7 +1274,7 @@ class IndexingService:
             }
         }
         async with httpx.AsyncClient(timeout=30) as client:
-            url = f"{base}/api/contents/{source_id}?locale={locale}"
+            url = f"{base}/api/contents/{source_id}{'?locale=' + locale if locale else ''}"
             r = await client.put(url, headers=headers, json=payload)
             r.raise_for_status()
             logger.info(
