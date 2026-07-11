@@ -69,8 +69,7 @@ async def seed_active_embedding_model(
         return active
 
     model = EmbeddingModel(
-        # get provider from service endpoint domain name, e.g. "azure.com" from "https://my-azure-endpoint.openai.azure.com/"
-        provider=settings.AI_SERVICE_ENDPOINT.split("/")[2].split(".")[-2],
+        provider=settings.AI_SERVICE_CHAT_MODEL_PROVIDER,
         model_name=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
         deployment_name=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
         dimensions=settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
@@ -526,12 +525,18 @@ async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
     max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
     headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
     async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.get(url, headers=headers)
-        r.raise_for_status()
-        raw = r.content
-
-    if len(raw) > max_bytes:
-        raise RuntimeError(f"CMS file exceeds size limit ({max_bytes} bytes)")
+        async with client.stream("GET", url, headers=headers) as r:
+            r.raise_for_status()
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in r.aiter_bytes(chunk_size=65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise RuntimeError(
+                        f"CMS file exceeds size limit ({max_bytes} bytes)"
+                    )
+                chunks.append(chunk)
+    raw = b"".join(chunks)
 
     suffix = Path(url.split("?")[0]).suffix.lower() or ".bin"
 
@@ -947,8 +952,35 @@ class IndexingService:
             job.document_source_id = doc_source.id
             doc_source.last_indexed_at = datetime.now(timezone.utc)
             await self.db.commit()
+
+            # Retry summary generation when a previous attempt produced nothing.
+            existing_summary = (doc_source.metadata_ or {}).get("summary", "")
+            if not existing_summary:
+                try:
+                    _MAX_SUMMARY_TOKENS = 16000
+                    tokens = _tokenizer.encode(combined_text)
+                    text_input = (
+                        _tokenizer.decode(tokens[:_MAX_SUMMARY_TOKENS])
+                        if len(tokens) > _MAX_SUMMARY_TOKENS
+                        else combined_text
+                    )
+                    existing_summary = await generate_summary(
+                        text=text_input, title=title
+                    )
+                    doc_source.metadata_ = {
+                        **(doc_source.metadata_ or {}),
+                        "summary": existing_summary,
+                    }
+                    await self.db.commit()
+                    logger.info(
+                        "Regenerated missing summary for unchanged %s", job.source_id
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "Summary retry on skip failed for %s: %s", job.source_id, exc
+                    )
+
             try:
-                existing_summary = (doc_source.metadata_ or {}).get("summary", "")
                 await self._update_cms_post_index(
                     job.source_id, existing_summary, locale=job.language
                 )
@@ -1302,7 +1334,7 @@ class IndexingService:
         Each job runs inside its own database session to avoid long-lived
         transactions. Designed to run as a background asyncio task.
 
-        After a batch of index jobs drains the queue, areindex() is called to
+        After a batch of jobs drains the queue, areindex() is called to
         retrain the IVFFlat centroids so that new embeddings are well-clustered.
         """
         from rag_api.database import AsyncSessionDB

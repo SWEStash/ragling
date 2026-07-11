@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # Comma-separated list of allowed CORS origins.
     # e.g: 'http://localhost:3000,http://localhost:3001,https://example.com'
-    BACKEND_CORS_ORIGINS: str = "http://localhost:3000,http://localhost"
+    BACKEND_CORS_ORIGINS: str = ""
 
     @field_validator("BACKEND_CORS_ORIGINS")
     @classmethod
