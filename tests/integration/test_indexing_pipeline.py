@@ -142,15 +142,21 @@ class TestOcrFlagPropagationInHandleIndex:
             return [_make_doc("texto extraído de imagen")]
 
         # _load_cms_file downloads then calls _load_with_docling internally
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"\xff\xd8\xff fake jpeg"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        # put is used by _update_cms_post_index — sync raise_for_status avoids coroutine leak
-        mock_client.put = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"\xff\xd8\xff fake jpeg"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def put(self, *a, **kw):
+                r = MagicMock(); r.raise_for_status = MagicMock(); return r
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -190,14 +196,21 @@ class TestOcrFlagPropagationInHandleIndex:
             ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
             return [_make_doc("texto del PDF")]
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"%PDF-1.4 content"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.put = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"%PDF-1.4 content"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def put(self, *a, **kw):
+                r = MagicMock(); r.raise_for_status = MagicMock(); return r
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -238,26 +251,21 @@ class TestOcrFlagPropagationInHandleIndex:
             ocr_calls.append({"path": path_or_url, "enable_ocr": enable_ocr})
             return [_make_doc(f"content de {path_or_url}")]
 
-        def _make_http_response(content: bytes):
-            mock_response = MagicMock()
-            mock_response.raise_for_status = MagicMock()
-            mock_response.content = content
-            return mock_response
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"fake content"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        # Shared response for put (used by _update_cms_post_index)
-        put_response = _make_http_response(b"")
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def put(self, *a, **kw):
+                r = MagicMock(); r.raise_for_status = MagicMock(); return r
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        # Two HTTP GET calls, one per source URL
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(
-            side_effect=[
-                _make_http_response(b"%PDF-1.4 fake"),  # PDF
-                _make_http_response(b"\x89PNG fake"),  # PNG
-            ]
-        )
-        mock_client.put = AsyncMock(return_value=put_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client = FakeClient()
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -478,13 +486,19 @@ class TestFullJobLifecycleWithImageSource:
         image_url = "http://localhost:1400/uploads/flyer.jpg"
         cms = _make_cms_result(sources=[image_url], doc_id="img-doc-1")
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"\xff\xd8\xff fake jpeg"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"\xff\xd8\xff fake jpeg"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -521,13 +535,19 @@ class TestFullJobLifecycleWithImageSource:
         image_url = "http://localhost:1400/uploads/photo.png"
         cms = _make_cms_result(sources=[image_url])
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"\x89PNG fake"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"\x89PNG fake"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         db = _make_mock_db()
         vs = _make_mock_vector_store()
@@ -704,13 +724,19 @@ class TestRealSampleFiles:
                 )
             ]
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = png_bytes
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield png_bytes
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         svc = _make_indexing_service()
         svc._active_embedding_model = None
@@ -771,13 +797,19 @@ class TestMultiLocaleIndexing:
         def _capture_add(obj):
             added_objects.append(obj)
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"%PDF-1.4 content"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"%PDF-1.4 content"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        mock_client = FakeClient()
 
         for lang in ("es", "en"):
             db = _make_mock_db()

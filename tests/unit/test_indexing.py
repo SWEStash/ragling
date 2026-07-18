@@ -716,18 +716,25 @@ class TestLoadCmsFile:
         settings = _make_settings()
         expected_docs = [Document(page_content="PDF text", metadata={})]
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"%PDF-1.4 content"
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"%PDF-1.4 content"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeClient:
+            def __init__(self): self.stream_calls = []
+            def stream(self, method, url, **kw):
+                self.stream_calls.append(kw)
+                return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
+        fake_client = FakeClient()
         with (
             patch(
-                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=fake_client
             ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
@@ -738,8 +745,7 @@ class TestLoadCmsFile:
                 "http://localhost:1400/uploads/file.pdf", settings
             )
 
-        headers = mock_client.get.call_args[1]["headers"]
-        assert headers["Authorization"] == "Bearer test-token"
+        assert fake_client.stream_calls[0]["headers"]["Authorization"] == "Bearer test-token"
         assert len(result) == 1
 
     async def test_source_metadata_set_to_original_url(self):
@@ -749,18 +755,21 @@ class TestLoadCmsFile:
         url = "http://localhost:1400/uploads/doc.docx"
         doc = Document(page_content="text", metadata={"source_url": "/tmp/temp_path"})
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"docx bytes"
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"docx bytes"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
         with (
             patch(
-                "rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()
             ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
@@ -2731,16 +2740,19 @@ class TestFileSizeLimits:
 
         settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=50)
 
-        mock_response = MagicMock()
-        mock_response.raise_for_status = MagicMock()
-        mock_response.content = b"x" * 200
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"x" * 200
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock()
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=mock_client):
+        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()):
             with pytest.raises(RuntimeError, match="exceeds size limit"):
                 await _load_cms_file("http://cms.local/file.pdf", settings)
 
