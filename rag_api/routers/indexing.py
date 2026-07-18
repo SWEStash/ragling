@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -204,7 +204,7 @@ async def retry_job(
     job.status = "pending"
     job.attempts = 0
     job.error_message = None
-    job.scheduled_at = datetime.utcnow().replace(tzinfo=None)
+    job.scheduled_at = datetime.now(timezone.utc)
     logger.info("Job %s reset to pending for retry (was '%s')", job_id, old_status)
     await db.commit()
     await db.refresh(job)

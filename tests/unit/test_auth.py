@@ -355,6 +355,50 @@ class TestGetCurrentUser:
 
         assert exc_info.value.status_code == 500
 
+    # --- X-User-Id range validation ---
+
+    async def test_service_key_user_id_zero_raises_400(self):
+        from rag_api.dependencies import get_current_user
+
+        request = self._make_request(service_key="my-service-key", user_id="0")
+        db = self._make_db()
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 400
+        assert "range" in exc_info.value.detail.lower()
+
+    async def test_service_key_user_id_overflow_raises_400(self):
+        from rag_api.dependencies import get_current_user
+
+        overflow_id = str(2**64)  # exceeds int64 max
+        request = self._make_request(service_key="my-service-key", user_id=overflow_id)
+        db = self._make_db()
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request=request, db=db, settings=settings)
+
+        assert exc_info.value.status_code == 400
+        assert "range" in exc_info.value.detail.lower()
+
+    async def test_service_key_user_id_minimum_valid_passes(self):
+        from rag_api.dependencies import get_current_user
+        from rag_api.models.db import User
+
+        existing_user = MagicMock(spec=User)
+        existing_user.external_id = "1"
+
+        request = self._make_request(service_key="my-service-key", user_id="1")
+        db = self._make_db(existing_user=existing_user)
+        settings = self._make_settings(service_service_key="my-service-key")
+
+        result = await get_current_user(request=request, db=db, settings=settings)
+
+        assert result.external_id == "1"
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 3. validate_api_key

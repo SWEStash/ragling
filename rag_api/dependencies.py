@@ -290,6 +290,11 @@ async def get_current_user(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="X-User-Id must be a numeric CMS user ID",
                 )
+            if not (1 <= int(user_id) <= 2**63 - 1):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="X-User-Id out of valid range",
+                )
             external_id = user_id
         else:
             # frontend gateway path (internal JWT)

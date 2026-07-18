@@ -430,6 +430,22 @@ class TestBM25Search:
         executed_sql = str(mock_session.execute.call_args[0][0])
         assert mock_vector_store.get_table_name.return_value in executed_sql
 
+    async def test_bm25_unsafe_table_name_raises_assertion(
+        self, mock_vector_store, mock_chat_model, mock_db_session_factory
+    ):
+        """_bm25_search must assert the table name is a safe SQL identifier."""
+        from rag_api.services.chat import RAGAssistant
+
+        mock_vector_store.get_table_name.return_value = "rag; DROP TABLE users--"
+        assistant = RAGAssistant(
+            vector_store=mock_vector_store,
+            chat_model=mock_chat_model,
+            db_session_factory=mock_db_session_factory,
+            score_threshold=0.3,
+        )
+        with pytest.raises(AssertionError, match="Unsafe table name"):
+            await assistant._bm25_search("test", k=5)
+
     async def test_bm25_empty_result(self, mock_vector_store, mock_chat_model):
         from rag_api.services.chat import RAGAssistant
 

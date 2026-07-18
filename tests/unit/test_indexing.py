@@ -866,18 +866,26 @@ class TestLoadSource:
                 await _load_source(url, settings)
 
     async def test_routes_external_url_to_docling(self):
+        from pathlib import Path
+
         from rag_api.services.indexing import _load_source
 
         settings = _make_settings()
         url = "https://example.com/public.pdf"
         expected = [Document(page_content="x" * 300, metadata={})]
+        tmp = Path("/tmp/dummy")
 
         with (
-            patch("rag_api.services.indexing._validate_url"),
+            patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4"),
+            patch(
+                "rag_api.services.indexing._download_to_temp",
+                AsyncMock(return_value=(tmp, tmp / "content.pdf")),
+            ),
             patch(
                 "rag_api.services.indexing._load_with_docling",
                 AsyncMock(return_value=expected),
             ),
+            patch("shutil.rmtree"),
         ):
             result = await _load_source(url, settings)
 
@@ -925,24 +933,34 @@ class TestLoadSource:
 
     async def test_html_url_falls_back_to_bs_when_docling_thin(self):
         """Regression: .html URL must fall back to BS when Docling returns thin content."""
+        from pathlib import Path
+
         from rag_api.services.indexing import _load_source
 
         settings = self._make_web_settings()
         url = "https://example.com/page.html"
         thin_doc = [Document(page_content="x" * 10, metadata={"source_url": url})]
         rich_bs = [Document(page_content="x" * 500, metadata={"source_url": url})]
+        tmp = Path("/tmp/dummy")
 
         mock_docling = AsyncMock(return_value=thin_doc)
         mock_bs = AsyncMock(return_value=rich_bs)
         with (
-            patch("rag_api.services.indexing._validate_url"),
+            patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4"),
+            patch(
+                "rag_api.services.indexing._download_to_temp",
+                AsyncMock(return_value=(tmp, tmp / "content.html")),
+            ),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+            patch("shutil.rmtree"),
         ):
             result = await _load_source(url, settings)
 
         assert result == rich_bs
-        mock_bs.assert_called_once_with(url, settings)
+        mock_bs.assert_called_once_with(
+            url, settings, hostname="example.com", resolved_ip="1.2.3.4"
+        )
 
     async def test_url_without_extension_falls_back_to_bs_when_docling_thin(self):
         from rag_api.services.indexing import _load_source
@@ -1022,18 +1040,26 @@ class TestLoadSource:
         assert result == thin
 
     async def test_rich_docling_content_skips_bs_fallback(self):
+        from pathlib import Path
+
         from rag_api.services.indexing import _load_source
 
         settings = self._make_web_settings()
         url = "https://example.com/page.html"
         rich = [Document(page_content="x" * 500, metadata={"source_url": url})]
+        tmp = Path("/tmp/dummy")
 
         mock_docling = AsyncMock(return_value=rich)
         mock_bs = AsyncMock()
         with (
-            patch("rag_api.services.indexing._validate_url"),
+            patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4"),
+            patch(
+                "rag_api.services.indexing._download_to_temp",
+                AsyncMock(return_value=(tmp, tmp / "content.html")),
+            ),
             patch("rag_api.services.indexing._load_with_docling", mock_docling),
             patch("rag_api.services.indexing._fetch_web_page", mock_bs),
+            patch("shutil.rmtree"),
         ):
             result = await _load_source(url, settings)
 

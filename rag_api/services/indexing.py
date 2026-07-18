@@ -171,8 +171,17 @@ def _is_thin(docs: list[Document], min_chars: int) -> bool:
     return sum(len(d.page_content) for d in docs) < min_chars
 
 
-def _validate_url(url: str, allowed_schemes: list[str]) -> None:
+def _validate_url(
+    url: str, allowed_schemes: list[str], *, allow_loopback: bool = False
+) -> str:
     """Reject URLs with dangerous schemes or that resolve to private/reserved IPs.
+
+    Resolves DNS once, validates every returned address, then returns the first
+    resolved IP as a string.  Callers must use that IP for the actual connection
+    (via _PinnedIPTransport) to prevent DNS-rebinding TOCTOU attacks.
+
+    When allow_loopback=True (development only) loopback/private addresses are
+    permitted so localhost services can be indexed.
 
     Raises ValueError if the URL is not safe to fetch.
     """
@@ -192,10 +201,49 @@ def _validate_url(url: str, allowed_schemes: list[str]) -> None:
     except socket.gaierror:
         raise ValueError(f"Cannot resolve hostname: {hostname}")
 
+    first_ip: str | None = None
     for _family, _, _, _, sockaddr in addrinfos:
         ip = ipaddress.ip_address(sockaddr[0])
-        if ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local:
+        if not allow_loopback and (
+            ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local
+        ):
             raise ValueError(f"URL resolves to private/reserved IP ({ip}): {url}")
+        if first_ip is None:
+            first_ip = str(ip)
+
+    if first_ip is None:
+        raise ValueError(f"No addresses returned for hostname: {hostname}")
+
+    return first_ip
+
+
+class _PinnedIPTransport(httpx.AsyncHTTPTransport):
+    """Connect to a pre-resolved IP to prevent DNS-rebinding TOCTOU attacks.
+
+    Rewrites the request URL host to the pinned IP while preserving the
+    original hostname in the Host header and the sni_hostname extension so
+    that TLS certificate verification still checks against the right name.
+    """
+
+    def __init__(self, hostname: str, resolved_ip: str, **kwargs):
+        super().__init__(**kwargs)
+        self._hostname = hostname
+        self._resolved_ip = resolved_ip
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        pinned_url = request.url.copy_with(host=self._resolved_ip)
+        headers = httpx.Headers({**dict(request.headers), "host": self._hostname})
+        # sni_hostname tells httpcore 1.0+ to use this name for TLS SNI and
+        # certificate verification even though the URL host is now an IP.
+        extensions = {**request.extensions, "sni_hostname": self._hostname.encode()}
+        new_request = httpx.Request(
+            method=request.method,
+            url=pinned_url,
+            headers=headers,
+            stream=request.stream,
+            extensions=extensions,
+        )
+        return await super().handle_async_request(new_request)
 
 
 def _safe_extract(archive, dest: str) -> None:
@@ -297,17 +345,32 @@ async def _load_with_docling(
 
 
 async def _load_compressed(
-    url: str, token: Optional[str], settings: Settings
+    url: str,
+    token: Optional[str],
+    settings: Settings,
+    *,
+    hostname: str | None = None,
+    resolved_ip: str | None = None,
 ) -> list[Document]:
-    """Download a ZIP or RAR, extract all supported files, load each with DocumentConverter."""
+    """Download a ZIP or RAR, extract all supported files, load each with DocumentConverter.
+
+    When hostname and resolved_ip are provided the connection is made to the
+    pre-resolved IP to prevent DNS-rebinding TOCTOU attacks (external archives only;
+    CMS-hosted archives pass token instead).
+    """
     ext = Path(url.split("?")[0]).suffix.lower()
     max_download = settings.INDEXING_MAX_DOWNLOAD_BYTES
     tmp = tempfile.mkdtemp()
     try:
         archive_path = Path(tmp) / f"archive{ext}"
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        async with httpx.AsyncClient(timeout=60) as client:
-            async with client.stream("GET", url, headers=headers) as r:
+        req_headers = {"Authorization": f"Bearer {token}"} if token else {}
+        transport: httpx.AsyncHTTPTransport | None = None
+        if hostname is not None and resolved_ip is not None:
+            transport = _PinnedIPTransport(hostname, resolved_ip)
+        async with httpx.AsyncClient(
+            transport=transport, timeout=60, follow_redirects=False
+        ) as client:
+            async with client.stream("GET", url, headers=req_headers) as r:
                 r.raise_for_status()
                 downloaded = 0
                 with archive_path.open("wb") as f:
@@ -452,21 +515,78 @@ async def fetch_cms_content(
     return {"sources": sources, "metadata": metadata}
 
 
-async def _fetch_web_page(url: str, settings: Settings) -> list[Document]:
+async def _download_to_temp(
+    url: str,
+    hostname: str,
+    resolved_ip: str,
+    settings: Settings,
+) -> tuple[Path, Path]:
+    """Download *url* to a temporary file using the pinned-IP transport.
+
+    Returns (tmp_dir, file_path).  The caller must remove tmp_dir in a
+    finally block.  File suffix is preserved from the URL so Docling can
+    infer the format.  Raises RuntimeError if the download exceeds
+    INDEXING_MAX_DOWNLOAD_BYTES.
+    """
+    suffix = Path(url.split("?")[0]).suffix.lower() or ".bin"
+    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
+    transport = _PinnedIPTransport(hostname, resolved_ip)
+    tmp_dir = Path(tempfile.mkdtemp())
+    file_path = tmp_dir / f"content{suffix}"
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, timeout=60, follow_redirects=False
+        ) as client:
+            async with client.stream("GET", url) as r:
+                r.raise_for_status()
+                total = 0
+                with file_path.open("wb") as fh:
+                    async for chunk in r.aiter_bytes(chunk_size=65536):
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise RuntimeError(
+                                f"Download exceeds size limit ({max_bytes} bytes): {url}"
+                            )
+                        fh.write(chunk)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return tmp_dir, file_path
+
+
+async def _fetch_web_page(
+    url: str,
+    settings: Settings,
+    *,
+    hostname: str | None = None,
+    resolved_ip: str | None = None,
+) -> list[Document]:
     """
     Fetch an external web page with httpx and extract visible text via BeautifulSoup.
 
     Used as a fallback when Docling cannot process a plain HTML page (no structured
     document format). Strips script/style/nav/header/footer elements before extraction.
 
+    When hostname and resolved_ip are provided the connection is made to the
+    pre-resolved IP to prevent DNS-rebinding TOCTOU attacks.
+
     Raises RuntimeError if the page returns no extractable text.
     """
     from bs4 import BeautifulSoup
 
     max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; RAGBot/1.0)"}
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-        async with client.stream("GET", url, headers=headers) as r:
+    req_headers = {"User-Agent": "Mozilla/5.0 (compatible; RAGBot/1.0)"}
+
+    transport: httpx.AsyncHTTPTransport | None = None
+    follow_redirects = True
+    if hostname is not None and resolved_ip is not None:
+        transport = _PinnedIPTransport(hostname, resolved_ip)
+        follow_redirects = False  # redirects escape IP pinning; caller re-validates
+
+    async with httpx.AsyncClient(
+        transport=transport, timeout=30, follow_redirects=follow_redirects
+    ) as client:
+        async with client.stream("GET", url, headers=req_headers) as r:
             r.raise_for_status()
             chunks: list[bytes] = []
             total = 0
@@ -493,14 +613,30 @@ async def _fetch_web_page(url: str, settings: Settings) -> list[Document]:
 _PLAIN_TEXT_EXTENSIONS = {".txt", ".md"}
 
 
-async def _load_plain_text(url: str, settings: Settings) -> list[Document]:
+async def _load_plain_text(
+    url: str,
+    settings: Settings,
+    *,
+    hostname: str | None = None,
+    resolved_ip: str | None = None,
+) -> list[Document]:
     """Download a plain-text file (TXT/MD) and return it as a Document.
 
     Docling's DocumentConverter does not support .txt files, so we handle
     them directly via httpx download.
+
+    When hostname and resolved_ip are provided the connection is made to the
+    pre-resolved IP to prevent DNS-rebinding TOCTOU attacks.
     """
     max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
-    async with httpx.AsyncClient(timeout=60) as client:
+
+    transport: httpx.AsyncHTTPTransport | None = None
+    if hostname is not None and resolved_ip is not None:
+        transport = _PinnedIPTransport(hostname, resolved_ip)
+
+    async with httpx.AsyncClient(
+        transport=transport, timeout=60, follow_redirects=False
+    ) as client:
         async with client.stream("GET", url) as r:
             r.raise_for_status()
             chunks: list[bytes] = []
@@ -565,9 +701,19 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
     """Route a single source URL to the appropriate loader."""
     is_cms_url = url.startswith(settings.CMS_URL.rstrip("/"))
 
-    # SSRF protection: validate external URLs before any fetch
+    # SSRF protection: validate external URLs before any fetch.
+    # _validate_url resolves DNS once and returns the first resolved IP.  All
+    # subsequent HTTP calls use _PinnedIPTransport to connect to that exact IP,
+    # preventing DNS-rebinding TOCTOU attacks.
+    resolved_ip: str | None = None
+    hostname: str | None = None
     if not is_cms_url and not _extract_youtube_id(url):
-        _validate_url(url, settings.INDEXING_ALLOWED_URL_SCHEMES)
+        resolved_ip = _validate_url(
+            url,
+            settings.INDEXING_ALLOWED_URL_SCHEMES,
+            allow_loopback=(settings.ENV == "development"),
+        )
+        hostname = urlparse(url).hostname
 
     if _extract_youtube_id(url):
         logger.debug("Loading source [youtube]: %s", url)
@@ -581,13 +727,17 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
     if ext in _COMPRESSED_EXTENSIONS:
         logger.debug("Loading source [archive]: %s", url)
         token = settings.CMS_API_TOKEN if is_cms_url else None
-        return await _load_compressed(url, token, settings)
+        return await _load_compressed(
+            url, token, settings, hostname=hostname, resolved_ip=resolved_ip
+        )
 
     # Plain-text files — Docling doesn't support .txt, load directly
     if ext in _PLAIN_TEXT_EXTENSIONS:
         logger.debug("Loading source [plain-text]: %s", url)
         try:
-            return await _load_plain_text(url, settings)
+            return await _load_plain_text(
+                url, settings, hostname=hostname, resolved_ip=resolved_ip
+            )
         except Exception as exc:
             raise RuntimeError(f"Plain-text load failed for {url}: {exc}") from exc
 
@@ -605,11 +755,24 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
     is_web_eligible = ext not in _BINARY_DOCUMENT_EXTENSIONS
     min_chars = settings.INDEXING_MIN_CONTENT_CHARS
 
-    # Tier 1: Docling
+    # Tier 1: Docling — pre-download with pinned transport so Docling's own
+    # HTTP client never gets to re-resolve DNS.
     docling_exc: Exception | None = None
     docs: list[Document] = []
+    tmp_dir: Path | None = None
     try:
-        docs = await _load_with_docling(url, enable_ocr=ext in _IMAGE_EXTENSIONS)
+        if hostname is not None and resolved_ip is not None:
+            tmp_dir, tmp_file = await _download_to_temp(
+                url, hostname, resolved_ip, settings
+            )
+            docling_src = str(tmp_file)
+        else:
+            docling_src = url
+        docs = await _load_with_docling(
+            docling_src, enable_ocr=ext in _IMAGE_EXTENSIONS
+        )
+        for d in docs:
+            d.metadata.setdefault("source_url", url)
     except Exception as exc:
         docling_exc = exc
         if not is_web_eligible:
@@ -631,10 +794,15 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
             char_count,
         )
         docling_exc = RuntimeError(f"Docling returned thin/no content for {url}")
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
 
     # Tier 2: BeautifulSoup (web-eligible only)
     try:
-        bs_docs = await _fetch_web_page(url, settings)
+        bs_docs = await _fetch_web_page(
+            url, settings, hostname=hostname, resolved_ip=resolved_ip
+        )
     except Exception as bs_exc:
         raise RuntimeError(
             f"Failed to load {url}: Docling=({docling_exc}), BeautifulSoup=({bs_exc})"
@@ -804,8 +972,8 @@ class IndexingService:
                 job.source_id,
             )
         except Exception as exc:
-            logger.exception(
-                "Job %s failed (attempt %d): %s", job.id, job.attempts, exc
+            logger.error(
+                "Job %s failed (attempt %d): %s", job.id, job.attempts, exc, exc_info=True
             )
             err_msg = str(exc)
             job_id = job.id
@@ -1370,7 +1538,7 @@ class IndexingService:
                         try:
                             await self.vector_store.areindex()
                         except Exception:
-                            logger.exception("areindex() failed — continuing")
+                            logger.error("areindex() failed — continuing", exc_info=True)
                         reindex_needed = False
                     await asyncio.sleep(poll_interval)
 
@@ -1378,5 +1546,5 @@ class IndexingService:
                 logger.info("Indexing worker stopping")
                 break
             except Exception:
-                logger.exception("Unexpected error in worker loop — continuing")
+                logger.error("Unexpected error in worker loop — continuing", exc_info=True)
                 await asyncio.sleep(poll_interval)

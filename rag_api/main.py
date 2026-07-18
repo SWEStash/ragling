@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 
 from fastapi import APIRouter, Depends, FastAPI, Request, status
@@ -15,6 +16,29 @@ logging.basicConfig(
     level="INFO" if settings.IS_PRODUCTION else settings.LOG_LEVEL,
     format="%(levelname)-8s %(asctime)s [%(name)s]: %(message)s",
 )
+
+_SENSITIVE_HEADER_RE = re.compile(
+    r"(authorization|x-api-key|x-service-key|x-cms-signature|x-user-id)"
+    r"\s*[=:]\s*\S+",
+    re.IGNORECASE,
+)
+
+
+class _SensitiveHeaderFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", record.msg)
+        if record.args:
+            redacted = []
+            for arg in (record.args if isinstance(record.args, tuple) else (record.args,)):
+                if isinstance(arg, str):
+                    arg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", arg)
+                redacted.append(arg)
+            record.args = tuple(redacted)
+        return True
+
+
+logging.getLogger().addFilter(_SensitiveHeaderFilter())
 
 if settings.AUTH_DISABLED:
     logging.getLogger(__name__).critical(
@@ -61,6 +85,18 @@ async def add_process_time_header(request: Request, call_next):
     response = await call_next(request)
     process_time = time.time() - start_time
     response.headers["X-Process-Time"] = str(process_time)
+    return response
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    if settings.IS_PRODUCTION:
+        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
     return response
 
 

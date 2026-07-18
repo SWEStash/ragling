@@ -144,6 +144,6 @@ async def post_observability_score(
                     await session.commit()
 
     except Exception:
-        logger.exception(
-            "Failed to post score to observability backend (trace_id=%s)", trace_id
+        logger.error(
+            "Failed to post score to observability backend (trace_id=%s)", trace_id, exc_info=True
         )

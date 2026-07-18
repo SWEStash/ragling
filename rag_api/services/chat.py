@@ -1,6 +1,8 @@
 import operator
 import re
 from typing import Annotated, Optional
+
+_SAFE_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 from uuid import uuid4
 
 from langchain_core.documents import Document
@@ -779,12 +781,14 @@ class RAGAssistant:
         # tsvector matches (title / autores / etiquetas / fecha — see indexing.py
         # step 12). Both branches use unaccent() on the query so author names
         # match across diacritic variants ("García" ↔ "Garcia").
+        _bm25_table = self.vector_store.get_table_name()
+        assert _SAFE_IDENTIFIER_RE.match(_bm25_table), f"Unsafe table name: {_bm25_table!r}"
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,
                 d.content             AS page_content,
                 d.langchain_metadata  AS metadata
-            FROM {self.vector_store.get_table_name()} d
+            FROM {_bm25_table} d
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
             JOIN document_sources ds ON ds.id = dc.document_source_id
                 AND (ds.pgvector_table_name = :table_name OR ds.pgvector_table_name IS NULL)
@@ -800,7 +804,7 @@ class RAGAssistant:
                 {
                     "or_query": or_query,
                     "candidates": k * self.bm25_candidate_multiplier,
-                    "table_name": self.vector_store.get_table_name(),
+                    "table_name": _bm25_table,
                     "pg_fts_config": pg_fts_config,
                 },
             )
