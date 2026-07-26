@@ -13,3 +13,10 @@ scripts/
 .env
 .env.*
 *.egg-info
+reports/
+.ruff_cache/
+.vscode/
+*.csv
+*.ipynb
+README.md
+Makefile
