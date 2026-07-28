@@ -250,3 +250,74 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `INDEXING_WORKER_POLL_INTERVAL` | `5.0` | Worker loop sleep when queue is empty (seconds) |
 | `INDEXING_POST_INDEX_COOLDOWN_SECONDS` | `3600` | Drop webhook re-enqueues within this window after a successful index |
 | `AI_SERVICE_EMBEDDING_DIMENSIONS` | `1536` | Dimensions of the active embedding model (`text-embedding-3-small`) |
+
+---
+
+## 11. Operational Caveats
+
+### 11.1 NULL-language `DocumentSource` duplicates
+
+`DocumentSource` is keyed by `(source_type, source_id, language)` via the unique
+constraint `uq_document_sources_type_id_lang`. When the CMS locale is absent,
+`language` is `NULL`, and **PostgreSQL does not enforce uniqueness across `NULL`
+values** (`NULL != NULL`). There is intentionally **no** partial unique index on
+`(source_type, source_id) WHERE language IS NULL`, so two index jobs that run
+concurrently for the same NULL-language document can each find no existing row and
+`INSERT` — producing duplicate rows.
+
+To stay robust, the three `DocumentSource` lookups in `indexing.py`
+(`enqueue_document`, `_handle_index`, `_handle_delete`) use
+`.order_by(last_indexed_at DESC NULLS LAST).scalars().first()` instead of
+`scalar_one_or_none()`. They **tolerate** duplicates by selecting the most recently
+indexed row rather than raising `MultipleResultsFound` (which previously surfaced as a
+500 on the webhook).
+
+**Trade-off:** this prevents crashes but does not prevent duplicates from
+accumulating. If duplicates appear, de-duplicate manually (keep the newest row per
+group; delete the loser's vectors from the pgvector collection table by `langchain_id`,
+repoint any `indexing_queue.document_source_id` refs to the winner since that FK is
+`RESTRICT`, then delete the loser `DocumentSource` — its `DocumentChunk` rows cascade).
+Diagnostic query:
+
+```sql
+SELECT source_type, source_id, COUNT(*)
+FROM document_sources
+WHERE language IS NULL
+GROUP BY source_type, source_id
+HAVING COUNT(*) > 1;
+```
+
+### 11.2 Docling models are baked at build time (build-time network required)
+
+PDF/image loading uses Docling, which needs the HuggingFace **layout** + **tableformer**
+models. Docling and `huggingface_hub` normally cache these under the **home directory**
+(`~/.cache/docling/models` and `~/.cache/huggingface/hub`). The runtime container runs as
+the non-root `app` user whose home (`/home/app`) is **not created** by `useradd -r`, so
+that cache is unwritable — at runtime Docling tries to download the layout model and
+fails with `PermissionError: '/home/app'`.
+
+Rather than make the runtime cache writable (which would still trigger a cold-start
+download on the first PDF, and requires runtime egress to HuggingFace), the `Dockerfile`
+**bakes the models into a fixed image path at build time** and points Docling at it:
+
+- Build step (run as `app`):
+  `download_models(output_dir=Path('/app/.cache/docling/models'), with_layout=True,
+  with_tableformer=True, …)` writes each model into
+  `/app/.cache/docling/models/<repo_folder>`.
+- `ENV DOCLING_ARTIFACTS_PATH=/app/.cache/docling/models` — Docling's `AppSettings`
+  (env prefix `DOCLING_`) exposes `artifacts_path`; the pipeline resolves
+  `pipeline_options.artifacts_path or settings.artifacts_path`, and when it is a valid
+  dir the layout/tableformer models load **straight from disk with no
+  `snapshot_download` call** (see `docling.pipeline.base_pipeline`). No runtime code
+  change in `_load_with_docling` is needed.
+
+OCR uses the **Tesseract CLI** (`TesseractCliOcrOptions`), not a HuggingFace OCR model,
+so `rapidocr` and the enrichment models are intentionally skipped to keep the image
+small. `HF_HOME=/app/.cache/huggingface` is still set as a writable fallback in case any
+other code path reaches for the HF cache.
+
+**Caveat:** the bake step requires network access to `huggingface.co` **at build time** —
+the CI/build host must be able to reach it. The payoff is that the **runtime** container
+needs no HuggingFace egress and incurs no cold-start model download on the first PDF.
+Plain-text (`.txt`/`.md`), YouTube transcripts, and external-URL sources bypass Docling
+entirely and are unaffected.

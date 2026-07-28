@@ -1131,12 +1131,12 @@ class TestEnqueueDocument:
 
         db = _make_mock_db()
         # First execute (check pending job via scalars().first()): None
-        # Second execute (find DocumentSource via scalar_one_or_none()): mock_ds
+        # Second execute (find DocumentSource via scalars().first()): mock_ds
         no_job = MagicMock()
         no_job.scalars.return_value.first.return_value = None
 
         existing_ds = MagicMock()
-        existing_ds.scalar_one_or_none.return_value = mock_ds
+        existing_ds.scalars.return_value.first.return_value = mock_ds
 
         db.execute.side_effect = [no_job, existing_ds]
 
@@ -1402,7 +1402,7 @@ class TestHandleIndex:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = doc_source
+        ds_result.scalars.return_value.first.return_value = doc_source
         db.execute.return_value = ds_result
 
         svc = _make_indexing_service(db=db)
@@ -1521,7 +1521,7 @@ class TestHandleIndex:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = doc_source
+        ds_result.scalars.return_value.first.return_value = doc_source
         no_chunks = MagicMock()
         no_chunks.scalars.return_value.all.return_value = []
         db.execute.side_effect = [ds_result, no_chunks, MagicMock()]
@@ -1790,7 +1790,7 @@ class TestHandleDelete:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = doc_source
+        ds_result.scalars.return_value.first.return_value = doc_source
         no_chunks = MagicMock()
         no_chunks.scalars.return_value.all.return_value = []
         db.execute.side_effect = [ds_result, no_chunks]
@@ -1811,7 +1811,7 @@ class TestHandleDelete:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = doc_source
+        ds_result.scalars.return_value.first.return_value = doc_source
         chunks_result = MagicMock()
         chunks_result.scalars.return_value.all.return_value = chunk_ids
         db.execute.side_effect = [ds_result, chunks_result, MagicMock()]
@@ -2247,7 +2247,7 @@ class TestHashBasedChangeDetection:
 
         db = _make_mock_db()
         no_result = MagicMock()
-        no_result.scalar_one_or_none.return_value = ds
+        no_result.scalars.return_value.first.return_value = ds
         active_result = MagicMock()
         active_result.scalar_one_or_none.return_value = active_model
         db.execute.side_effect = [no_result, active_result]
@@ -2297,7 +2297,7 @@ class TestHashBasedChangeDetection:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = ds
+        ds_result.scalars.return_value.first.return_value = ds
         active_result = MagicMock()
         active_result.scalar_one_or_none.return_value = active_model
         chunk_result = MagicMock()
@@ -2352,7 +2352,7 @@ class TestHashBasedChangeDetection:
 
         db = _make_mock_db()
         ds_result = MagicMock()
-        ds_result.scalar_one_or_none.return_value = ds
+        ds_result.scalars.return_value.first.return_value = ds
         active_result = MagicMock()
         active_result.scalar_one_or_none.return_value = active_model
         chunk_result = MagicMock()

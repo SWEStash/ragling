@@ -30,10 +30,29 @@ COPY --chown=app:app alembic.ini ./
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-USER app
-
 ENV PYTHONUNBUFFERED=1
 ENV PATH="/app/.venv/bin:$PATH"
+# Docling/HF normally cache models under the *home directory* (~/.cache/docling and
+# ~/.cache/huggingface). The non-root `app` user (created via `useradd -r`) has no
+# home dir, so that cache is unwritable. Instead of relying on a writable runtime
+# cache, we bake the models into a fixed image path and point docling at it via
+# DOCLING_ARTIFACTS_PATH — the runtime then loads models straight from disk with no
+# HuggingFace download at all (see docs/indexing.md §11.2).
+ENV DOCLING_ARTIFACTS_PATH=/app/.cache/docling/models
+ENV HF_HOME=/app/.cache/huggingface
+
+# Cache root must be owned by the app user so the build-time download (run as `app`)
+# can populate it.
+RUN mkdir -p /app/.cache && chown -R app:app /app/.cache
+
+USER app
+
+# Bake docling's layout + tableformer models into DOCLING_ARTIFACTS_PATH so PDF/image
+# indexing needs no runtime download. OCR uses the Tesseract CLI, so rapidocr and the
+# enrichment models are skipped to keep the image small.
+# CAVEAT: this step requires network access to huggingface.co AT BUILD TIME, so the
+# CI/build host must be able to reach it. See docs/indexing.md §11.2.
+RUN python -c "from pathlib import Path; from docling.utils.model_downloader import download_models; download_models(output_dir=Path('/app/.cache/docling/models'), with_layout=True, with_tableformer=True, with_code_formula=False, with_picture_classifier=False, with_rapidocr=False)"
 
 EXPOSE 8000
 

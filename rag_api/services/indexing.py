@@ -876,14 +876,23 @@ class IndexingService:
         # Fetch the existing DocumentSource (needed for cooldown check and job linkage)
         # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
         ds_result = await self.db.execute(
-            select(DocumentSource).where(
+            select(DocumentSource)
+            .where(
                 DocumentSource.source_type == source_type,
                 DocumentSource.source_id == source_id,
                 DocumentSource.language
                 == (language.split("-")[0] if language else None),
             )
+            .order_by(DocumentSource.last_indexed_at.desc().nulls_last())
         )
-        doc_source = ds_result.scalar_one_or_none()
+        # .first() (not scalar_one_or_none) tolerates duplicate rows. The unique
+        # constraint uq_document_sources_type_id_lang does NOT cover NULL-language
+        # rows (Postgres treats NULL != NULL), and there is intentionally no partial
+        # unique index, so two concurrent index jobs for the same NULL-language doc
+        # can each INSERT a row. This lookup therefore picks the most recently
+        # indexed row instead of raising MultipleResultsFound. See docs/indexing.md
+        # §11 for the trade-off and manual de-duplication.
+        doc_source = ds_result.scalars().first()
 
         # Drop webhook-triggered re-index requests that arrive during the cooldown
         # window after a successful index. This prevents the post-index CMS update
@@ -1095,13 +1104,16 @@ class IndexingService:
         # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
         ds_language = job.language.split("-")[0] if job.language else None
         ds_result = await self.db.execute(
-            select(DocumentSource).where(
+            select(DocumentSource)
+            .where(
                 DocumentSource.source_type == job.source_type,
                 DocumentSource.source_id == job.source_id,
                 DocumentSource.language == ds_language,
             )
+            .order_by(DocumentSource.last_indexed_at.desc().nulls_last())
         )
-        doc_source = ds_result.scalar_one_or_none()
+        # Tolerate duplicate NULL-language rows (see enqueue_document): pick newest.
+        doc_source = ds_result.scalars().first()
         active_model = await self._get_active_embedding_model()
 
         # 5. Skip re-indexing if unchanged, but still run post-index CMS update
@@ -1369,14 +1381,17 @@ class IndexingService:
     async def _handle_delete(self, job: IndexingQueue) -> None:
         """Remove all embeddings and source metadata for a document."""
         ds_result = await self.db.execute(
-            select(DocumentSource).where(
+            select(DocumentSource)
+            .where(
                 DocumentSource.source_type == job.source_type,
                 DocumentSource.source_id == job.source_id,
                 DocumentSource.language
                 == (job.language.split("-")[0] if job.language else None),
             )
+            .order_by(DocumentSource.last_indexed_at.desc().nulls_last())
         )
-        doc_source = ds_result.scalar_one_or_none()
+        # Tolerate duplicate NULL-language rows (see enqueue_document): pick newest.
+        doc_source = ds_result.scalars().first()
         if doc_source is None:
             logger.info(
                 "Delete requested for unknown source %s/%s — nothing to do",
