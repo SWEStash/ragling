@@ -102,6 +102,26 @@ long-lived transactions.
 never fall back to BeautifulSoup — they raise immediately if Docling fails, because those
 loaders cannot parse binary formats.
 
+### Browser request headers for external fetches
+
+Every fetch of an **external** URL sends the shared `_BROWSER_HEADERS` (a current
+desktop-Chrome `User-Agent` plus the `Accept` / `Accept-Language` headers a real browser
+sends). This applies to `_download_to_temp` (Docling tier), `_fetch_web_page`
+(BeautifulSoup tier), `_load_plain_text`, and `_load_compressed`. CMS-hosted files
+keep their `Bearer`-token request (the token is added alongside the browser headers in
+`_load_compressed`).
+
+**Why:** many sites are fronted by a WAF/CDN that returns **`403 Forbidden`** to requests
+with no `User-Agent` or an obvious bot UA. Crucially, the `Accept` / `Accept-Language`
+headers are also load-bearing — some WAFs `403` an `httpx` request even with a browser UA
+if those headers are absent (a plain `curl`, which always sends its own `Accept`, can be
+misleading when debugging). Sending the full browser header set makes legitimate public
+pages retrievable.
+
+**Limitation:** this only defeats simple header-based filtering. A full Cloudflare
+JS/"I'm Under Attack" challenge (a `503` interstitial, or a `200` whose body is a
+challenge page) needs a real browser engine and is **not** handled by this fetch path.
+
 ---
 
 ## 6. `_handle_index` Step-by-Step

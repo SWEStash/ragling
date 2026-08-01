@@ -165,6 +165,23 @@ _BINARY_DOCUMENT_EXTENSIONS = {
     *_IMAGE_EXTENSIONS,
 }
 
+# Browser-like request headers for fetching *external* web pages. Many sites
+# (Cloudflare/WAF-fronted) return 403 to requests with no User-Agent or an obvious
+# bot UA, so we present a current desktop-browser UA plus the Accept headers a real
+# browser sends. Used by _download_to_temp (Docling tier) and _fetch_web_page (BS4
+# tier). CMS-hosted files use their own token-authenticated request instead.
+_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+    ),
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,*/*;q=0.8"
+    ),
+    "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+}
+
 
 def _is_thin(docs: list[Document], min_chars: int) -> bool:
     """Return True if docs is empty or total chars < min_chars."""
@@ -363,7 +380,11 @@ async def _load_compressed(
     tmp = tempfile.mkdtemp()
     try:
         archive_path = Path(tmp) / f"archive{ext}"
-        req_headers = {"Authorization": f"Bearer {token}"} if token else {}
+        # Browser headers for external hosts (WAF 403 protection); add the CMS
+        # bearer token when present (harmless to send alongside).
+        req_headers = dict(_BROWSER_HEADERS)
+        if token:
+            req_headers["Authorization"] = f"Bearer {token}"
         transport: httpx.AsyncHTTPTransport | None = None
         if hostname is not None and resolved_ip is not None:
             transport = _PinnedIPTransport(hostname, resolved_ip)
@@ -537,7 +558,7 @@ async def _download_to_temp(
         async with httpx.AsyncClient(
             transport=transport, timeout=60, follow_redirects=False
         ) as client:
-            async with client.stream("GET", url) as r:
+            async with client.stream("GET", url, headers=_BROWSER_HEADERS) as r:
                 r.raise_for_status()
                 total = 0
                 with file_path.open("wb") as fh:
@@ -575,7 +596,7 @@ async def _fetch_web_page(
     from bs4 import BeautifulSoup
 
     max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
-    req_headers = {"User-Agent": "Mozilla/5.0 (compatible; RAGBot/1.0)"}
+    req_headers = _BROWSER_HEADERS
 
     transport: httpx.AsyncHTTPTransport | None = None
     follow_redirects = True
@@ -637,7 +658,7 @@ async def _load_plain_text(
     async with httpx.AsyncClient(
         transport=transport, timeout=60, follow_redirects=False
     ) as client:
-        async with client.stream("GET", url) as r:
+        async with client.stream("GET", url, headers=_BROWSER_HEADERS) as r:
             r.raise_for_status()
             chunks: list[bytes] = []
             total = 0
