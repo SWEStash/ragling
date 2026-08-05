@@ -23,13 +23,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-COPY --chown=app:app --from=builder /app/.venv /app/.venv
-COPY --chown=app:app rag_api/ ./rag_api/
-COPY --chown=app:app alembic/ ./alembic/
-COPY --chown=app:app alembic.ini ./
-COPY docker-entrypoint.sh /usr/local/bin/
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-
 ENV PYTHONUNBUFFERED=1
 ENV PATH="/app/.venv/bin:$PATH"
 # Docling/HF normally cache models under the *home directory* (~/.cache/docling and
@@ -41,6 +34,16 @@ ENV PATH="/app/.venv/bin:$PATH"
 ENV DOCLING_ARTIFACTS_PATH=/app/.cache/docling/models
 ENV HF_HOME=/app/.cache/huggingface
 
+# The venv and the docling model download are the two expensive layers, and both
+# depend only on dependencies (not application source). Keep them BEFORE the source
+# COPYs so editing rag_api/ or alembic/ doesn't bust the 900s+ model-download cache.
+COPY --chown=app:app --from=builder /app/.venv /app/.venv
+
+# Entrypoint requires root to write /usr/local/bin + chmod; it rarely changes, so
+# placing it here keeps it out of the way of the frequently-changing source layers.
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # Cache root must be owned by the app user so the build-time download (run as `app`)
 # can populate it.
 RUN mkdir -p /app/.cache && chown -R app:app /app/.cache
@@ -50,9 +53,17 @@ USER app
 # Bake docling's layout + tableformer models into DOCLING_ARTIFACTS_PATH so PDF/image
 # indexing needs no runtime download. OCR uses the Tesseract CLI, so rapidocr and the
 # enrichment models are skipped to keep the image small.
+# This layer only re-runs when the venv changes (i.e. a dependency bump), NOT on every
+# source edit — it sits before the COPY rag_api/ layers below.
 # CAVEAT: this step requires network access to huggingface.co AT BUILD TIME, so the
 # CI/build host must be able to reach it. See docs/indexing.md §11.2.
 RUN python -c "from pathlib import Path; from docling.utils.model_downloader import download_models; download_models(output_dir=Path('/app/.cache/docling/models'), with_layout=True, with_tableformer=True, with_code_formula=False, with_picture_classifier=False, with_rapidocr=False)"
+
+# Application source — copied LAST so day-to-day code edits only re-run these cheap
+# layers and reuse every cached layer above (venv + model download).
+COPY --chown=app:app rag_api/ ./rag_api/
+COPY --chown=app:app alembic/ ./alembic/
+COPY --chown=app:app alembic.ini ./
 
 EXPOSE 8000
 
