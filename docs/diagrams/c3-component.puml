@@ -1,0 +1,43 @@
+@startuml c3-component
+!NEW_C4_STYLE=1
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Component — RAG API FastAPI app
+
+Container_Ext(clients, "API clients", "RAG UI, Trusted service, CMS webhook")
+ContainerDb_Ext(pg_rag, "PostgreSQL + pgvector", "Documents, embeddings, conversations, feedback")
+System_Ext(llm, "LLM Provider", "Chat & embeddings")
+System_Ext(langfuse, "Langfuse", "Prompts & tracing")
+System_Ext(cms, "CMS", "Content source")
+
+Container_Boundary(api, "FastAPI app") {
+    Component(routers, "Routers", "rag_api/routers/*", "base -> chat {responses, conversations, memory}, contents, feedback, indexing, config")
+    Component(deps, "Dependencies", "rag_api/dependencies.py", "DI wiring, auth resolution (JWT / service key / API key), rate limiter, app lifespan")
+    Component(auth_svc, "Auth service", "services/auth.py", "Verifies HS256 JWT, service key, M2M keys, webhook HMAC")
+    Component(ratelimit, "Rate limiter", "services/rate_limit.py", "LLM per-minute/day + M2M per-minute tiers")
+    Component(chat_svc, "Chat service", "services/chat.py", "RAGAssistant (LangGraph) + ChatSession orchestration")
+    Component(ai_svc, "AI service", "services/ai.py", "Provider-agnostic model factory (init_chat_model) — single source of LLM instantiation")
+    Component(indexing_svc, "Indexing service", "services/indexing.py", "Queue worker + Docling load/OCR pipeline, chunking, embedding, BM25 shadow")
+    Component(feedback_svc, "Feedback service", "services/feedback.py", "Pluggable observability backend (Null / Langfuse)")
+    Component(db, "Database layer", "database.py, models/", "Async SQLAlchemy engine, PGVector store, ORM + Pydantic models")
+}
+
+Rel(clients, routers, "HTTP requests")
+Rel(routers, deps, "Resolves dependencies")
+Rel(deps, auth_svc, "Authenticates")
+Rel(deps, ratelimit, "Enforces limits")
+Rel(routers, chat_svc, "Chat turns")
+Rel(routers, indexing_svc, "Enqueue / queue ops")
+Rel(routers, feedback_svc, "Record feedback")
+Rel(chat_svc, ai_svc, "Gets chat models")
+Rel(indexing_svc, ai_svc, "Gets embeddings")
+Rel(chat_svc, db, "Retrieval, memories, conversations")
+Rel(indexing_svc, db, "Writes chunks + embeddings")
+Rel(indexing_svc, cms, "Fetch content, write status")
+Rel(ai_svc, llm, "Completions / embeddings")
+Rel(chat_svc, langfuse, "Prompts + traces")
+Rel(db, pg_rag, "SQL + pgvector")
+
+@enduml

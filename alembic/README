@@ -11,7 +11,7 @@ alembic revision -m "Inicialización de DB" --autogenerate --rev-id <xxxx>
 Llevar la DB a la última versión.
 
 ```
-alembic revision upgrade head
+alembic upgrade head
 ```
 
 ## Versión actual

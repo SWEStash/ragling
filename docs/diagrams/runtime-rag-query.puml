@@ -1,0 +1,35 @@
+@startuml runtime-rag-query
+title Runtime — RAG query graph (LangGraph)
+
+' Adaptive retrieval state machine defined in rag_api/services/chat.py (RAGAssistant).
+start
+:load_memories
+(hydrate user memories + active_context);
+:route_query
+(LLM classifies the turn);
+
+if (route_decision?) then (casual)
+  :respond_casual
+  (persona reply, no retrieval);
+  stop
+elseif (sufficient) then (answer already in context)
+  :generate
+  (grounded answer from active_context);
+  stop
+else (retrieve)
+  fork
+    :dense_retrieve
+    (pgvector cosine, RAG_RETRIEVAL_K);
+  fork again
+    :sparse_retrieve
+    (BM25 over Postgres FTS + rank_bm25);
+  end fork
+  :rank_filter
+  (Reciprocal Rank Fusion, BM25 floor,
+   cap RAG_FINAL_K, update active_context);
+  :generate
+  (grounded answer + sources);
+  stop
+endif
+
+@enduml
