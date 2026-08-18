@@ -511,10 +511,12 @@ async def fetch_cms_content(
         entry = {"id": entry.get("id"), **entry["attributes"]}
 
     sources: list[str] = []
-    for source in entry.get("sources", []):
+    # CMS emits absent relations as ``null`` (key present, value null), so
+    # ``.get(key, [])`` returns None rather than the default — guard with ``or []``.
+    for source in entry.get("sources") or []:
         comp = source.get("__component", "")
         if comp == "content-sources.archivos":
-            for upload in source.get("uploads", []):
+            for upload in source.get("uploads") or []:
                 sources.append(settings.CMS_URL.rstrip("/") + upload["url"])
         elif comp == "content-sources.externo":
             if url_ := source.get("url"):

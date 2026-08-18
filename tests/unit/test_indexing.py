@@ -595,6 +595,62 @@ class TestFetchCmsContenido:
 
         assert result["sources"] == []
 
+    async def test_null_uploads_in_archivos_fuente_is_tolerated(self):
+        """CMS serializes an empty media field as ``null`` (key present),
+        so ``.get("uploads", [])`` returns ``None`` and must not be iterated.
+        """
+        from rag_api.services.indexing import fetch_cms_content
+
+        settings = _make_settings()
+        payload = {
+            "data": {
+                "documentId": "null-uploads",
+                "titulo": "Archivo vacío",
+                "sources": [
+                    {
+                        "__component": "content-sources.archivos",
+                        "uploads": None,
+                    },
+                    {
+                        "__component": "content-sources.externo",
+                        "url": "https://example.com/resource",
+                    },
+                ],
+                "autores": [],
+                "etiquetas": [],
+            }
+        }
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient",
+            return_value=self._mock_http(payload),
+        ):
+            result = await fetch_cms_content("null-uploads", settings)
+
+        # The archivos source contributes nothing; the externo one still parses.
+        assert result["sources"] == ["https://example.com/resource"]
+
+    async def test_null_fuentes_is_tolerated(self):
+        """A content with no sources at all may arrive as ``"sources": null``."""
+        from rag_api.services.indexing import fetch_cms_content
+
+        settings = _make_settings()
+        payload = {
+            "data": {
+                "documentId": "null-sources",
+                "titulo": "Sin sources",
+                "sources": None,
+                "autores": None,
+                "etiquetas": None,
+            }
+        }
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient",
+            return_value=self._mock_http(payload),
+        ):
+            result = await fetch_cms_content("null-sources", settings)
+
+        assert result["sources"] == []
+
     async def test_uses_bearer_token_in_request(self):
         from rag_api.services.indexing import fetch_cms_content
 
