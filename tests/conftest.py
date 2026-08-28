@@ -7,6 +7,27 @@ that touch application code must ensure environment variables are set
 BEFORE importing those modules, or must mock the relevant objects.
 """
 
+# ---------------------------------------------------------------------------
+# Hermetic test-config bootstrap — MUST run before any rag_api import.
+#
+# Settings (pydantic-settings) has required fields with no defaults
+# (POSTGRES_PASSWORD, AI_SERVICE_*, CMS_*). The app builds Settings() at
+# import time and fixtures construct it directly, so without those values the
+# suite fails to even import. When no ambient .env is present (CI, fresh
+# clones), seed them from the committed tests/.env.test. setdefault means a real
+# .env or a real environment variable always wins — this never shadows local
+# dev config or the values integration tests need.
+# ---------------------------------------------------------------------------
+import os as _os
+from pathlib import Path as _Path
+
+from dotenv import dotenv_values as _dotenv_values
+
+if not (_Path(__file__).resolve().parent.parent / ".env").exists():
+    for _key, _value in _dotenv_values(_Path(__file__).parent / ".env.test").items():
+        if _value is not None:
+            _os.environ.setdefault(_key, _value)
+
 import asyncio
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch

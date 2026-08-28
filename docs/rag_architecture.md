@@ -125,7 +125,7 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
   (1536 dimensions).
 - **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped
   before entering `rank_filter`.
-- **Candidate count**: `RAG_RETRIEVAL_K` (default 10) documents fetched from pgvector.
+- **Candidate count**: `RAG_RETRIEVAL_K` (default 15) documents fetched from pgvector.
 - The query used is `state["retrieval_query"]` — the optimised search query produced
   by `route_query`, not the raw user message.
 
@@ -170,7 +170,7 @@ LIMIT :candidates
 - **Cross-language note**: BM25 is lexical — querying in language A for content indexed
   in language B produces no candidates. Dense retrieval handles cross-language retrieval;
   BM25 supplements within the same language only.
-- Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 10 × 5 = 50)
+- Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 15 × 5 = 75)
   via the GIN indexes on `content_tsv` and `metadata_tsv`.
 
 **Two language signals, different roles**: `content_language` (LLM-detected at index
@@ -195,7 +195,7 @@ scores = bm25.get_scores(_tokenize_spanish(query))
 - `BM25Okapi` from `rank_bm25` computes IDF over the **candidate set**, not the full
   corpus. This is an approximation acceptable at current scale (hundreds–low thousands
   of chunks). For corpus-wide BM25, a dedicated search engine would be required.
-- Soft filter: results below `RAG_BM25_MIN_SCORE` (default 0.0, no filter) are dropped
+- Soft filter: results below `RAG_BM25_MIN_SCORE` (default 0.1; 0.0 = no filter) are dropped
   before `rank_filter`.
 
 ---
@@ -215,7 +215,7 @@ score(doc) = Σ  1 / (rrf_k + rank + 1)
 - A document appearing in **both** dense and sparse lists has its scores **summed** —
   cross-list agreement amplifies its final score.
 - Deduplication by `doc.id` (pgvector `langchain_id`).
-- Result is capped at `RAG_FINAL_K` (default 5) documents per retrieval turn.
+- Result is capped at `RAG_FINAL_K` (default 12) documents per retrieval turn.
 
 **Why RRF over score normalization?** Dense scores (cosine similarity, 0–1) and BM25
 scores (unnormalized term-frequency weights) are on incompatible scales. RRF ignores raw
@@ -231,7 +231,7 @@ After fusion, `rank_filter` updates the `active_context` pool:
 2. Upsert into the existing pool keyed by `doc_id` — re-retrieval refreshes the
    turn index and RRF score, effectively promoting the doc to the top.
 3. Sort by `(turn desc, rrf_score desc)` — newest retrieval turn first.
-4. Truncate to `RAG_ACTIVE_CONTEXT_MAX` (default `2 * RAG_FINAL_K = 10`).
+4. Truncate to `RAG_ACTIVE_CONTEXT_MAX` (default `2 * RAG_FINAL_K = 24`).
 
 This means documents retrieved in earlier turns remain available to `generate` in
 subsequent turns even when the router classifies a follow-up as `sufficient`.
@@ -358,12 +358,12 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `RAG_THRESHOLD_SCORE` | `0.5` | Cosine similarity floor for dense results |
-| `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0.0 = no filter) |
-| `RAG_RETRIEVAL_K` | `10` | Candidates fetched from each retriever before RRF |
-| `RAG_FINAL_K` | `5` | Documents kept per retrieval turn after RRF fusion |
+| `RAG_BM25_MIN_SCORE` | `0.1` | BM25 score floor for sparse results (0.1 default; 0.0 = no filter) |
+| `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
+| `RAG_FINAL_K` | `12` | Documents kept per retrieval turn after RRF fusion |
 | `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
 | `RAG_ASSISTANT_NAME` | `"Asistente"` | Assistant name in the base system prompt |
 | `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
 | `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |
-| `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate-context"` | Langfuse prompt name for the context-extension grounding instructions |
+| `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the context-extension grounding instructions |
 | `CONVERSATION_MESSAGE_WINDOW` | `20` | Max recent messages sent to the LLM per turn (0 = unlimited) |

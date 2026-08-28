@@ -1,0 +1,36 @@
+@startuml c2-container
+!NEW_C4_STYLE=1
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+LAYOUT_WITH_LEGEND()
+
+title Container — RAG API (rag-api)
+
+System_Ext(rag_ui, "RAG UI", "Web assistant")
+System_Ext(bot, "Trusted service", "Service interface")
+System_Ext(cms, "CMS", "Content source + webhook")
+System_Ext(llm, "LLM Provider", "Chat & embeddings")
+System_Ext(langfuse, "Langfuse", "Prompts & tracing")
+
+System_Boundary(rag, "RAG API") {
+    Container(api, "FastAPI app", "Python 3.12 / FastAPI / uvicorn", "HTTP API: chat (responses, conversations, memory), feedback, contents, indexing, config. Auth, rate limiting, CORS.")
+    Container(worker, "Indexing worker", "asyncio background task", "Polls the indexing_queue; loads (OCR/PDF/HTML), chunks, embeds, writes dense vectors + BM25 shadow rows")
+    Container(graph, "RAG graph", "LangGraph state machine", "load_memories -> route_query -> {casual | sufficient | retrieve}; hybrid retrieval + RRF; grounded generation")
+    ContainerDb(pg_rag, "PostgreSQL + pgvector", "pgvector/pg18", "Documents, embeddings, BM25 metadata_tsv, conversations, memories, feedback, LangGraph checkpoints")
+    ContainerDb(redis, "Redis (optional)", "redis://", "Rate-limit storage for multi-worker deployments (memory:// by default)")
+}
+
+Rel(rag_ui, api, "REST + SSE", "Bearer JWT")
+Rel(bot, api, "REST", "X-Service-Key + X-User-Id")
+Rel(cms, api, "Webhook enqueue", "X-API-Key + HMAC")
+
+Rel(api, graph, "Invokes per chat turn", "in-process")
+Rel(api, pg_rag, "Reads/writes", "SQLAlchemy async + psycopg")
+Rel(api, redis, "Rate-limit counters", "RESP")
+Rel(worker, pg_rag, "Dequeues jobs, writes chunks/embeddings", "SQL + pgvector")
+Rel(worker, cms, "Fetches content, writes back status", "REST / API Token")
+Rel(graph, pg_rag, "Dense (cosine) + sparse (BM25) retrieval", "SQL + pgvector")
+Rel(graph, llm, "Routing, generation, embeddings", "HTTPS")
+Rel(api, langfuse, "Prompts + traces", "HTTPS")
+
+@enduml

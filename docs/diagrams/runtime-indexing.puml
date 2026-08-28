@@ -1,0 +1,28 @@
+@startuml runtime-indexing
+title Runtime — content indexing pipeline
+
+actor "Content Editor" as editor
+participant "CMS" as cms
+participant "FastAPI\n/indexing/webhook" as api
+database "indexing_queue\n(PostgreSQL)" as queue
+participant "Indexing worker\n(services/indexing.py)" as worker
+participant "LLM Provider\n(embeddings)" as llm
+database "pgvector + BM25\nshadow (PostgreSQL)" as store
+
+editor -> cms : Publish / update content
+cms -> api : Webhook (X-API-Key + HMAC X-CMS-Signature)
+api -> api : Verify signature + key
+api -> queue : Enqueue job (dedup within cooldown)
+api --> cms : 202 Accepted
+
+loop every INDEXING_WORKER_POLL_INTERVAL (5.0s idle)
+  worker -> queue : Claim next pending job
+  worker -> cms : Fetch content (sources: externo / archivos)
+  worker -> worker : Load + OCR/PDF/HTML (Docling), chunk\n(INDEXING_CHUNK_SIZE / OVERLAP)
+  worker -> llm : Embed chunks
+  worker -> store : Upsert dense vectors + BM25 metadata_tsv rows
+  worker -> cms : Write back indexed_at / resumen
+  worker -> queue : Mark job done (or failed -> retryable)
+end
+
+@enduml

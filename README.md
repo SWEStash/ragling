@@ -70,9 +70,10 @@ Edit `.env` with the real values:
 | `BACKEND_CORS_ORIGINS` | Comma-separated list of allowed CORS origins for the API, e.g. http://localhost:3000,http://localhost:3001,https://example.com |
 | `API_PORT` | API port (default: `8000`) |
 | `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
-| `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.0`, no filter) |
-| `RAG_FINAL_K` | Max documents kept per retrieval turn after RRF fusion (default: `5`) |
-| `RAG_ACTIVE_CONTEXT_MAX` | _(optional)_ Max docs in the active context pool across conversation turns — LRU by turn, then RRF score (default: `2 × RAG_FINAL_K`) |
+| `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.1`; `0.0` = no filter) |
+| `RAG_RETRIEVAL_K` | Candidate documents fetched from each retriever (dense + sparse) before RRF fusion (default: `15`) |
+| `RAG_FINAL_K` | Max documents kept per retrieval turn after RRF fusion (default: `12`) |
+| `RAG_ACTIVE_CONTEXT_MAX` | _(optional)_ Max docs in the active context pool across conversation turns — LRU by turn, then RRF score (default: `2 × RAG_FINAL_K` = `24`) |
 | `CONVERSATION_MESSAGE_WINDOW` | Max recent messages sent to the LLM per turn (default: `20`, `0` = unlimited) |
 | `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
 | `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
@@ -139,6 +140,11 @@ Migration chain:
 | `0001` | `users`, `conversations` tables |
 | `0002` | `embedding_models`, `document_sources`, `document_chunks`, `indexing_queue` tables |
 | `0003` | `feedback` table |
+| `0004` | conversation archiving |
+| `0005` | locale support |
+| `0006` | `feedback` scope + `ext_score_id` rename |
+| `0007` | `metadata_tsv` + `unaccent` extension (diacritic-insensitive metadata retrieval) |
+| `0008` | `language` column nullable |
 
 > **Note:** There is no need to run `CREATE EXTENSION` manually. Migration `0000` creates the `vector` extension and migration `0007` creates the `unaccent` extension (used for diacritic-insensitive metadata-aware retrieval) — both with `CREATE EXTENSION IF NOT EXISTS`.
 
@@ -184,9 +190,9 @@ curl http://localhost:8000/
 
 ## API endpoints
 
-All endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x.x`).
+Application endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x.x`). The health check at `/` is unprefixed.
 
-#### Responses, conversations, and memory (require user authentication)
+#### Chat, feedback, and memory (require user authentication)
 
 | Method | Path | Description |
 |---|---|---|
@@ -200,6 +206,8 @@ All endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x
 | `GET` | `/api/v1/chat/memory/` | List all memories for the current user |
 | `PUT` | `/api/v1/chat/memory/{key}` | Create or update a user memory |
 | `DELETE` | `/api/v1/chat/memory/{key}` | Delete a user memory |
+| `POST` | `/api/v1/feedback/` | Submit feedback (e.g. thumbs up/down) on a message |
+| `GET` | `/api/v1/feedback/{message_id}` | Get the feedback recorded for a message |
 
 #### Contents and indexing (require `X-API-Key`)
 
@@ -207,9 +215,17 @@ All endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for version `1.x
 |---|---|---|
 | `GET` | `/api/v1/contents/{document_id}` | Get a document by UUID |
 | `GET` | `/api/v1/contents/findByCMS` | Find documents by CMS ID |
-| `POST` | `/api/v1/indexing/webhook` | CMS webhook (enqueues indexing) |
+| `POST` | `/api/v1/indexing/webhook` | CMS webhook (enqueues indexing; also requires `X-CMS-Signature`) |
 | `POST` | `/api/v1/indexing/enqueue` | Manually enqueue a document |
 | `GET` | `/api/v1/indexing/queue` | List the indexing queue |
+| `POST` | `/api/v1/indexing/queue/{job_id}/retry` | Reset a failed job back to pending |
+
+#### Service / public (no authentication)
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/` | Health check — returns `{"service": "OK", "time": <epoch>}` |
+| `GET` | `/api/v1/config/` | Public assistant config (currently `assistant_name`) |
 
 ---
 
@@ -285,7 +301,7 @@ openssl rand -hex 32
 
 ### Development mode
 
-With `ENV="development"` and `AUTH_DISABLED=True` all authentication checks are bypassed.
+With `ENV` set to `development` or `testing`, setting `OVERRIDE_AUTH_DISABLED=true` bypasses all authentication checks. (`AUTH_DISABLED` is a read-only computed field derived from it — it is always `False` in production, so authentication can never be disabled there.)
 
 ---
 
@@ -483,9 +499,10 @@ Download the installer from [UB Mannheim Tesseract](https://github.com/UB-Mannhe
 ENV="production"          # Hides OpenAPI docs
 BACKEND_CORS_ORIGINS="http://localhost:3000"  # Adjust for your frontend origins
 RAG_THRESHOLD_SCORE=0.5          # Cosine similarity threshold for dense retrieval
-RAG_BM25_MIN_SCORE=0.0           # Minimum BM25 score for sparse results to enter RRF (0.0 = no filter)
-RAG_FINAL_K=5                    # Max documents kept per retrieval turn after RRF fusion
-# RAG_ACTIVE_CONTEXT_MAX=10      # Max docs in active context pool across turns (default: 2 * RAG_FINAL_K)
+RAG_BM25_MIN_SCORE=0.1           # Minimum BM25 score for sparse results to enter RRF (0.1 default; 0.0 = no filter)
+RAG_RETRIEVAL_K=15               # Candidates fetched from each retriever before RRF fusion
+RAG_FINAL_K=12                   # Max documents kept per retrieval turn after RRF fusion
+# RAG_ACTIVE_CONTEXT_MAX=24      # Max docs in active context pool across turns (default: 2 * RAG_FINAL_K)
 CONVERSATION_MESSAGE_WINDOW=20   # Max recent messages sent to LLM (0 = unlimited)
 ```
 
