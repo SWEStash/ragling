@@ -782,7 +782,9 @@ class RAGAssistant:
         # step 12). Both branches use unaccent() on the query so author names
         # match across diacritic variants ("García" ↔ "Garcia").
         _bm25_table = self.vector_store.get_table_name()
-        assert _SAFE_IDENTIFIER_RE.match(_bm25_table), f"Unsafe table name: {_bm25_table!r}"
+        assert _SAFE_IDENTIFIER_RE.match(_bm25_table), (
+            f"Unsafe table name: {_bm25_table!r}"
+        )
         sql = text(f"""
             SELECT
                 d.langchain_id::text  AS id,
@@ -1050,7 +1052,10 @@ class ChatSession:
         self.graph_config = {"configurable": configurable}
         self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
         if self.assistant.callback_handler is not None:
-            metadata = {"langfuse_session_id": self.thread_id}
+            metadata = {
+                "langfuse_session_id": self.thread_id,
+                "langfuse_trace_name": f"chat:{self.thread_id[:8]}",
+            }
             if self.user_id is not None:
                 metadata["langfuse_user_id"] = self.user_id
             if self.extra_metadata:
@@ -1074,7 +1079,8 @@ class ChatSession:
         """
         if run_id is None:
             run_id = uuid4()
-        # run_name becomes the Langfuse trace name (default would be "LangGraph").
+        # run_name names the root observation; the trace name comes from
+        # langfuse_trace_name in graph_config metadata (see _set_graph_config).
         config = {
             **self.graph_config,
             "run_id": run_id,

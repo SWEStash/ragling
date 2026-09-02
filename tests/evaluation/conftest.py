@@ -742,15 +742,21 @@ def eval_langfuse_client(eval_settings, eval_run_name):
     Returns a dict ``{"client", "run_span", "trace_id", "session_id", "run_name"}``
     or ``None``.
 
-    A real top-level span is created via ``client.start_span`` (NOT
-    ``start_as_current_span``) so aggregated run-level scores have a concrete
-    trace to attach to, while per-question CallbackHandler traces are not
-    forced to nest under it (``start_span`` does not set the current OTEL
-    context, preserving the original behavior: one trace per question).
+    A real top-level span is created via ``client.start_observation`` (NOT
+    ``start_as_current_observation``) so aggregated run-level scores have a
+    concrete trace to attach to, while per-question CallbackHandler traces are
+    not forced to nest under it (``start_observation`` does not set the current
+    OTEL context, preserving the original behavior: one trace per question).
 
     ``session_id`` equals ``run_name`` and is passed on aggregated scores so
     they are also discoverable via Langfuse's Sessions view. Per-conversation
     sessions (keyed on ``thread_id``) are unaffected.
+
+    Under SDK v4 the run span gets its session id and tags from
+    ``propagate_attributes()``, which replaced the removed ``span.update_trace()``.
+    Spans inherit propagated attributes at creation time, so the context is
+    closed again as soon as the run span exists — leaving it open would re-session
+    every per-question trace onto the run.
 
     Enable with:
         EVAL_LANGFUSE=1 uv run pytest -m evaluation -v
@@ -761,7 +767,7 @@ def eval_langfuse_client(eval_settings, eval_run_name):
         yield None
         return
 
-    from langfuse import Langfuse
+    from langfuse import Langfuse, propagate_attributes
 
     # LANGFUSE_TRACING_ENVIRONMENT is forced to "eval" by the autouse
     # _override_settings_for_eval fixture, isolating evaluation runs in the
@@ -778,21 +784,20 @@ def eval_langfuse_client(eval_settings, eval_run_name):
     run_span = None
     trace_id = None
     try:
-        run_span = client.start_span(
-            name=run_name,
-            metadata={
-                "eval_run": run_name,
-                "kind": "eval-run-aggregate",
-            },
-        )
-        # Tag the run trace so it's filterable alongside per-conversation traces.
-        try:
-            run_span.update_trace(
-                session_id=run_name,
-                tags=[f"eval_run:{run_name}", "eval"],
+        # Tag the run span so it's filterable alongside per-conversation traces.
+        # The propagation scope only has to cover the span's creation.
+        with propagate_attributes(
+            session_id=run_name,
+            tags=[f"eval_run:{run_name}", "eval"],
+        ):
+            run_span = client.start_observation(
+                as_type="span",
+                name=run_name,
+                metadata={
+                    "eval_run": run_name,
+                    "kind": "eval-run-aggregate",
+                },
             )
-        except Exception:
-            pass
         trace_id = run_span.trace_id
     except Exception:
         # If the span can't be created, fall back to a phantom id so tests

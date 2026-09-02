@@ -293,7 +293,9 @@ uv run python scripts/review_low_scoring_traces.py --days 14
 ```
 
 This script:
-1. Queries Langfuse for traces with user feedback score = 0 (thumbs down)
+1. Queries the Langfuse Scores API v3 for `user-feedback` scores with value 0 (thumbs down),
+   then reads each trace's **root observation** via the Observations API v2 for the question
+   and answer (v4 is observations-first; trace-level input/output is deprecated)
 2. Prints a Markdown report: question, generated answer, retrieved sources, feedback comment
 3. Saves the report to `reports/low_scoring_traces_<date>.md`
 4. Prompts to promote selected traces to `rag-eval-golden` for regression testing
@@ -314,6 +316,15 @@ Trace: eval-run-20260409-120000   ← run_span (kind: eval-run-aggregate)
   tags = ["eval_run:eval-run-20260409-120000", "eval"]
   environment = "eval"
 ```
+
+The span is created with `client.start_observation(as_type="span", ...)` — deliberately
+*not* `start_as_current_observation`, so it never becomes the current OTEL context and
+per-question traces stay one-per-question instead of nesting under the run.
+
+Its `session_id` and tags come from a `propagate_attributes()` scope wrapped around the
+span's creation (SDK v4 removed `span.update_trace()`). Spans inherit propagated attributes
+at creation time, so the scope is closed again immediately — holding it open for the whole
+session would re-session every per-question trace onto the run.
 
 Both single-turn and multi-turn tests attach their aggregated means to **this same span** via `run_span.score_trace()`. This means a single trace in Langfuse shows the full picture: `ragas_faithfulness`, `ragas_mt_topic_adherence`, etc. side by side.
 

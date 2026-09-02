@@ -247,9 +247,9 @@ def e2e_assistant(
     """
     from rag_api.dependencies import build_rag_assistant
 
-    callback_handler = (
-        CallbackHandler() if _e2e_has_real_langfuse() else CallbackHandler(enabled=False)
-    )
+    # Without credentials, mirror prod exactly (dependencies.py builds no handler
+    # at all). CallbackHandler takes no "enabled" kwarg in any supported SDK.
+    callback_handler = CallbackHandler() if _e2e_has_real_langfuse() else None
     return build_rag_assistant(
         vector_store=e2e_vector_store,
         db_session_factory=e2e_db_session_factory,

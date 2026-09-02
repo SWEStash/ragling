@@ -23,13 +23,14 @@ Three implementations exist:
 
 | Concern | File | Symbol |
 |---|---|---|
-| Protocol definition | `rag_api/services/feedback.py:18` | `ObservabilityBackend` |
-| `LangfuseBackend` impl | `rag_api/services/feedback.py:30` | `LangfuseBackend` |
-| `NullBackend` impl | `rag_api/services/feedback.py:58` | `NullBackend` |
-| Factory / auto-selection | `rag_api/services/feedback.py:73` | `get_observability_backend()` |
-| Background task (caller) | `rag_api/services/feedback.py:84` | `post_observability_score()` |
-| Credentials / feature flag | `rag_api/config.py:72` | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` |
-| Persisted score reference | `rag_api/models/db.py:360` | `Feedback.ext_score_id` |
+| Protocol definition | `rag_api/services/feedback.py:53` | `ObservabilityBackend` |
+| `LangfuseBackend` impl | `rag_api/services/feedback.py:65` | `LangfuseBackend` |
+| `NullBackend` impl | `rag_api/services/feedback.py:94` | `NullBackend` |
+| Factory / auto-selection | `rag_api/services/feedback.py:109` | `get_observability_backend()` |
+| Background task (caller) | `rag_api/services/feedback.py:120` | `post_observability_score()` |
+| Credentials / feature flag | `rag_api/config.py:109-116` | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` |
+| Environment tag on scores | `rag_api/config.py:116` | `LANGFUSE_TRACING_ENVIRONMENT` (defaults to `ENV`) |
+| Persisted score reference | `rag_api/models/db.py:372` | `Feedback.ext_score_id` |
 
 ### Call flow
 
@@ -44,12 +45,12 @@ POST /v1/feedback/
            → if ext_id: persist to Feedback.ext_score_id
 ```
 
-The router (`rag_api/routers/feedback.py:57-64`) only knows about
+The router (`rag_api/routers/feedback.py:34-40`) only knows about
 `post_observability_score`. It is completely unaware of which backend is active.
 
 ### Factory selection logic
 
-`get_observability_backend()` (`feedback.py:73`) checks settings in order:
+`get_observability_backend()` (`feedback.py:109`) checks settings in order:
 
 ```python
 if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
@@ -66,7 +67,7 @@ Anything else → `NullBackend`.
 
 ### Step 1 — Add credentials to `rag_api/config.py`
 
-Inside the `Settings` class, after the existing Langfuse block (`config.py:72-74`), add:
+Inside the `Settings` class, after the existing Langfuse block (`config.py:109-116`), add:
 
 ```python
 # MLflow config (all optional — NullBackend is used when unset)
@@ -87,7 +88,7 @@ Under `[project.dependencies]`:
 ```
 
 **Import it lazily** inside `__init__` of the new class (see Step 3). Do not add a
-top-level `import mlflow`. This matches the `LangfuseBackend` pattern (`feedback.py:32`,
+top-level `import mlflow`. This matches the `LangfuseBackend` pattern (`feedback.py:67`,
 `from langfuse import Langfuse` inside `__init__`) and avoids `ImportError` in
 environments where the package is not installed.
 
@@ -119,7 +120,7 @@ class MLflowBackend:
             return run.info.run_id  # persisted to Feedback.ext_score_id
 ```
 
-The method signature must match the protocol exactly (`feedback.py:19-27`):
+The method signature must match the protocol exactly (`feedback.py:54-62`):
 
 ```python
 def post_score(
@@ -136,7 +137,7 @@ Return `None` if the tool has no persistent score ID concept (as `NullBackend` d
 
 ### Step 4 — Update the factory in the same file
 
-Add an `elif` branch inside `get_observability_backend()` (`feedback.py:73`):
+Add an `elif` branch inside `get_observability_backend()` (`feedback.py:109`):
 
 ```python
 def get_observability_backend(settings: Settings) -> ObservabilityBackend:
@@ -166,7 +167,7 @@ Keeping entries commented-out signals that the backend is optional.
 
 ### Step 6 — No DB migration needed
 
-`Feedback.ext_score_id` (`rag_api/models/db.py:360`) is already a generic
+`Feedback.ext_score_id` (`rag_api/models/db.py:372`) is already a generic
 `String(255)` column with no backend-specific constraints. Any string ID returned by
 any backend fits. No Alembic migration is required.
 

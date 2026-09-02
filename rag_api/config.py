@@ -289,8 +289,6 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _resolve_chat_model_tiers(self) -> "Settings":
-        if self.LANGFUSE_TRACING_ENVIRONMENT is None:
-            self.LANGFUSE_TRACING_ENVIRONMENT = self.ENV
         # Fallback chain: mini → general, nano → mini → general, eval → mini → general.
         if self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME is None:
             self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME = (
@@ -304,6 +302,12 @@ class Settings(BaseSettings):
             self.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME = (
                 self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME
             )
+        return self
+
+    @model_validator(mode="after")
+    def _resolve_langfuse_tracing_env(self) -> "Settings":
+        if not self.LANGFUSE_TRACING_ENVIRONMENT:
+            self.LANGFUSE_TRACING_ENVIRONMENT = self.ENV
         return self
 
     class Config:
