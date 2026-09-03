@@ -298,11 +298,15 @@ def mock_embedding_model():
 
 @pytest.fixture
 def mock_langfuse_handler():
-    """Mock Langfuse callback handler for tracing."""
+    """Mock Langfuse callback handler for tracing.
+
+    Mirrors the v4 handler surface: `last_trace_id` is the only Langfuse-specific
+    attribute it exposes, and it is what ChatSession.get_last_trace_id() reads
+    (rag_api/services/chat.py:1106, :1139). Setting it keeps that method returning
+    a real `str` under test instead of an auto-created MagicMock.
+    """
     handler = MagicMock()
-    handler.auth_check = MagicMock(return_value=True)
-    handler.trace_id = f"trace-{uuid4()}"
-    handler.session_id = None
+    handler.last_trace_id = uuid4().hex
     return handler
 
 

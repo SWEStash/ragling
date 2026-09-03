@@ -35,6 +35,28 @@ class TestCORSOriginsValidator:
         assert isinstance(s.BACKEND_CORS_ORIGINS, str)
 
 
+class TestLangfuseTracingEnvironment:
+    """LANGFUSE_TRACING_ENVIRONMENT falls back to ENV when not explicitly set.
+
+    The falsy (rather than `is None`) check matters: deployments pass this
+    through as ${LANGFUSE_TRACING_ENVIRONMENT:-}, so an unset variable arrives
+    as an empty string. Langfuse resolves environment="" back to None, which
+    would drop every trace and score into the "default" environment.
+    """
+
+    def test_unset_falls_back_to_env(self):
+        s = fake_settings(ENV="development", LANGFUSE_TRACING_ENVIRONMENT=None)
+        assert s.LANGFUSE_TRACING_ENVIRONMENT == "development"
+
+    def test_empty_string_falls_back_to_env(self):
+        s = fake_settings(ENV="testing", LANGFUSE_TRACING_ENVIRONMENT="")
+        assert s.LANGFUSE_TRACING_ENVIRONMENT == "testing"
+
+    def test_explicit_value_is_preserved(self):
+        s = fake_settings(ENV="development", LANGFUSE_TRACING_ENVIRONMENT="staging")
+        assert s.LANGFUSE_TRACING_ENVIRONMENT == "staging"
+
+
 class TestChatModelTierResolution:
     """Fallback chain: mini → general, nano → mini → general, eval → mini → general."""
 

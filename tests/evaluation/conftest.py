@@ -748,9 +748,10 @@ def eval_langfuse_client(eval_settings, eval_run_name):
     not forced to nest under it (``start_observation`` does not set the current
     OTEL context, preserving the original behavior: one trace per question).
 
-    ``session_id`` equals ``run_name`` and is passed on aggregated scores so
-    they are also discoverable via Langfuse's Sessions view. Per-conversation
-    sessions (keyed on ``thread_id``) are unaffected.
+    The run span's trace carries ``session_id == run_name``, so the aggregated
+    scores — which ``span.score_trace()`` attaches to that trace, not to a
+    session — are reachable from Langfuse's Sessions view via the run trace.
+    Per-conversation sessions (keyed on ``thread_id``) are unaffected.
 
     Under SDK v4 the run span gets its session id and tags from
     ``propagate_attributes()``, which replaced the removed ``span.update_trace()``.

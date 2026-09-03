@@ -25,6 +25,30 @@ _IDX_PREFIX = "test-idx-"
 
 
 # ---------------------------------------------------------------------------
+# Langfuse tracing kill-switch (autouse)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _disable_langfuse_tracing_for_integration():
+    """Keep the integration suite off the network and out of the Langfuse project.
+
+    test_langfuse.py builds a *real* v4 CallbackHandler on every
+    ChatSession.ask() (rag_api/services/chat.py:1093-1096 is not patched there).
+    With real LANGFUSE_* credentials in .env that would ship integration traffic
+    into the live project, tagged with the same environment as real dev traffic.
+
+    LANGFUSE_TRACING_ENABLED=false makes those handlers inert. Langfuse.create_trace_id()
+    is a static method, so ask() still returns a real trace-id string and the
+    assertions in this suite are unaffected.
+    """
+    mp = pytest.MonkeyPatch()
+    mp.setenv("LANGFUSE_TRACING_ENABLED", "false")
+    yield
+    mp.undo()
+
+
+# ---------------------------------------------------------------------------
 # Language detection mock (autouse)
 # ---------------------------------------------------------------------------
 

@@ -1026,6 +1026,21 @@ class TestChatSessionConfig:
         assert "callbacks" not in session.graph_config
         assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
 
+    def test_graph_config_with_callback_has_langfuse_trace_name(self):
+        """metadata carries langfuse_trace_name, derived from the thread_id.
+
+        Under SDK v4 the LangChain run_name names only the root observation; the
+        trace name comes from this metadata key.
+        """
+        from rag_api.services.chat import ChatSession
+
+        handler = MagicMock()
+        assistant = MagicMock()
+        assistant.callback_handler = handler
+        session = ChatSession(assistant=assistant, thread_id="abcdef1234-rest")
+
+        assert session.graph_config["metadata"]["langfuse_trace_name"] == "chat:abcdef12"
+
     def test_graph_config_with_callback_and_user_id_includes_langfuse_user_id(self):
         """When user_id is provided, metadata should include langfuse_user_id."""
         from rag_api.services.chat import ChatSession
@@ -1039,6 +1054,7 @@ class TestChatSessionConfig:
 
         assert session.graph_config["metadata"]["langfuse_user_id"] == "user-42"
         assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
+        assert session.graph_config["metadata"]["langfuse_trace_name"] == "chat:cb-threa"
 
     def test_auto_generated_thread_id(self):
         from rag_api.services.chat import ChatSession

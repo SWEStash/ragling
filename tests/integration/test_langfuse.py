@@ -7,11 +7,12 @@ Tests cover:
 - Span nesting and parent-child relationships (run_id / parent_run_id)
 - Session and metadata propagation through the LangGraph config
 - Error trace recording (on_chain_error, on_llm_error, on_tool_error)
-- Behaviour when Langfuse is unavailable (handler disabled / connection errors)
-- Async flush semantics
+- Behaviour when Langfuse is unavailable (no handler / connection errors)
 
 All tests build a real RAGAssistant with a real compiled LangGraph graph.
-Only external LLM calls and the Langfuse HTTP transport are mocked.
+Only external LLM calls are mocked; tracing is switched off suite-wide by the
+autouse `_disable_langfuse_tracing_for_integration` fixture in conftest.py, so
+the real handlers used here never reach a Langfuse server.
 """
 
 import uuid
@@ -38,19 +39,13 @@ def spy_handler():
     """
     A real-shaped CallbackHandler mock that records every lifecycle call.
 
-    Attributes mirror the real handler so ChatSession._set_graph_config()
-    can wire it into the LangGraph config.  All on_* methods are MagicMocks
-    so we can assert call order, arguments, and parent_run_id nesting.
+    Shaped after the v4 handler: `last_trace_id` is its only Langfuse-specific
+    attribute (everything else below comes from LangChain's BaseCallbackHandler,
+    which the v4 handler still subclasses). All on_* methods are MagicMocks so we
+    can assert call order, arguments, and parent_run_id nesting.
     """
     handler = MagicMock()
-    handler.auth_check = MagicMock(return_value=True)
-    handler.trace_id = f"trace-{uuid4()}"
-    handler.session_id = None
-    handler.flush = MagicMock()
-    handler.get_trace_id = MagicMock(return_value=handler.trace_id)
-    handler.get_trace_url = MagicMock(
-        return_value=f"http://localhost:3000/trace/{handler.trace_id}"
-    )
+    handler.last_trace_id = uuid4().hex
 
     # Lifecycle callbacks — all are MagicMock so call recording is automatic
     handler.on_chain_start = MagicMock()
@@ -203,6 +198,16 @@ class TestTraceMetadata:
         assert "metadata" in cfg
         assert cfg["metadata"]["langfuse_session_id"] == traced_session.thread_id
 
+    def test_chat_session_sets_langfuse_trace_name(self, traced_session, spy_handler):
+        """_set_graph_config also puts langfuse_trace_name in metadata.
+
+        Under SDK v4 the LangChain run_name names only the root observation, so
+        the trace name has to travel as metadata for the handler to pick it up.
+        """
+        cfg = traced_session.graph_config
+        expected = f"chat:{traced_session.thread_id[:8]}"
+        assert cfg["metadata"]["langfuse_trace_name"] == expected
+
     def test_chat_session_sets_metadata_when_handler_present(
         self, traced_session, spy_handler
     ):
@@ -283,12 +288,15 @@ class TestTraceMetadata:
 
     def test_reset_changes_langfuse_session_id(self, traced_session):
         """ChatSession.reset() generates a new thread_id, updating the session ID."""
-        old_session_id = traced_session.graph_config["metadata"]["langfuse_session_id"]
+        old_meta = dict(traced_session.graph_config["metadata"])
         traced_session.reset()
-        new_session_id = traced_session.graph_config["metadata"]["langfuse_session_id"]
+        new_meta = traced_session.graph_config["metadata"]
 
-        assert old_session_id != new_session_id
-        assert new_session_id == traced_session.thread_id
+        assert old_meta["langfuse_session_id"] != new_meta["langfuse_session_id"]
+        assert new_meta["langfuse_session_id"] == traced_session.thread_id
+        # The trace name is derived from thread_id, so it must move with it.
+        assert old_meta["langfuse_trace_name"] != new_meta["langfuse_trace_name"]
+        assert new_meta["langfuse_trace_name"] == f"chat:{traced_session.thread_id[:8]}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -648,74 +656,25 @@ class TestLangfuseUnavailability:
         with pytest.raises(ConnectionError, match="Langfuse down"):
             await traced_assistant.invoke("Hello", config=config)
 
-    async def test_auth_check_failure_does_not_prevent_instantiation(self):
-        """
-        If auth_check() fails, it should not prevent creating a ChatSession.
-        auth_check() is currently commented out in production code, but the
-        handler should still be usable regardless.
-        """
-        from rag_api.services.chat import ChatSession
-
-        handler = MagicMock()
-        handler.auth_check = MagicMock(return_value=False)
-        handler.callback_handler = handler
-
-        assistant_mock = MagicMock()
-        assistant_mock.callback_handler = handler
-
-        # Should not raise
-        session = ChatSession(assistant=assistant_mock, thread_id="auth-fail-1")
-        assert session.thread_id == "auth-fail-1"
-        # Callbacks are set per-call, but metadata should still be present
-        assert "metadata" in session.graph_config
-
-
-class TestFlushBehaviour:
-    """Test async trace flushing semantics."""
-
-    def test_flush_is_callable(self, spy_handler):
-        """The handler must expose a flush() method."""
-        spy_handler.flush()
-        spy_handler.flush.assert_called_once()
-
-    async def test_flush_after_invoke(
-        self, traced_assistant, mock_router_model, mock_chat_model, spy_handler
-    ):
-        """Flushing after invoke should not raise."""
-        _setup_casual_path(mock_router_model)
-        config = {
-            "configurable": {"thread_id": "flush-test-1"},
-            "callbacks": [spy_handler],
-        }
-
-        await traced_assistant.invoke("Hello", config=config)
-        spy_handler.flush()
-
-        spy_handler.flush.assert_called_once()
-
-    async def test_multiple_flushes_are_idempotent(self, spy_handler):
-        """Calling flush() multiple times should not raise."""
-        spy_handler.flush()
-        spy_handler.flush()
-        spy_handler.flush()
-        assert spy_handler.flush.call_count == 3
-
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 5. REAL CallbackHandler INTEGRATION (with disabled Langfuse client)
+# 5. REAL CallbackHandler INTEGRATION (tracing disabled)
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class TestRealCallbackHandlerDisabled:
     """
-    Use the real Langfuse CallbackHandler with enabled=False.
-    This verifies that the real handler integrates with LangGraph
-    without sending data to any Langfuse server.
+    Use the real Langfuse CallbackHandler with tracing disabled.
+
+    Verifies that the real v4 handler integrates with LangGraph without sending
+    data to any Langfuse server. The v4 CallbackHandler takes no `enabled` kwarg;
+    tracing is switched off for the whole suite via LANGFUSE_TRACING_ENABLED=false
+    (see `_disable_langfuse_tracing_for_integration` in conftest.py).
     """
 
     @pytest.fixture
     def disabled_handler(self):
-        """Real CallbackHandler with Langfuse client disabled."""
+        """Real CallbackHandler, inert because tracing is disabled suite-wide."""
         from langfuse.langchain import CallbackHandler
 
         return CallbackHandler()

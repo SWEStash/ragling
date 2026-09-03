@@ -690,7 +690,10 @@ class TestRagasQuality:
                 p["question"]: p.get("metadata", {}).get("type", "simple")
                 for p in eval_dataset
             }
-            df["question_type"] = df["question"].map(type_map).fillna("simple")
+            # ragas renamed this column to "user_input"; keep both working
+            # (same fallback as _warn_low_scores above).
+            question_col = "question" if "question" in df.columns else "user_input"
+            df["question_type"] = df[question_col].map(type_map).fillna("simple")
 
             metric_cols = ["faithfulness", "answer_relevancy", "context_recall"]
             logger.info("Per-question-type breakdown:")

@@ -46,17 +46,6 @@ def _has_real_credentials() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Override parent conftest's autouse env fixture — e2e uses real .env values
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _set_test_env():
-    """No-op: e2e tests use real environment variables from .env."""
-    pass
-
-
-# ---------------------------------------------------------------------------
 # Session-level prerequisites guard
 # ---------------------------------------------------------------------------
 
@@ -247,8 +236,6 @@ def e2e_assistant(
     """
     from rag_api.dependencies import build_rag_assistant
 
-    # Without credentials, mirror prod exactly (dependencies.py builds no handler
-    # at all). CallbackHandler takes no "enabled" kwarg in any supported SDK.
     callback_handler = CallbackHandler() if _e2e_has_real_langfuse() else None
     return build_rag_assistant(
         vector_store=e2e_vector_store,

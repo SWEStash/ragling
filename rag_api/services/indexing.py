@@ -795,7 +795,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
             docling_src, enable_ocr=ext in _IMAGE_EXTENSIONS
         )
         for d in docs:
-            d.metadata.setdefault("source_url", url)
+            d.metadata["source_url"] = url
     except Exception as exc:
         docling_exc = exc
         if not is_web_eligible:
@@ -1005,7 +1005,11 @@ class IndexingService:
             )
         except Exception as exc:
             logger.error(
-                "Job %s failed (attempt %d): %s", job.id, job.attempts, exc, exc_info=True
+                "Job %s failed (attempt %d): %s",
+                job.id,
+                job.attempts,
+                exc,
+                exc_info=True,
             )
             err_msg = str(exc)
             job_id = job.id
@@ -1576,7 +1580,9 @@ class IndexingService:
                         try:
                             await self.vector_store.areindex()
                         except Exception:
-                            logger.error("areindex() failed — continuing", exc_info=True)
+                            logger.error(
+                                "areindex() failed — continuing", exc_info=True
+                            )
                         reindex_needed = False
                     await asyncio.sleep(poll_interval)
 
@@ -1584,5 +1590,7 @@ class IndexingService:
                 logger.info("Indexing worker stopping")
                 break
             except Exception:
-                logger.error("Unexpected error in worker loop — continuing", exc_info=True)
+                logger.error(
+                    "Unexpected error in worker loop — continuing", exc_info=True
+                )
                 await asyncio.sleep(poll_interval)
