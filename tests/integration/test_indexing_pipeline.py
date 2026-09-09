@@ -50,6 +50,11 @@ def _make_mock_db():
     no_result = MagicMock()
     no_result.scalar_one_or_none.return_value = None
     no_result.scalars.return_value.all.return_value = []
+    # `.first()` must be configured too: the DocumentSource lookups in
+    # _handle_index and _handle_delete use it, and an unconfigured MagicMock
+    # returns a truthy stub — the code then treats a non-existent source as
+    # found and never inserts one.
+    no_result.scalars.return_value.first.return_value = None
     db.execute = AsyncMock(return_value=no_result)
     return db
 

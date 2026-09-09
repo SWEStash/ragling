@@ -28,7 +28,7 @@ Four tables form the indexing domain (`rag_api/models/db.py`):
 | Table | Purpose |
 |-------|---------|
 | `EmbeddingModel` | Catalog of embedding model deployments. A partial-unique index enforces at most one active model (`is_active = True`). |
-| `DocumentSource` | One row per `(source_type, source_id, language)`. `language` is the CMS locale (e.g. `"es"`, `"en"`) — used as the identity key for deduplication and change detection only, **not** for stemming or search. Holds the SHA-256 content hash and a `metadata_` JSONB column with `"summary"` (written back from CMS after indexing), `"language"` (CMS locale copy), and `"content_language"` (LLM-detected actual content language — see §8). |
+| `DocumentSource` | One row per `(source_type, source_id, language)`. `language` is the CMS locale (e.g. `"es"`, `"en"`) — used as the identity key for deduplication and change detection only, **not** for stemming or search. Holds an `available` boolean mirroring the CMS `available` flag (see §11), the SHA-256 content hash, and a `metadata_` JSONB column with `"summary"` (written back from CMS after indexing), `"language"` (CMS locale copy), and `"content_language"` (LLM-detected actual content language — see §8). |
 | `DocumentChunk` | Shadow row per chunk. `id` matches the `langchain_id` in the pgvector table. `content_tsv` is a pre-computed `TSVECTOR` used for BM25 candidate retrieval. |
 | `IndexingQueue` | Job queue with a status machine: `pending → processing → completed/failed`. Supports exponential backoff and a cooldown guard. |
 
@@ -44,8 +44,9 @@ Four tables form the indexing domain (`rag_api/models/db.py`):
 
 | Trigger | Path | `skip_cooldown` |
 |---------|------|-----------------|
-| CMS webhook | `POST /v1/indexing/enqueue` → `IndexingService.enqueue_document()` | `False` |
-| Manual re-index | same endpoint, explicit operator call | `True` |
+| CMS webhook | `POST /api/v1/indexing/webhook` → `IndexingService.enqueue_document()` | `False` |
+| Manual enqueue | `POST /api/v1/indexing/enqueue`, explicit operator call | `True` |
+| Reconciliation | `scripts/reconcile_availability.py` (see §11) | `True` |
 
 The **cooldown guard** (default 3600 s, `INDEXING_POST_INDEX_COOLDOWN_SECONDS`) silently
 drops webhook-triggered re-enqueues that arrive within the window after a successful index.
@@ -53,7 +54,9 @@ This prevents an infinite loop: the pipeline writes `indexed_at`/`resumen` back 
 after indexing, which would otherwise fire another webhook → re-index cycle.
 
 `skip_cooldown=True` bypasses the guard so deliberate manual triggers are never silently
-dropped.
+dropped. `delete` and `disable` bypass it unconditionally — both express intent to
+withdraw content, and dropping one would leave it retrievable with no webhook to retry
+(see §11).
 
 ---
 
@@ -64,7 +67,9 @@ The worker is started as a background `asyncio` task during app lifespan
 
 1. **Claim** the next `pending` job with `SELECT … FOR UPDATE SKIP LOCKED` — atomically
    marks it as `processing`. Safe for future multi-worker deployments.
-2. **Dispatch** to `_handle_index` (or `_handle_delete`).
+2. **Dispatch** on `operation`: `index`/`reindex` → `_handle_index`, `disable` →
+   `_handle_disable`, `delete` → `_handle_delete`. Any other value raises, so it goes
+   through the normal retry/`failed` path instead of silently indexing.
 3. **On success**: mark `completed`.
 4. **On failure**: roll back the aborted transaction, then write the error and either:
    - Mark `failed` if `attempts >= max_attempts`, or
@@ -132,17 +137,18 @@ after step 13 starts the cooldown window.
 | Step | What happens | Why |
 |------|-------------|-----|
 | 1 | Fetch full entry from CMS (always — ignore webhook payload content) | Webhook payload may be partial; canonical data lives in CMS |
+| 1b | If the entry is **not available**, delegate to `_handle_disable` and return | CMS is authoritative, so this also covers manual `/enqueue` and `reindex_all.py`, which never see a payload. Runs before any source is loaded, so an unavailable entry costs no downloads, summaries or embeddings |
 | 2 | Load all sources in parallel (`asyncio.gather`, `return_exceptions=True`) | Partial failure: one bad source doesn't abort the rest |
 | 3 | Compute SHA-256 of sorted `page_content` strings | Sort is order-stable regardless of CMS `sources` ordering |
 | 4 | Fetch or create `DocumentSource` | Upsert pattern — safe for first-time and re-index |
-| 5 | Skip-unchanged path (hash + status + model match) | Avoids redundant re-embedding; still runs post-index CMS update |
+| 5 | Skip-unchanged path (hash + status + **`available`** + model match) | Avoids redundant re-embedding; still runs post-index CMS update. `available` is part of the condition because a hidden row keeps `status = "indexed"` — see §11 |
 | 6 | Delete old chunks (`_delete_chunks`) | Cascade: `adelete` from pgvector + `DELETE` from `document_chunks` |
 | 7 | Split with `RecursiveCharacterTextSplitter.from_tiktoken_encoder` | Token-based splits (cl100k_base, 512 tokens, 50 overlap) — see §7 |
 | 8 | Generate per-source summaries in parallel | Each source summarized independently; failures are non-fatal (no prefix for that source) |
 | 9 | Generate overall summary **and detect content language** from concatenated per-source summaries via `generate_summary_with_language()` | Single LLM call returns both `summary` and ISO 639-1 `language` code. Detected language falls back to CMS locale if the call fails or returns an unsupported code. See §8. |
 | 10 | Build `contextualized_texts` — new `Document`s with `[Resumen: …]\n\n{chunk}` prefix | Contextual chunking — see §7 |
 | 11 | `aadd_documents(contextualized_texts)` → returns `embedding_ids` | Prefix-enhanced vectors stored in pgvector |
-| 12 | Upsert `DocumentSource` (title, hash, char_count, chunk_count, status, metadata_) | — |
+| 12 | Upsert `DocumentSource` (title, hash, char_count, chunk_count, status, `available`, metadata_) | Reaching this step means CMS reported the entry as available, so the upsert also completes a re-enable |
 | 13 | `_insert_document_chunks` with **original** `texts` (no prefix) | BM25 operates on clean keyword content — summary prefix would bias TF-IDF scores |
 | *(flush + commit)* | Cooldown window begins here | CMS write-back fires after this point |
 | 14 | `_update_cms_post_index` (try/except, non-fatal) + propagate `overall_summary` to `metadata_` | Non-fatal: indexing is already committed even if CMS is unreachable |
@@ -268,14 +274,124 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `INDEXING_CHUNK_OVERLAP` | `50` | Overlap tokens between adjacent chunks |
 | `INDEXING_MIN_CONTENT_CHARS` | `200` | Threshold below which content is "thin" and triggers the BeautifulSoup fallback |
 | `INDEXING_WORKER_POLL_INTERVAL` | `5.0` | Worker loop sleep when queue is empty (seconds) |
-| `INDEXING_POST_INDEX_COOLDOWN_SECONDS` | `3600` | Drop webhook re-enqueues within this window after a successful index |
+| `INDEXING_POST_INDEX_COOLDOWN_SECONDS` | `3600` | Drop webhook re-enqueues within this window after a successful index (`delete` and `disable` are exempt — see §11) |
 | `AI_SERVICE_EMBEDDING_DIMENSIONS` | `1536` | Dimensions of the active embedding model (`text-embedding-3-small`) |
 
 ---
 
-## 11. Operational Caveats
+## 11. Availability — the CMS `available` flag
 
-### 11.1 NULL-language `DocumentSource` duplicates
+Deactivating content in the CMS must stop the assistant using it (requirement:
+hidden means unused). This is a **soft delete**: `document_sources.available` goes to `false` and
+every chunk and vector stays in place, so re-activating is an ordinary re-index rather
+than a re-ingest. The read side is documented in `docs/rag_architecture.md` §10.
+
+### Why a column of its own, not a `status` value
+
+`status` tracks *pipeline* state (`pending | indexed | stale | archived | error`);
+availability is *editorial* state. They are orthogonal — a source can be both
+unavailable and `error` — and overloading `status` would destroy the pipeline signal
+on disable with no way to recover it. Added by migration `0009`, with a partial index
+`ix_document_sources_available` backing the retrieval filter.
+
+### Event mapping
+
+`content` has `drafts: false`, so CMS **never** emits publish/unpublish
+for it. Deactivation arrives as an ordinary `entry.update` whose payload carries
+`available: false`, which is why `_operation_from_event` takes availability as a second
+input rather than mapping on the event name alone.
+
+| Event | `available` | Operation |
+|-------|--------------|-----------|
+| `entry.create` | `true` | `index` |
+| `entry.create` | `false` | `disable` — dropped by `enqueue_document` when nothing is indexed yet, so the whole pipeline is skipped. It is *not* discarded at the router, because webhook redelivery, a CMS restore or a content re-import can all replay a create for content that already has a row |
+| `entry.update` | `true` | `reindex` |
+| `entry.update` | `false` | **`disable`** |
+| `entry.delete` | — | `delete` (hard delete: the entry is gone from the CMS, so hiding it is not enough) |
+
+Only an explicit `false` hides content: a missing key, an explicit null and a
+non-boolean all read as available. The failure mode of the opposite default is that one
+malformed payload disables the entire corpus.
+
+### `_handle_disable` invariants
+
+* **No network I/O.** A write-back to CMS would fire another `entry.update` webhook,
+  which maps straight back to `disable` — and `disable` deliberately bypasses the
+  cooldown, so that loop would have no brake. Staying local also means disable can never
+  fail transiently and sit in exponential backoff while unavailable content stays
+  retrievable.
+* **Every matching row, not just the newest.** `content` is not localized, so
+  `language` is `NULL` for all real content and the unique constraint does not apply
+  (§12.1). Hiding only the newest row would leave a duplicate's chunks joinable and
+  still cited — the exact failure this feature exists to prevent.
+* **Writes only `available`.** Not `chunk_count`, not `status`: the row must keep
+  describing what is actually stored while the document is hidden.
+* **Skips `archived` rows.** Their chunks are already gone, so marking them unavailable
+  would claim retained chunks that do not exist.
+
+### Re-enabling is a plain re-index
+
+There is no `enable` operation and no shortcut that just flips the flag back. An
+`entry.update` with `available: true` goes through `reindex` → `_handle_index`, which
+computes the content hash first — **the content may have been edited while the document
+was hidden**, and a blind flag flip would miss it.
+
+Because a hidden row keeps `status = "indexed"`, two predicates that used to key on
+status need the availability check too, and both fail silently without it:
+
+* **Skip-unchanged** (step 5): would fire on an unchanged re-enable, return before the
+  step-12 upsert, and never restore `available` — hiding the document permanently.
+* **Cooldown**: would swallow a re-enable arriving within the window, leaving the
+  document dark until someone edited it again.
+
+The cost is that re-enabling an *unchanged* document still pays re-embedding and
+summaries. That is accepted: the expensive work (downloading and parsing every source)
+happens *before* the hash is known, so a shortcut would save only part of it while adding
+new invariants to a rare editorial action.
+
+### Queue precedence
+
+CMS emits one webhook per edit and never replays, so an incoming operation that a
+queued job swallows is lost for good. `enqueue_document` therefore deduplicates
+**operation-aware**, ranking `delete > disable > index/reindex`:
+
+* A queued job that has not started and is *weaker* than the incoming operation is
+  upgraded in place and rescheduled immediately.
+* A queued `delete` is never downgraded.
+* When the existing job is already `processing`, a stronger incoming operation gets a
+  **new** job — the running one has already read its input (`_handle_index` refetched the
+  entry), so upgrading its row would change nothing.
+
+The ranks are not added to the dedup key: two pending jobs are ordered by
+`(priority DESC, scheduled_at ASC)` and the retry path rewrites `scheduled_at` to
+`now + 5**attempts` minutes, so a `disable` that failed once would execute *after* a
+later `reindex`.
+
+### Reconciliation
+
+No retrieval filter can detect a **lost webhook**: if the `disable` job is never
+enqueued, the store stays internally consistent and the flag simply reads `true`.
+`scripts/reconcile_availability.py` compares the CMS against the store directly:
+
+```bash
+make reconcile-availability          # dry run — reports only
+make reconcile-availability-apply    # enqueue the disable jobs
+```
+
+It also reports sources hidden here but available in the CMS (`--fix-reenable` acts on
+them, opt-in because each pays a full re-index) and sources indexed here but absent from
+the CMS (reported only — deleting embeddings is a destructive call for a human).
+
+Note that `scripts/reindex_all.py` filters on `status == "indexed"` and so still picks
+up hidden sources, but step 1b diverts them back to `disable` rather than re-embedding
+them. Their chunks keep the embeddings from their last available index until the document
+is re-enabled, which then re-embeds with the current model.
+
+---
+
+## 12. Operational Caveats
+
+### 12.1 NULL-language `DocumentSource` duplicates
 
 `DocumentSource` is keyed by `(source_type, source_id, language)` via the unique
 constraint `uq_document_sources_type_id_lang`. When the CMS locale is absent,
@@ -307,7 +423,7 @@ GROUP BY source_type, source_id
 HAVING COUNT(*) > 1;
 ```
 
-### 11.2 Docling models are baked at build time (build-time network required)
+### 12.2 Docling models are baked at build time (build-time network required)
 
 PDF/image loading uses Docling, which needs the HuggingFace **layout** + **tableformer**
 models. Docling and `huggingface_hub` normally cache these under the **home directory**

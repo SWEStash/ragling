@@ -171,6 +171,11 @@ class DocumentSource(Base):
             "metadata_tsv",
             postgresql_using="gin",
         ),
+        Index(
+            "ix_document_sources_available",
+            "pgvector_table_name",
+            postgresql_where=text("available"),
+        ),
     )
 
     id: Mapped[uuid4] = mapped_column(
@@ -194,6 +199,12 @@ class DocumentSource(Base):
     # pending | indexed | stale | archived | error
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="pending"
+    )
+    # Mirrors the CMS `available` flag. False hides the source from every
+    # retrieval path while keeping its chunks and vectors intact, so re-enabling
+    # is a plain re-index.
+    available: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
     )
     # SHA-256 of raw source content — change detection
     content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

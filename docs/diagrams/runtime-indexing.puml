@@ -12,16 +12,21 @@ database "pgvector + BM25\nshadow (PostgreSQL)" as store
 editor -> cms : Publish / update content
 cms -> api : Webhook (X-API-Key + HMAC X-CMS-Signature)
 api -> api : Verify signature + key
-api -> queue : Enqueue job (dedup within cooldown)
+api -> api : Map event + `available` to an operation\n(index / reindex / disable / delete)
+api -> queue : Enqueue job (operation-aware dedup:\ndelete > disable > reindex; cooldown\nexempts delete and disable)
 api --> cms : 202 Accepted
 
 loop every INDEXING_WORKER_POLL_INTERVAL (5.0s idle)
   worker -> queue : Claim next pending job
-  worker -> cms : Fetch content (sources: externo / archivos)
-  worker -> worker : Load + OCR/PDF/HTML (Docling), chunk\n(INDEXING_CHUNK_SIZE / OVERLAP)
-  worker -> llm : Embed chunks
-  worker -> store : Upsert dense vectors + BM25 metadata_tsv rows
-  worker -> cms : Write back indexed_at / resumen
+  alt operation = index / reindex
+    worker -> cms : Fetch content (sources: externo / archivos)
+    worker -> worker : Load + OCR/PDF/HTML (Docling), chunk\n(INDEXING_CHUNK_SIZE / OVERLAP)
+    worker -> llm : Embed chunks
+    worker -> store : Upsert dense vectors + BM25 metadata_tsv rows
+    worker -> cms : Write back indexed_at / resumen
+  else operation = disable (content no longer `available`)
+    worker -> store : Set document_sources.available = false\n(chunks and vectors retained; no network I/O)
+  end
   worker -> queue : Mark job done (or failed -> retryable)
 end
 

@@ -352,6 +352,7 @@ class TestGraphRouting:
         assert "dense_retrieve" in node_names
         assert "sparse_retrieve" in node_names
         assert "rank_filter" in node_names
+        assert "prune_context" in node_names
         assert "generate" in node_names
 
 
@@ -938,7 +939,9 @@ class TestHybridSearchIntegration:
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
-        mock_session.execute.assert_called_once()
+        # Two statements per retrieve turn: the dense availability filter and
+        # the BM25 candidate query.
+        assert mock_session.execute.call_count == 2
 
     async def test_bm25_not_queried_on_casual_path(
         self,
@@ -1018,7 +1021,10 @@ class TestHybridSearchIntegration:
         call_kwargs = (
             mock_vector_store.asimilarity_search_with_relevance_scores.call_args
         )
-        assert call_kwargs.kwargs.get("k") == 10
+        assert (
+            call_kwargs.kwargs.get("k")
+            == 10 * hybrid_integration_assistant.dense_overfetch
+        )
 
     async def test_hybrid_multi_turn_bm25_called_per_retrieval_turn(
         self,
@@ -1048,8 +1054,9 @@ class TestHybridSearchIntegration:
         await session.ask("What is a kernel?")
 
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
-        # BM25 execute should have been called exactly once (only for the retrieval turn)
-        assert mock_session.execute.call_count == 1
+        # Only the retrieval turn queries the database, and it issues two
+        # statements: the dense availability filter and the BM25 candidate query.
+        assert mock_session.execute.call_count == 2
 
     async def test_hybrid_bm25_error_propagates(
         self, mock_vector_store, mock_router_model, mock_chat_model
@@ -1081,3 +1088,48 @@ class TestHybridSearchIntegration:
 
         with pytest.raises(Exception):
             await assistant.invoke("What networks are there?", config=config)
+
+
+class TestDisabledContextPruning:
+    """Content hidden in the CMS must leave the conversation state too."""
+
+    async def test_disabled_doc_pruned_on_sufficient_turn(
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
+        mock_db_session_factory,
+    ):
+        """The `sufficient` route reaches generate without any retrieval, so a
+        document hidden between turns would otherwise keep being quoted from the
+        checkpointed pool alone.
+
+        Deterministic counterpart to the e2e version, where the router is a real
+        LLM and may pick `retrieve` instead.
+        """
+        config = {"configurable": {"thread_id": "prune-suff-1"}}
+        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="T1.")
+        await integration_assistant.invoke("What networks are there?", config=config)
+
+        ctx_t1 = integration_assistant.graph.get_state(config).values["active_context"]
+        assert len(ctx_t1) > 0
+        hidden_doc_id = ctx_t1[0].metadata.get("documentId")
+        assert hidden_doc_id, "seeded chunks must carry documentId"
+
+        # Make the availability query report that document as hidden.
+        hidden_row = MagicMock()
+        hidden_row.source_type = ctx_t1[0].metadata.get("source_type")
+        hidden_row.source_id = hidden_doc_id
+        hidden_result = MagicMock()
+        hidden_result.fetchall.return_value = [hidden_row]
+        session = mock_db_session_factory.return_value.__aenter__.return_value
+        session.execute = AsyncMock(return_value=hidden_result)
+
+        _setup_sufficient_path(mock_router_model, mock_chat_model, "T2.")
+        await integration_assistant.invoke("Can you expand on that?", config=config)
+
+        ctx_t2 = integration_assistant.graph.get_state(config).values["active_context"]
+        assert all(
+            cd.metadata.get("documentId") != hidden_doc_id for cd in ctx_t2
+        )

@@ -20,7 +20,7 @@ the knowledge base, see `docs/indexing.md`.
 ### Graph topology
 
 ```
-load_memories → route_query
+load_memories → prune_context → route_query
   → [casual]     → respond_casual → END
   → [sufficient] → generate → END
   → [retrieve]   → dense_retrieve ─┐
@@ -43,6 +43,14 @@ router model (nano tier). The three possible decisions are:
 Both retrieval nodes run in parallel and converge at `rank_filter`, which fuses their
 results and updates the `active_context` pool. `generate` is always the terminal node
 for the `sufficient` and `retrieve` paths.
+
+`prune_context` runs before `route_query`, not after it, and is the single place the
+checkpointed `active_context` is checked for availability (see §10). The pool has three
+consumers — `route_query` serializes it into the router's prompt, `generate` answers
+from it alone on the `sufficient` route without touching the database, and `rank_filter`
+merges it with new results — so cleaning it once at the top of the turn covers all three
+at one round trip. Placing it after the router instead would still hand a deactivated
+document's text to the classifier on the turn after it was hidden.
 
 ### State schema (`RAGAssistant.State`)
 
@@ -117,15 +125,27 @@ return {"messages": [response]}
 
 ```python
 results = await self.vector_store.asimilarity_search_with_relevance_scores(
-    query, k=self.retrieval_k, score_threshold=self.score_threshold
+    query,
+    k=self.retrieval_k * self.dense_overfetch,
+    score_threshold=self.score_threshold,
 )
+# then: drop chunks whose document is unavailable, preserving order, and trim
+# back to retrieval_k
 ```
 
 - **Algorithm**: pgvector cosine similarity on `text-embedding-3-small` vectors
   (1536 dimensions).
 - **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped
   before entering `rank_filter`.
-- **Candidate count**: `RAG_RETRIEVAL_K` (default 15) documents fetched from pgvector.
+- **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
+  documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
+- **Availability filter**: unlike the sparse path, the vector search cannot join
+  `document_sources`, so content deactivated in the CMS is removed afterwards by a
+  single indexed lookup (see §10). The over-fetch is what keeps the surviving pool at
+  `RAG_RETRIEVAL_K` when hidden documents rank well; filtering `k` rows directly would
+  quietly return fewer. Filtering preserves rank order, because RRF fuses on rank
+  position — reordering here would corrupt the fusion. Returning fewer than
+  `RAG_RETRIEVAL_K` is correct once the available pool is exhausted.
 - The query used is `state["retrieval_query"]` — the optimised search query produced
   by `route_query`, not the raw user message.
 
@@ -147,8 +167,11 @@ FROM {vector_store_table} d
 JOIN document_chunks dc ON dc.id = d.langchain_id::text
 JOIN document_sources ds ON ds.id = dc.document_source_id
 WHERE
-    dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
-    OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+    ds.available
+    AND (
+        dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+        OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+    )
 -- :pg_fts_config is 'spanish' or 'english', derived from detected_language
 LIMIT :candidates
 ```
@@ -172,6 +195,12 @@ LIMIT :candidates
   BM25 supplements within the same language only.
 - Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 15 × 5 = 75)
   via the GIN indexes on `content_tsv` and `metadata_tsv`.
+- **`ds.available`** excludes content deactivated in the CMS (see §10). The two match
+  branches **must stay parenthesized**: `AND` binds tighter than `OR`, so appending the
+  predicate instead would yield `content OR (metadata AND available)` — filtering only
+  the metadata branch while hidden content still returns through a plain content match.
+  Unlike the dense path this needs no over-fetch, because `LIMIT` is applied after the
+  filter.
 
 **Two language signals, different roles**: `content_language` (LLM-detected at index
 time via `generate_summary_with_language()`, stored in `metadata_["content_language"]`)
@@ -317,7 +346,44 @@ listing. Archival is currently manual via the `PATCH` endpoint.
 
 ---
 
-## 10. LLM Provider Abstraction
+## 10. Availability Filtering (CMS `available`)
+
+Deactivating content in the CMS (`content.available = false`) sets
+`document_sources.available = false` and **keeps every chunk and vector in place**, so
+re-activating it is an ordinary re-index rather than a re-ingest. See
+`docs/indexing.md` §11 for the write side.
+
+Because nothing is deleted, the read side is what enforces the guarantee — the requirement
+is that hidden documents are neither found nor used by the assistant. Four surfaces filter, and all four are needed:
+
+| Surface | Mechanism | Why it alone is not enough |
+|---------|-----------|----------------------------|
+| `sparse_retrieve` (§6) | `ds.available` in the Stage 1 SQL | Dense results never pass through it |
+| `dense_retrieve` (§5) | post-filter + over-fetch | Only covers freshly retrieved chunks |
+| `prune_context` (§2) | prune the checkpointed `active_context`, once per turn before the router | The pool outlives retrieval, feeds the router's prompt, and the `sufficient` route never queries the database |
+| `get_sources` | filter on read | `sources_index` is checkpointed per AI message and never rewritten, so old answers keep resolving their links |
+
+All four share one helper keyed on **`(source_type, documentId)`** rather than the chunk
+id. That is the only key available everywhere: the metadata dicts replayed by
+`get_sources` carry no chunk id, while every chunk written by the indexer carries both.
+
+The helper **fails open** — on a database error it keeps the retrieved documents rather
+than returning an empty context. Blanking the assistant's whole context is a worse
+outcome than briefly showing content that was just hidden, and the indexing path is what
+guarantees the flag gets set; this is the read-side backstop.
+
+**What this cannot cover:** a lost indexing webhook. If the `disable` job is never
+enqueued, the store stays internally consistent and the flag simply reads `true`, so no
+filter can detect it. `scripts/reconcile_availability.py` (`make reconcile-availability`)
+compares the CMS against the store directly and closes that gap.
+
+`routers/contents.py` is deliberately **not** filtered: those M2M endpoints exist so the
+CMS can inspect what is indexed, and hiding rows there would make "why isn't my document
+showing up?" undiagnosable. They are not part of the assistant surface.
+
+---
+
+## 11. LLM Provider Abstraction
 
 All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
 `init_chat_model` for provider-agnostic model creation:
@@ -337,7 +403,7 @@ chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 
 ---
 
-## 11. Observability
+## 12. Observability
 
 - **Langfuse tracing**: a `LangfuseCallbackHandler` is attached to each graph invocation
   via `config["callbacks"]`. Traces from all turns of a conversation are grouped under
@@ -351,7 +417,7 @@ chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 
 ---
 
-## 12. Config Reference
+## 13. Config Reference
 
 All settings are in `rag_api/config.py` (`Settings` class):
 
@@ -360,6 +426,7 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_THRESHOLD_SCORE` | `0.5` | Cosine similarity floor for dense results |
 | `RAG_BM25_MIN_SCORE` | `0.1` | BM25 score floor for sparse results (0.1 default; 0.0 = no filter) |
 | `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
+| `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |
 | `RAG_FINAL_K` | `12` | Documents kept per retrieval turn after RRF fusion |
 | `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
 | `RAG_ASSISTANT_NAME` | `"Asistente"` | Assistant name in the base system prompt |

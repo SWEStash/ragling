@@ -75,6 +75,7 @@ def build_rag_assistant(
         assistant_name=settings.RAG_ASSISTANT_NAME,
         retrieval_k=settings.RAG_RETRIEVAL_K,
         bm25_min_score=settings.RAG_BM25_MIN_SCORE,
+        dense_overfetch=settings.RAG_DENSE_OVERFETCH,
         final_k=settings.RAG_FINAL_K,
         langfuse_client=langfuse_client,
         router_model=router_model or chat_model_nano,

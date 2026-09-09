@@ -5,6 +5,8 @@ title Runtime — RAG query graph (LangGraph)
 start
 :load_memories
 (hydrate user memories + active_context);
+:prune_context
+(drop pool docs no longer available in the CMS);
 :route_query
 (LLM classifies the turn);
 
@@ -19,10 +21,13 @@ elseif (sufficient) then (answer already in context)
 else (retrieve)
   fork
     :dense_retrieve
-    (pgvector cosine, RAG_RETRIEVAL_K);
+    (pgvector cosine, RAG_RETRIEVAL_K
+     x RAG_DENSE_OVERFETCH, then filter
+     unavailable and trim);
   fork again
     :sparse_retrieve
-    (BM25 over Postgres FTS + rank_bm25);
+    (BM25 over Postgres FTS + rank_bm25,
+     ds.available in Stage 1 SQL);
   end fork
   :rank_filter
   (Reciprocal Rank Fusion, BM25 floor,

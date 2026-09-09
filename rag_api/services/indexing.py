@@ -96,6 +96,17 @@ _YOUTUBE_RE = re.compile(r"(youtu\.be/|youtube\.com/watch\?.*v=)([\w-]+)")
 # _LANG_TO_PG_FTS in chat.py. Unknown codes fall back to the CMS locale.
 _SUPPORTED_CONTENT_LANGS = {"es", "en"}
 
+# Ranks queued operations so a newer, stronger intent can supersede a weaker one
+# that has not started yet (see enqueue_document). Removal outranks hiding, and
+# hiding outranks (re)indexing: acting on stale intent would leave content the
+# CMS has withdrawn either retrievable or orphaned.
+_OPERATION_PRECEDENCE = {
+    "index": 1,
+    "reindex": 1,
+    "disable": 2,
+    "delete": 3,
+}
+
 # Summary prefix injected into each chunk's page_content during indexing.
 # Exported so consumers (e.g. the generate node) can strip it without
 # duplicating the format string.
@@ -535,7 +546,12 @@ async def fetch_cms_content(
             e.get("nombre", "") for e in (entry.get("etiquetas") or [])
         ),
     }
-    return {"sources": sources, "metadata": metadata}
+    # Availability is returned alongside `metadata` rather than inside it: the
+    # metadata dict is spread into DocumentSource.metadata_ at index time, where
+    # it would become a snapshot that a later disable never refreshes.
+    available = entry.get("available", True) is not False
+
+    return {"sources": sources, "metadata": metadata, "available": available}
 
 
 async def _download_to_temp(
@@ -877,7 +893,11 @@ class IndexingService:
         does not block them; leave False (default) for webhook-triggered enqueues to
         prevent the post-index CMS write-back from looping.
         """
-        # Avoid duplicate pending|processing jobs for the same source + locale
+        # Avoid duplicate pending|processing jobs for the same source + locale.
+        #
+        # Deduplication is operation-aware: collapsing an incoming operation into
+        # an unrelated queued one loses writes that nothing will re-fire, because
+        # CMS emits a webhook per edit and never replays.
         existing = await self.db.execute(
             select(IndexingQueue).where(
                 IndexingQueue.source_type == source_type,
@@ -888,13 +908,45 @@ class IndexingService:
         )
         existing_job = existing.scalars().first()
         if existing_job:
-            logger.debug(
-                "Skipping duplicate enqueue for %s/%s/%s",
-                source_type,
-                source_id,
-                language,
-            )
-            return existing_job
+            incoming_rank = _OPERATION_PRECEDENCE.get(operation, 0)
+            existing_rank = _OPERATION_PRECEDENCE.get(existing_job.operation, 0)
+
+            if existing_job.status == "processing" and incoming_rank > existing_rank:
+                # The running job already read its input (e.g. _handle_index has
+                # refetched the entry from CMS), so upgrading its row would
+                # change nothing. Let a second job follow it instead.
+                logger.info(
+                    "Enqueueing %s for %s/%s alongside in-flight %s job",
+                    operation,
+                    source_type,
+                    source_id,
+                    existing_job.operation,
+                )
+            elif incoming_rank > existing_rank:
+                # CMS's row is the source of truth and the queued job has not
+                # started, so the newest intent wins outright.
+                logger.info(
+                    "Upgrading pending %s job to %s for %s/%s [job_id=%s]",
+                    existing_job.operation,
+                    operation,
+                    source_type,
+                    source_id,
+                    existing_job.id,
+                )
+                existing_job.operation = operation
+                existing_job.scheduled_at = datetime.now(timezone.utc)
+                await self.db.commit()
+                await self.db.refresh(existing_job)
+                return existing_job
+            else:
+                # Same or weaker intent — the queued job already covers it.
+                logger.debug(
+                    "Skipping duplicate enqueue for %s/%s/%s",
+                    source_type,
+                    source_id,
+                    language,
+                )
+                return existing_job
 
         # Fetch the existing DocumentSource (needed for cooldown check and job linkage)
         # DocumentSource stores language-only (e.g. "es"), not the full locale ("es-MX")
@@ -908,28 +960,53 @@ class IndexingService:
             )
             .order_by(DocumentSource.last_indexed_at.desc().nulls_last())
         )
-        # .first() (not scalar_one_or_none) tolerates duplicate rows. The unique
-        # constraint uq_document_sources_type_id_lang does NOT cover NULL-language
-        # rows (Postgres treats NULL != NULL), and there is intentionally no partial
-        # unique index, so two concurrent index jobs for the same NULL-language doc
-        # can each INSERT a row. This lookup therefore picks the most recently
-        # indexed row instead of raising MultipleResultsFound. See docs/indexing.md
-        # §11 for the trade-off and manual de-duplication.
-        doc_source = ds_result.scalars().first()
+        # All matching rows, newest first. The unique constraint
+        # uq_document_sources_type_id_lang does NOT cover NULL-language rows
+        # (Postgres treats NULL != NULL) and there is intentionally no partial
+        # unique index, so two concurrent index jobs for the same NULL-language
+        # doc can each INSERT a row. See docs/indexing.md for the trade-off
+        # and manual de-duplication.
+        doc_sources = list(ds_result.scalars().all())
+        # The newest row is the one a new job links to.
+        doc_source = doc_sources[0] if doc_sources else None
+
+        # Nothing to hide: no row means the document was never indexed, and an
+        # already-unavailable one would only be rewritten to the same value. The
+        # second case is also a brake, a disable that created a job every time
+        # could be re-triggered indefinitely, and disable bypasses the cooldown.
+        if operation == "disable" and not any(ds.available for ds in doc_sources):
+            logger.debug(
+                "Skipping disable enqueue for %s/%s — nothing indexed and available",
+                source_type,
+                source_id,
+            )
+            return None
 
         # Drop webhook-triggered re-index requests that arrive during the cooldown
         # window after a successful index. This prevents the post-index CMS update
         # (writing indexed_at/resumen) from firing a webhook that loops back into indexing.
+        #
+        # `delete` and `disable` are exempt: both are user intent to withdraw
+        # content, and dropping them would leave it retrievable with no webhook
+        # to retry. The `available` check matters for the same reason, a hidden
+        # row keeps status == "indexed" and a recent last_indexed_at, so without
+        # it a re-enable inside the window would be swallowed and the document
+        # would stay hidden until someone edited it again.
         if (
             not skip_cooldown
-            and operation != "delete"
-            and doc_source is not None
-            and doc_source.status == "indexed"
-            and doc_source.last_indexed_at is not None
+            and operation not in ("delete", "disable")
+            and doc_sources
+            and all(
+                ds.status == "indexed"
+                and ds.available
+                and ds.last_indexed_at is not None
+                for ds in doc_sources
+            )
         ):
-            age = (
-                datetime.now(timezone.utc) - doc_source.last_indexed_at
-            ).total_seconds()
+            age = min(
+                (datetime.now(timezone.utc) - ds.last_indexed_at).total_seconds()
+                for ds in doc_sources
+            )
             cooldown = self.settings.INDEXING_POST_INDEX_COOLDOWN_SECONDS
             if age < cooldown:
                 logger.debug(
@@ -990,8 +1067,12 @@ class IndexingService:
         try:
             if job.operation == "delete":
                 await self._handle_delete(job)
-            else:
+            elif job.operation == "disable":
+                await self._handle_disable(job)
+            elif job.operation in ("index", "reindex"):
                 await self._handle_index(job)
+            else:
+                raise ValueError(f"Unknown indexing operation {job.operation!r}")
 
             job.status = "completed"
             job.completed_at = datetime.now(timezone.utc)
@@ -1055,6 +1136,18 @@ class IndexingService:
             raise RuntimeError(
                 f"Could not fetch CMS entry {job.source_id}: {exc}"
             ) from exc
+
+        # CMS is authoritative on availability, so this guard also covers the
+        # paths that never see a webhook payload: manual /enqueue calls and
+        # scripts/reindex_all.py. It runs before any source is loaded, so an
+        # unavailable entry costs no downloads, summaries or embeddings.
+        if not cms.get("available", True):
+            logger.info(
+                "Content %s is not available in the CMS, disabling instead of indexing",
+                job.source_id,
+            )
+            await self._handle_disable(job)
+            return
 
         # --- content path ---
         sources: list[str] = cms["sources"]
@@ -1144,10 +1237,14 @@ class IndexingService:
         active_model = await self._get_active_embedding_model()
 
         # 5. Skip re-indexing if unchanged, but still run post-index CMS update
+        #
+        # `available` is part of the condition because a disabled row keeps
+        # status == "indexed".
         if (
             doc_source is not None
             and doc_source.content_hash == content_hash
             and doc_source.status == "indexed"
+            and doc_source.available
             and (
                 active_model is None or doc_source.embedding_model_id == active_model.id
             )
@@ -1339,6 +1436,10 @@ class IndexingService:
         doc_source.char_count = len(combined_text)
         doc_source.chunk_count = len(texts)
         doc_source.status = "indexed"
+        # Reaching step 12 means CMS reported the entry as available (the
+        # guard at step 1 diverts it otherwise), so this also completes a
+        # re-enable.
+        doc_source.available = True
         doc_source.last_indexed_at = datetime.now(timezone.utc)
         doc_source.metadata_ = {
             **cms_metadata,
@@ -1405,6 +1506,58 @@ class IndexingService:
                 exc,
             )
 
+    async def _handle_disable(self, job: IndexingQueue) -> None:
+        """Hide a document from retrieval without removing anything.
+
+        Sets ``available = False`` on every DocumentSource row for this document
+        and leaves chunks, vectors and content_hash untouched, so re-enabling is
+        an ordinary re-index (see _handle_index).
+
+        Two invariants this method must keep:
+
+        * **No network I/O.** Writing back to CMS here would fire another
+          ``entry.update`` webhook, which maps straight back to ``disable``, and
+          the post-index cooldown deliberately does not apply to disable, so the
+          loop would have no brake.
+        * **Every matching row**, not just the newest. ``content`` is not
+          localized, so ``language`` is NULL for all real content and the unique
+          constraint does not apply (see docs/indexing.md).
+        """
+        ds_result = await self.db.execute(
+            select(DocumentSource).where(
+                DocumentSource.source_type == job.source_type,
+                DocumentSource.source_id == job.source_id,
+                DocumentSource.language
+                == (job.language.split("-")[0] if job.language else None),
+            )
+        )
+        doc_sources = list(ds_result.scalars().all())
+        if not doc_sources:
+            logger.info(
+                "Disable requested for unknown source %s/%s, nothing to do",
+                job.source_type,
+                job.source_id,
+            )
+            return
+
+        disabled = 0
+        for doc_source in doc_sources:
+            # An archived source has already had its chunks deleted; marking it
+            # unavailable would claim chunks are being retained when none exist.
+            if doc_source.status == "archived":
+                continue
+            doc_source.available = False
+            disabled += 1
+
+        if disabled:
+            await self.db.flush()
+        logger.info(
+            "Disabled %s/%s (%d row(s) marked unavailable, chunks retained)",
+            job.source_type,
+            job.source_id,
+            disabled,
+        )
+
     async def _handle_delete(self, job: IndexingQueue) -> None:
         """Remove all embeddings and source metadata for a document."""
         ds_result = await self.db.execute(
@@ -1436,6 +1589,9 @@ class IndexingService:
         )
         doc_source.status = "archived"
         doc_source.chunk_count = 0
+        # Clear the hash so the skip-unchanged branch in _handle_index can never
+        # short-circuit a re-index of a source whose chunks are already gone.
+        doc_source.content_hash = None
         await self.db.flush()
 
     async def _delete_chunks(self, doc_source: DocumentSource) -> int:

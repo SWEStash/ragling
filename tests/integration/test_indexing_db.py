@@ -873,3 +873,301 @@ class TestFullIndexCycle:
                 )
 
         assert len(remaining_chunks.scalars().all()) == 0
+
+
+class TestDisableIntegration:
+    """Soft delete against the real database: hide, keep everything indexed."""
+
+    _LOADED = [
+        Document(
+            page_content=_SPANISH_CONTENT,
+            metadata={"source_url": "http://localhost:1400/uploads/test.pdf"},
+        )
+    ]
+
+    def _patches(self, cms=None, docs=None):
+        return (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms or _CMS_RESPONSE),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(return_value=docs or self._LOADED),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary", AsyncMock(return_value="")
+            ),
+            patch(
+                "rag_api.services.indexing.IndexingService._update_cms_post_index",
+                AsyncMock(),
+            ),
+        )
+
+    async def _index(self, svc, source_id, cms=None, docs=None):
+        p1, p2, p3, p4 = self._patches(cms, docs)
+        with p1, p2, p3, p4:
+            await svc._handle_index(_make_job(source_id=source_id, operation="index"))
+
+    async def test_disable_keeps_chunks_and_vectors(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        from sqlalchemy import text as sql_text
+
+        source_id = f"{_IDX_PREFIX}dis-001"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        result = await indexing_db_session.execute(
+            select(DocumentSource).where(DocumentSource.source_id == source_id)
+        )
+        doc_source = result.scalar_one()
+        chunk_ids = (
+            await indexing_db_session.execute(
+                select(DocumentChunk.id).where(
+                    DocumentChunk.document_source_id == doc_source.id
+                )
+            )
+        ).scalars().all()
+        assert len(chunk_ids) > 0
+
+        await indexing_service._handle_disable(
+            _make_job(source_id=source_id, operation="disable")
+        )
+        await indexing_db_session.commit()
+        await indexing_db_session.refresh(doc_source)
+
+        assert doc_source.available is False
+        # Nothing was removed: this is the observable difference from a delete.
+        assert doc_source.status == "indexed"
+        assert doc_source.chunk_count == len(chunk_ids)
+        remaining = (
+            await indexing_db_session.execute(
+                select(DocumentChunk).where(
+                    DocumentChunk.document_source_id == doc_source.id
+                )
+            )
+        ).scalars().all()
+        assert len(remaining) == len(chunk_ids)
+
+        vector_rows = await indexing_db_session.execute(
+            sql_text(
+                "SELECT count(*) FROM rag_int_test WHERE langchain_id::text = ANY(:ids)"
+            ),
+            {"ids": [str(c) for c in chunk_ids]},
+        )
+        assert vector_rows.scalar() == len(chunk_ids)
+
+    async def test_disable_updates_all_null_language_duplicates(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        cleanup_source,
+    ):
+        """uq_document_sources_type_id_lang does not constrain NULL languages,
+        so duplicates are possible — and content has no i18n, which makes NULL
+        the normal case. Hiding only the newest row would leave the sibling's
+        chunks joinable and still cited."""
+        source_id = f"{_IDX_PREFIX}dis-002"
+        cleanup_source.append(("contents", source_id))
+
+        for _ in range(2):
+            indexing_db_session.add(
+                DocumentSource(
+                    source_type="contents",
+                    source_id=source_id,
+                    language=None,
+                    status="indexed",
+                    available=True,
+                    pgvector_table_name="rag_int_test",
+                )
+            )
+        await indexing_db_session.commit()
+
+        job = _make_job(source_id=source_id, operation="disable")
+        job.language = None
+        await indexing_service._handle_disable(job)
+        await indexing_db_session.commit()
+
+        rows = (
+            await indexing_db_session.execute(
+                select(DocumentSource).where(DocumentSource.source_id == source_id)
+            )
+        ).scalars().all()
+        assert len(rows) == 2
+        assert all(r.available is False for r in rows)
+
+    async def test_disable_then_delete_removes_everything(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        source_id = f"{_IDX_PREFIX}dis-003"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        await indexing_service._handle_disable(
+            _make_job(source_id=source_id, operation="disable")
+        )
+        await indexing_service._handle_delete(
+            _make_job(source_id=source_id, operation="delete")
+        )
+        await indexing_db_session.commit()
+
+        result = await indexing_db_session.execute(
+            select(DocumentSource).where(DocumentSource.source_id == source_id)
+        )
+        doc_source = result.scalar_one()
+        assert doc_source.status == "archived"
+        assert doc_source.chunk_count == 0
+
+    async def test_delete_then_disable_leaves_archived_untouched(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        """An archived source has no chunks; marking it unavailable would claim
+        retained chunks that do not exist."""
+        source_id = f"{_IDX_PREFIX}dis-004"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        await indexing_service._handle_delete(
+            _make_job(source_id=source_id, operation="delete")
+        )
+        await indexing_service._handle_disable(
+            _make_job(source_id=source_id, operation="disable")
+        )
+        await indexing_db_session.commit()
+
+        result = await indexing_db_session.execute(
+            select(DocumentSource).where(DocumentSource.source_id == source_id)
+        )
+        doc_source = result.scalar_one()
+        assert doc_source.status == "archived"
+        assert doc_source.available is True
+
+    async def test_reenable_replaces_chunks_and_restores_availability(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        source_id = f"{_IDX_PREFIX}dis-005"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        doc_source = (
+            await indexing_db_session.execute(
+                select(DocumentSource).where(DocumentSource.source_id == source_id)
+            )
+        ).scalar_one()
+        before = set(
+            (
+                await indexing_db_session.execute(
+                    select(DocumentChunk.id).where(
+                        DocumentChunk.document_source_id == doc_source.id
+                    )
+                )
+            ).scalars().all()
+        )
+
+        await indexing_service._handle_disable(
+            _make_job(source_id=source_id, operation="disable")
+        )
+        await indexing_db_session.commit()
+
+        # Re-enable is a plain re-index: chunks are dropped and rebuilt.
+        await self._index(indexing_service, source_id)
+        await indexing_db_session.commit()
+        await indexing_db_session.refresh(doc_source)
+
+        after = set(
+            (
+                await indexing_db_session.execute(
+                    select(DocumentChunk.id).where(
+                        DocumentChunk.document_source_id == doc_source.id
+                    )
+                )
+            ).scalars().all()
+        )
+        assert doc_source.available is True
+        assert doc_source.status == "indexed"
+        assert after and after != before
+
+    async def test_content_changed_while_disabled_is_reindexed(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        """The reason re-enable is a re-index and not a flag flip."""
+        source_id = f"{_IDX_PREFIX}dis-006"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        doc_source = (
+            await indexing_db_session.execute(
+                select(DocumentSource).where(DocumentSource.source_id == source_id)
+            )
+        ).scalar_one()
+        original_hash = doc_source.content_hash
+
+        await indexing_service._handle_disable(
+            _make_job(source_id=source_id, operation="disable")
+        )
+        await indexing_db_session.commit()
+
+        edited = [
+            Document(
+                page_content=_SPANISH_CONTENT_UPDATED,
+                metadata={"source_url": "http://localhost:1400/uploads/test.pdf"},
+            )
+        ]
+        await self._index(indexing_service, source_id, docs=edited)
+        await indexing_db_session.commit()
+        await indexing_db_session.refresh(doc_source)
+
+        assert doc_source.content_hash != original_hash
+        assert doc_source.available is True
+
+    async def test_unavailable_entry_disables_instead_of_indexing(
+        self,
+        indexing_service,
+        indexing_db_session,
+        embedding_model_row,
+        indexing_vector_store,
+        cleanup_source,
+    ):
+        """Covers /enqueue and reindex_all.py, which never see a webhook."""
+        source_id = f"{_IDX_PREFIX}dis-007"
+        cleanup_source.append(("contents", source_id))
+        await self._index(indexing_service, source_id)
+
+        unavailable = {**_CMS_RESPONSE, "available": False}
+        await self._index(indexing_service, source_id, cms=unavailable)
+        await indexing_db_session.commit()
+
+        doc_source = (
+            await indexing_db_session.execute(
+                select(DocumentSource).where(DocumentSource.source_id == source_id)
+            )
+        ).scalar_one()
+        assert doc_source.available is False
+        assert doc_source.chunk_count > 0

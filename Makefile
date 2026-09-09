@@ -1,4 +1,4 @@
-.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run
+.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run reconcile-availability reconcile-availability-apply
 
 generate-samples:
 	uv run python tests/samples/generate.py
@@ -11,6 +11,15 @@ reindex-all:
 
 reindex-all-dry-run:
 	uv run python scripts/reindex_all.py --dry-run
+
+# Compare CMS `available` against the vector store and hide anything the CMS
+# has deactivated. Closes the gap left by a lost indexing webhook, which no
+# retrieval-side filter can detect. Safe to run repeatedly.
+reconcile-availability:
+	uv run python scripts/reconcile_availability.py
+
+reconcile-availability-apply:
+	uv run python scripts/reconcile_availability.py --apply
 
 seed-eval-db:
 	uv run python scripts/seed_eval_database.py
@@ -53,7 +62,7 @@ seed-e2e-db-clean:
 run-e2e:
 	uv run pytest -m e2e -v
 
-# User content eval — your own documents (requires tests/fixtures/user_content/*.pdf)
+# User content eval - your own documents (requires tests/fixtures/user_content/*.pdf)
 seed-user-content-eval-db:
 	uv run python scripts/seed_user_content_eval.py
 

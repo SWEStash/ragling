@@ -21,7 +21,7 @@ A Retrieval-Augmented Generation (RAG) chatbot API for document-grounded questio
 
 - Python 3.12+
 - Docker (for the database in development)
-- Tesseract OCR (system) — required for image and scanned PDF indexing (see [System dependencies](#system-dependencies))
+- Tesseract OCR (system), required for image and scanned PDF indexing (see [System dependencies](#system-dependencies))
 - Access to the required external services (see [Environment configuration](#environment-configuration))
 
 ---
@@ -51,9 +51,9 @@ Edit `.env` with the real values:
 | `AI_SERVICE_API_KEY` | Azure OpenAI API key |
 | `AI_SERVICE_ENDPOINT` | Azure OpenAI endpoint |
 | `AI_SERVICE_CHAT_MODEL_PROVIDER` | LangChain model provider (default: `openai`). See [supported providers](https://python.langchain.com/docs/integrations/chat/) |
-| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name — used for RAG generation and tool calling (e.g. `gpt-4o`) |
+| `AI_SERVICE_CHAT_DEPLOYMENT_NAME` | Chat model deployment name, used for RAG generation and tool calling (e.g. `gpt-4o`) |
 | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` | _(optional)_ Mid-tier model; falls back to `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
-| `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` | _(optional)_ Cheapest tier — used for titles and indexing summaries; fallback: nano → mini → general |
+| `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` | _(optional)_ Cheapest tier, used for titles and indexing summaries; fallback: nano → mini → general |
 | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` | _(optional)_ Model for Ragas eval metrics and dataset generation; fallback: eval → mini → general |
 | `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` | Embedding model deployment name |
 | `LANGFUSE_PUBLIC_KEY` | Langfuse public key |
@@ -72,8 +72,9 @@ Edit `.env` with the real values:
 | `RAG_THRESHOLD_SCORE` | Cosine similarity threshold for dense retrieval (default: `0.5`) |
 | `RAG_BM25_MIN_SCORE` | Minimum BM25 score for sparse results to participate in RRF (default: `0.1`; `0.0` = no filter) |
 | `RAG_RETRIEVAL_K` | Candidate documents fetched from each retriever (dense + sparse) before RRF fusion (default: `15`) |
+| `RAG_DENSE_OVERFETCH` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever before its availability filter, so hiding content cannot shrink the result set (default: `3`) |
 | `RAG_FINAL_K` | Max documents kept per retrieval turn after RRF fusion (default: `12`) |
-| `RAG_ACTIVE_CONTEXT_MAX` | _(optional)_ Max docs in the active context pool across conversation turns — LRU by turn, then RRF score (default: `2 × RAG_FINAL_K` = `24`) |
+| `RAG_ACTIVE_CONTEXT_MAX` | _(optional)_ Max docs in the active context pool across conversation turns, LRU by turn, then RRF score (default: `2 × RAG_FINAL_K` = `24`) |
 | `CONVERSATION_MESSAGE_WINDOW` | Max recent messages sent to the LLM per turn (default: `20`, `0` = unlimited) |
 | `M2M_API_KEYS` | Comma-separated keys for machine-to-machine access (generate with `openssl rand -hex 32`) |
 | `ASSISTANT_JWT_SECRET` | Shared secret for verifying HS256 JWTs issued by the frontend gateway (generate with `openssl rand -hex 32`) |
@@ -145,8 +146,9 @@ Migration chain:
 | `0006` | `feedback` scope + `ext_score_id` rename |
 | `0007` | `metadata_tsv` + `unaccent` extension (diacritic-insensitive metadata retrieval) |
 | `0008` | `language` column nullable |
+| `0009` | `document_sources.available` flag + partial index (CMS `available` mirror) |
 
-> **Note:** There is no need to run `CREATE EXTENSION` manually. Migration `0000` creates the `vector` extension and migration `0007` creates the `unaccent` extension (used for diacritic-insensitive metadata-aware retrieval) — both with `CREATE EXTENSION IF NOT EXISTS`.
+> **Note:** There is no need to run `CREATE EXTENSION` manually. Migration `0000` creates the `vector` extension and migration `0007` creates the `unaccent` extension (used for diacritic-insensitive metadata-aware retrieval), both with `CREATE EXTENSION IF NOT EXISTS`.
 
 ### Additional tables (created at app startup)
 
@@ -224,7 +226,7 @@ Application endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for vers
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/` | Health check — returns `{"service": "OK", "time": <epoch>}` |
+| `GET` | `/` | Health check, returns `{"service": "OK", "time": <epoch>}` |
 | `GET` | `/api/v1/config/` | Public assistant config (currently `assistant_name`) |
 
 ---
@@ -233,7 +235,7 @@ Application endpoints are prefixed with `/api/v{major}` (e.g. `/api/v1` for vers
 
 Three authentication mechanisms coexist:
 
-### User endpoints — frontend gateway (internal HS256 JWT)
+### User endpoints - frontend gateway (internal HS256 JWT)
 
 Chat endpoints require an HS256 JWT issued by the frontend gateway and signed with the shared secret `ASSISTANT_JWT_SECRET`. The token must include the `sub` (user identifier) and `exp` (expiration) claims.
 
@@ -268,7 +270,7 @@ export const authConfig = {
 
 > `ASSISTANT_JWT_SECRET` must be identical in the frontend gateway and in the RAG assistant.
 
-### User endpoints — Trusted service (service key)
+### User endpoints - Trusted service (service key)
 
 The Trusted service authenticates with a static service key plus the user ID:
 
@@ -301,7 +303,7 @@ openssl rand -hex 32
 
 ### Development mode
 
-With `ENV` set to `development` or `testing`, setting `OVERRIDE_AUTH_DISABLED=true` bypasses all authentication checks. (`AUTH_DISABLED` is a read-only computed field derived from it — it is always `False` in production, so authentication can never be disabled there.)
+With `ENV` set to `development` or `testing`, setting `OVERRIDE_AUTH_DISABLED=true` bypasses all authentication checks. (`AUTH_DISABLED` is a read-only computed field derived from it, it is always `False` in production, so authentication can never be disabled there.)
 
 ---
 
@@ -348,12 +350,12 @@ uv run pytest -m unit
 
 ### Integration tests
 
-Integration tests run against a real PostgreSQL database with pgvector. The LLM and external HTTP calls are mocked — only the database layer is real.
+Integration tests run against a real PostgreSQL database with pgvector. The LLM and external HTTP calls are mocked, only the database layer is real.
 
 **Preconditions:**
 
 1. PostgreSQL with pgvector running and accessible at the `POSTGRES_*` env vars in `.env`
-2. The pgvector extension enabled (`CREATE EXTENSION IF NOT EXISTS vector` — handled automatically by test fixtures)
+2. The pgvector extension enabled (`CREATE EXTENSION IF NOT EXISTS vector`, handled automatically by test fixtures)
 
 ```bash
 uv run pytest -m integration -v
@@ -403,7 +405,7 @@ If the embedding model configured in `.env` differs from the one used to seed th
 
 ### RAG quality evaluation
 
-The evaluation suite measures retrieval quality (faithfulness, relevancy, recall) using [Ragas](https://docs.ragas.io/) against a dedicated `rag_eval` collection. It is stateless — tests only read from the seeded collection.
+The evaluation suite measures retrieval quality (faithfulness, relevancy, recall) using [Ragas](https://docs.ragas.io/) against a dedicated `rag_eval` collection. It is stateless, tests only read from the seeded collection.
 
 **Preconditions:**
 
@@ -428,7 +430,7 @@ make generate-eval-data
 # 4. Generate multi-turn synthetic conversations (one-time, ~$0.50 in LLM costs)
 make generate-multiturn-data
 
-# 5. Run quality gate tests — runs single-turn AND multi-turn suites together
+# 5. Run quality gate tests, runs single-turn AND multi-turn suites together
 make run-eval
 ```
 
@@ -445,7 +447,7 @@ make eval-prepare && make run-eval
 make seed-eval-db-clean
 ```
 
-**Optional — upload to Langfuse:**
+**Optional - upload to Langfuse:**
 
 ```bash
 # Upload the silver dataset to Langfuse as a golden dataset for manual review

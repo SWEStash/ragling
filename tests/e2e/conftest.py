@@ -325,3 +325,63 @@ async def e2e_client(e2e_assistant, e2e_store, e2e_sync_engine):
 
     # Remove the override after the test
     app.dependency_overrides.pop(rag_api.dependencies.get_assistant, None)
+
+
+@pytest.fixture
+def e2e_disabled_source(e2e_sync_engine, e2e_manifest):
+    """Hide a seeded rag_e2e source for the duration of one test.
+
+    Yields a callable taking a topic name ("transfer_learning") and flipping that
+    source's `available` flag; the original value is restored in teardown even
+    if the test body raises.
+
+    Scoped to the manifest's collection on purpose: the e2e database is the same
+    physical database as dev, so matching on source_id alone would let a typo
+    mutate production rows.
+    """
+    collection = e2e_manifest.get("collection", "rag_e2e")
+    restore: list[tuple[str, bool]] = []
+
+    def _disable(topic: str) -> str:
+        source_id = f"e2e-{topic}"
+        with e2e_sync_engine.connect() as conn:
+            previous = conn.execute(
+                text(
+                    "SELECT available FROM document_sources "
+                    "WHERE source_id = :sid AND pgvector_table_name = :col"
+                ),
+                {"sid": source_id, "col": collection},
+            ).scalar_one_or_none()
+            if previous is None:
+                pytest.fail(
+                    f"No seeded document_sources row for {source_id} in {collection} — "
+                    "run `make seed-e2e-db` first."
+                )
+            result = conn.execute(
+                text(
+                    "UPDATE document_sources SET available = false "
+                    "WHERE source_id = :sid AND pgvector_table_name = :col"
+                ),
+                {"sid": source_id, "col": collection},
+            )
+            conn.commit()
+            # A zero-row update would make the assertions pass vacuously.
+            assert result.rowcount == 1, (
+                f"Expected to hide exactly one row for {source_id}, "
+                f"updated {result.rowcount}"
+            )
+        restore.append((source_id, previous))
+        return source_id
+
+    yield _disable
+
+    with e2e_sync_engine.connect() as conn:
+        for source_id, previous in restore:
+            conn.execute(
+                text(
+                    "UPDATE document_sources SET available = :v "
+                    "WHERE source_id = :sid AND pgvector_table_name = :col"
+                ),
+                {"v": previous, "sid": source_id, "col": collection},
+            )
+        conn.commit()

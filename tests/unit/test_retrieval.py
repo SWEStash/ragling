@@ -430,6 +430,37 @@ class TestBM25Search:
         executed_sql = str(mock_session.execute.call_args[0][0])
         assert mock_vector_store.get_table_name.return_value in executed_sql
 
+    async def test_bm25_filters_unavailable_sources(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        await rag_hybrid._bm25_search("redes", k=5)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        executed_sql = str(mock_session.execute.call_args[0][0])
+        assert "ds.available" in executed_sql
+
+    async def test_bm25_availability_predicate_is_parenthesized(
+        self, rag_hybrid, mock_db_session_factory
+    ):
+        """AND binds tighter than OR.
+
+        Appending the predicate to the existing unparenthesized `content_tsv OR
+        metadata_tsv` would produce `content OR (metadata AND available)`, which
+        filters only the metadata branch and lets hidden content back in through
+        a plain content match. That failure is invisible in any test that only
+        exercises the metadata branch, so assert the shape directly.
+        """
+        await rag_hybrid._bm25_search("redes", k=5)
+        mock_session = mock_db_session_factory.return_value.__aenter__.return_value
+        sql = " ".join(str(mock_session.execute.call_args[0][0]).split())
+
+        where = sql[sql.index("WHERE") :]
+        # The availability predicate comes first and the two match branches are
+        # grouped together after it.
+        assert where.index("ds.available") < where.index("content_tsv")
+        grouped = where[where.index("AND (") : where.index(") LIMIT")]
+        assert "content_tsv" in grouped and "metadata_tsv" in grouped
+        assert " OR " in grouped
+
     async def test_bm25_unsafe_table_name_raises_assertion(
         self, mock_vector_store, mock_chat_model, mock_db_session_factory
     ):
@@ -592,12 +623,15 @@ class TestHybridRetrieve:
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
-        mock_session.execute.assert_called_once()
+        # Two statements per retrieve turn: the dense availability filter and
+        # the BM25 candidate query.
+        assert mock_session.execute.call_count == 2
 
     async def test_hybrid_passes_retrieval_k_to_vector_store(
         self, rag_hybrid, mock_router_model, mock_chat_model, mock_vector_store
     ):
-        """dense_retrieve forwards retrieval_k as k= to the vector search."""
+        """dense_retrieve over-fetches so its availability filter cannot shrink
+        the pool below retrieval_k."""
         self._setup_retrieval(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "hybrid-k-1"}}
         await rag_hybrid.invoke("query", config=config)
@@ -605,7 +639,7 @@ class TestHybridRetrieve:
         call_kwargs = (
             mock_vector_store.asimilarity_search_with_relevance_scores.call_args
         )
-        assert call_kwargs.kwargs.get("k") == 10
+        assert call_kwargs.kwargs.get("k") == 10 * rag_hybrid.dense_overfetch
 
     async def test_hybrid_context_contains_fused_docs(
         self, rag_hybrid, mock_router_model, mock_chat_model, sample_documents
@@ -1066,3 +1100,445 @@ class TestBM25LanguageAwareness:
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         params = mock_session.execute.call_args[0][1]
         assert params["pg_fts_config"] == "spanish"
+
+
+# ---------------------------------------------------------------------------
+# Availability filtering (CMS `available`)
+# ---------------------------------------------------------------------------
+
+
+def _availability_session_factory(hidden_rows):
+    """Session factory whose availability query returns *hidden_rows*.
+
+    Each row mimics `SELECT source_type, source_id FROM document_sources
+    WHERE NOT available`.
+    """
+    rows = []
+    for source_type, source_id in hidden_rows:
+        row = MagicMock()
+        row.source_type = source_type
+        row.source_id = source_id
+        rows.append(row)
+
+    availability_result = MagicMock()
+    availability_result.fetchall.return_value = rows
+    empty_result = MagicMock()
+    empty_result.fetchall.return_value = []
+
+    async def _execute(statement, *args, **kwargs):
+        # The graph issues two different statements per retrieve turn: the
+        # availability lookup and the BM25 candidate query. Only the first
+        # should see the hidden rows; the second must return no candidates.
+        sql = str(statement)
+        return availability_result if "NOT available" in sql else empty_result
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_execute)
+
+    cm = AsyncMock()
+    cm.__aenter__ = AsyncMock(return_value=session)
+    cm.__aexit__ = AsyncMock(return_value=False)
+
+    factory = MagicMock()
+    factory.return_value = cm
+    factory.session = session
+    return factory
+
+
+def _make_assistant(vector_store, chat_model, router_model, session_factory, **kwargs):
+    from rag_api.services.chat import RAGAssistant
+
+    return RAGAssistant(
+        vector_store=vector_store,
+        chat_model=chat_model,
+        router_model=router_model,
+        db_session_factory=session_factory,
+        **kwargs,
+    )
+
+
+class TestUnavailableKeys:
+    async def test_returns_hidden_pairs(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([("content", "doc-1")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        hidden = await a._unavailable_keys(
+            [
+                {"source_type": "content", "documentId": "doc-1"},
+                {"source_type": "content", "documentId": "doc-2"},
+            ]
+        )
+
+        assert hidden == {("content", "doc-1")}
+
+    async def test_no_metadata_skips_the_query(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        assert await a._unavailable_keys([{}, {"titulo": "sin id"}]) == set()
+        factory.session.execute.assert_not_called()
+
+    async def test_database_error_fails_open(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """A failure here must not blank out the assistant's whole context."""
+        factory = _availability_session_factory([])
+        factory.session.execute = AsyncMock(side_effect=RuntimeError("db down"))
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        hidden = await a._unavailable_keys(
+            [{"source_type": "content", "documentId": "doc-1"}]
+        )
+
+        assert hidden == set()
+
+    def test_is_visible_keeps_chunks_without_document_id(self):
+        from rag_api.services.chat import RAGAssistant
+
+        hidden = {("content", "doc-1")}
+        assert RAGAssistant._is_visible({}, hidden) is True
+        assert RAGAssistant._is_visible({"source_type": "content"}, hidden) is True
+
+    def test_is_visible_matches_on_the_pair(self):
+        """A document id reused under another source type must not be hidden."""
+        from rag_api.services.chat import RAGAssistant
+
+        hidden = {("content", "doc-1")}
+        assert (
+            RAGAssistant._is_visible(
+                {"source_type": "other", "documentId": "doc-1"}, hidden
+            )
+            is True
+        )
+        assert (
+            RAGAssistant._is_visible(
+                {"source_type": "content", "documentId": "doc-1"}, hidden
+            )
+            is False
+        )
+
+
+class TestDenseAvailabilityFilter:
+    def _docs(self, n):
+        from langchain_core.documents import Document
+
+        return [
+            (
+                Document(
+                    page_content=f"content {i}",
+                    metadata={"source_type": "content", "documentId": f"doc-{i}"},
+                    id=f"chunk-{i}",
+                ),
+                1.0 - i / 100,
+            )
+            for i in range(n)
+        ]
+
+    async def test_hidden_documents_are_dropped(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=self._docs(4)
+        )
+        factory = _availability_session_factory([("content", "doc-1")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            retrieval_k=4,
+        )
+
+        out = await a.graph.nodes["dense_retrieve"].bound.ainvoke(
+            {"retrieval_query": "q"}
+        )
+
+        ids = [d.metadata["documentId"] for d, _ in out["_dense_results"]]
+        assert "doc-1" not in ids
+        assert ids == ["doc-0", "doc-2", "doc-3"]
+
+    async def test_rank_order_is_preserved(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """RRF scores by rank position, so filtering must not reorder."""
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=self._docs(5)
+        )
+        factory = _availability_session_factory([("content", "doc-0")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            retrieval_k=5,
+        )
+
+        out = await a.graph.nodes["dense_retrieve"].bound.ainvoke(
+            {"retrieval_query": "q"}
+        )
+
+        scores = [s for _, s in out["_dense_results"]]
+        assert scores == sorted(scores, reverse=True)
+
+    async def test_result_is_trimmed_to_retrieval_k(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """Over-fetching must not leak extra documents downstream."""
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=self._docs(9)
+        )
+        factory = _availability_session_factory([])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            retrieval_k=3,
+        )
+
+        out = await a.graph.nodes["dense_retrieve"].bound.ainvoke(
+            {"retrieval_query": "q"}
+        )
+
+        assert len(out["_dense_results"]) == 3
+
+    async def test_returns_fewer_than_k_when_pool_exhausted(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """Fewer results is the correct answer when little is available."""
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=self._docs(3)
+        )
+        factory = _availability_session_factory(
+            [("content", "doc-0"), ("content", "doc-1")]
+        )
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            retrieval_k=3,
+        )
+
+        out = await a.graph.nodes["dense_retrieve"].bound.ainvoke(
+            {"retrieval_query": "q"}
+        )
+
+        assert len(out["_dense_results"]) == 1
+
+
+class TestContextPruning:
+    """Hidden documents must also leave the checkpointed conversation state."""
+
+    def _ctx(self, doc_id):
+        from rag_api.models.chat import ContextDoc
+
+        return ContextDoc(
+            doc_id=f"chunk-{doc_id}",
+            page_content=f"text {doc_id}",
+            metadata={"source_type": "content", "documentId": doc_id},
+            rrf_score=0.5,
+            turn=0,
+        )
+
+    async def test_retrieve_route_drops_hidden_prior_context(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """Prior-turn documents reach generate on the retrieve path too, since
+        rank_filter merges the checkpointed pool with the new results.
+
+        Asserted through the graph rather than on rank_filter directly: the pool
+        is cleaned upstream in prune_context, so pinning it to a single node
+        would test the wiring instead of the guarantee.
+        """
+        from rag_api.models.chat import RouteDecision, RouterOutput
+
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=RouterOutput(
+                decision=RouteDecision.RETRIEVE,
+                reasoning="needs docs",
+                retrieval_query="query",
+            )
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="answer", id=f"msg-{uuid4()}")
+        )
+        mock_vector_store.asimilarity_search_with_relevance_scores = AsyncMock(
+            return_value=[]
+        )
+        factory = _availability_session_factory([("content", "doc-old")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        config = {"configurable": {"thread_id": f"retr-prune-{uuid4()}"}}
+        await a.graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="and about that?")],
+                "active_context": [self._ctx("doc-old"), self._ctx("doc-keep")],
+            },
+            config=config,
+        )
+
+        remaining = await a.get_active_context(config)
+        assert [cd.metadata["documentId"] for cd in remaining] == ["doc-keep"]
+
+    async def test_router_never_sees_hidden_documents(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """route_query serializes active_context into the router's prompt.
+
+        Pruning downstream of it would still hand the hidden document's text to
+        an LLM on the turn after it was deactivated, which counts as
+        the assistant using it. Running prune_context first closes that.
+        """
+        from rag_api.models.chat import RouteDecision, RouterOutput
+
+        router_llm = mock_router_model.with_structured_output.return_value
+        router_llm.ainvoke = AsyncMock(
+            return_value=RouterOutput(
+                decision=RouteDecision.SUFFICIENT, reasoning="from context"
+            )
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="answer", id=f"msg-{uuid4()}")
+        )
+        factory = _availability_session_factory([("content", "doc-old")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        await a.graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="and about that?")],
+                "active_context": [self._ctx("doc-old"), self._ctx("doc-keep")],
+            },
+            config={"configurable": {"thread_id": f"router-prune-{uuid4()}"}},
+        )
+
+        prompt_text = "\n".join(
+            str(m.content) for m in router_llm.ainvoke.call_args.args[0]
+        )
+        assert "doc-keep" in prompt_text, "sanity: available docs still reach the router"
+        assert "doc-old" not in prompt_text
+
+    async def test_prune_context_node_drops_hidden_docs(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """Covers the `sufficient` route, which reaches generate without any
+        retrieval and so never otherwise touches the database."""
+        factory = _availability_session_factory([("content", "doc-old")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        out = await a.graph.nodes["prune_context"].bound.ainvoke(
+            {"active_context": [self._ctx("doc-old"), self._ctx("doc-keep")]}
+        )
+
+        ids = [cd.metadata["documentId"] for cd in out["active_context"]]
+        assert ids == ["doc-keep"]
+
+    async def test_prune_context_empty_pool_is_noop(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        out = await a.graph.nodes["prune_context"].bound.ainvoke(
+            {"active_context": []}
+        )
+
+        assert out == {}
+        factory.session.execute.assert_not_called()
+
+    async def test_prune_context_leaves_available_docs_untouched(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        out = await a.graph.nodes["prune_context"].bound.ainvoke(
+            {"active_context": [self._ctx("doc-1")]}
+        )
+
+        assert out == {}
+
+    async def test_sufficient_route_prunes_before_generating(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """End to end on the route that has no retrieval: a document hidden
+        between turns must not reach the prompt."""
+        from rag_api.models.chat import RouteDecision, RouterOutput
+
+        mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+            return_value=RouterOutput(
+                decision=RouteDecision.SUFFICIENT, reasoning="from context"
+            )
+        )
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="answer", id=f"msg-{uuid4()}")
+        )
+        factory = _availability_session_factory([("content", "doc-old")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        config = {"configurable": {"thread_id": f"prune-{uuid4()}"}}
+        await a.graph.ainvoke(
+            {
+                "messages": [HumanMessage(content="summarize that")],
+                "active_context": [self._ctx("doc-old"), self._ctx("doc-keep")],
+            },
+            config=config,
+        )
+
+        remaining = await a.get_active_context(config)
+        assert [cd.metadata["documentId"] for cd in remaining] == ["doc-keep"]
+        # The vector store was never consulted on this route.
+        mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
+
+
+class TestGetSourcesAvailability:
+    async def test_get_sources_filters_hidden_documents(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        """sources_index is checkpointed per AI message and never rewritten, so
+        reopening an old conversation would keep offering the hidden link."""
+        factory = _availability_session_factory([("content", "doc-hidden")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+        a.get_sources_index = AsyncMock(
+            return_value={
+                "msg-1": [
+                    {"source_type": "content", "documentId": "doc-hidden"},
+                    {"source_type": "content", "documentId": "doc-live"},
+                ]
+            }
+        )
+
+        sources = await a.get_sources({"configurable": {"thread_id": "t"}})
+
+        assert [m["documentId"] for m in sources] == ["doc-live"]
+
+    async def test_get_sources_by_message_id_is_filtered(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([("content", "doc-hidden")])
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+        a.get_sources_index = AsyncMock(
+            return_value={
+                "msg-1": [{"source_type": "content", "documentId": "doc-hidden"}]
+            }
+        )
+
+        sources = await a.get_sources(
+            {"configurable": {"thread_id": "t"}}, message_id="msg-1"
+        )
+
+        assert sources == []

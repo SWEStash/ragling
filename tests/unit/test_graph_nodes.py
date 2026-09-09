@@ -307,7 +307,8 @@ class TestRetrievalPath:
         mock_router_model,
         mock_db_session_factory,
     ):
-        """retrieval_k from the constructor should be forwarded as k= to the vector store."""
+        """retrieval_k reaches the vector store scaled by dense_overfetch, which
+        compensates for the availability filter applied to the results."""
         from rag_api.services.chat import RAGAssistant
 
         assistant = RAGAssistant(
@@ -326,7 +327,7 @@ class TestRetrievalPath:
         call_kwargs = (
             mock_vector_store.asimilarity_search_with_relevance_scores.call_args
         )
-        assert call_kwargs.kwargs.get("k") == 15
+        assert call_kwargs.kwargs.get("k") == 15 * assistant.dense_overfetch
 
 
 # ---------------------------------------------------------------------------

@@ -145,6 +145,11 @@ class Settings(BaseSettings):
     RAG_FINAL_K: int = Field(12)
     # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.
     RAG_RETRIEVAL_K: int = Field(15)
+    # Multiplier applied to RAG_RETRIEVAL_K by the dense retriever before its
+    # availability filter runs. The vector search cannot join document_sources,
+    # so content hidden in the CMS is dropped after the fact; over-fetching keeps
+    # the surviving pool at RAG_RETRIEVAL_K instead of shrinking it.
+    RAG_DENSE_OVERFETCH: int = Field(3)
     # Max documents kept in the active context pool across conversation turns.
     # LRU by turn, tie-break by RRF score. When None, defaults to 2 * RAG_FINAL_K.
     RAG_ACTIVE_CONTEXT_MAX: Optional[int] = Field(None)

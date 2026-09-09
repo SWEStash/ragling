@@ -97,11 +97,12 @@ def _make_job(
     return job
 
 
-def _make_cms_result(sources=None, doc_id="doc-abc"):
+def _make_cms_result(sources=None, doc_id="doc-abc", available=True):
     return {
         "sources": sources
         if sources is not None
         else ["https://youtube.com/watch?v=vid1"],
+        "available": available,
         "metadata": {
             "documentId": doc_id,
             "titulo": "Test title",
@@ -502,6 +503,38 @@ class TestFetchCmsContenido:
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock(return_value=False)
         return mock_client
+
+    @pytest.mark.parametrize(
+        "entry_extra,expected",
+        [
+            ({"available": True}, True),
+            ({"available": False}, False),
+            ({}, True),  # key absent
+            ({"available": None}, True),  # explicit null
+        ],
+    )
+    async def test_availability_returned_as_top_level_key(self, entry_extra, expected):
+        """`available` sits beside `metadata`, never inside it.
+
+        The metadata dict is spread into DocumentSource.metadata_ at index time,
+        where an availability copy would become a stale snapshot that a later
+        disable never refreshes.
+        """
+        from rag_api.services.indexing import fetch_cms_content
+
+        entry = {
+            "documentId": "doc-1",
+            "titulo": "A title",
+            "sources": [{"__component": "content-sources.externo", "url": "http://x/y"}],
+            **entry_extra,
+        }
+        client = self._mock_http({"data": entry})
+
+        with patch("httpx.AsyncClient", return_value=client):
+            result = await fetch_cms_content("doc-1", _make_settings())
+
+        assert result["available"] is expected
+        assert "available" not in result["metadata"]
 
     async def test_parses_cms_v5_flat_response(self):
         from rag_api.services.indexing import fetch_cms_content
@@ -1183,16 +1216,18 @@ class TestEnqueueDocument:
         mock_ds = MagicMock()
         mock_ds.id = existing_source_id
         mock_ds.status = "pending"  # not "indexed" → cooldown skipped
+        mock_ds.available = True
         mock_ds.last_indexed_at = None
 
         db = _make_mock_db()
-        # First execute (check pending job via scalars().first()): None
-        # Second execute (find DocumentSource via scalars().first()): mock_ds
+        # First execute (check queued job via scalars().first()): None
+        # Second execute (find DocumentSources via scalars().all()): [mock_ds]
         no_job = MagicMock()
         no_job.scalars.return_value.first.return_value = None
 
         existing_ds = MagicMock()
         existing_ds.scalars.return_value.first.return_value = mock_ds
+        existing_ds.scalars.return_value.all.return_value = [mock_ds]
 
         db.execute.side_effect = [no_job, existing_ds]
 
@@ -1397,6 +1432,82 @@ class TestGetActiveEmbeddingModel:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+class TestHandleIndexAvailabilityGuard:
+    """CMS is authoritative on availability.
+
+    The guard covers the paths that never see a webhook payload — manual
+    /enqueue calls and scripts/reindex_all.py — because step 1 always refetches
+    the entry and ignores whatever the webhook said.
+    """
+
+    async def test_unavailable_entry_disables_instead_of_indexing(self):
+        svc = _make_indexing_service()
+        svc._handle_disable = AsyncMock()
+        job = _make_job()
+
+        with patch(
+            "rag_api.services.indexing.fetch_cms_content",
+            AsyncMock(return_value=_make_cms_result(available=False)),
+        ):
+            await svc._handle_index(job)
+
+        svc._handle_disable.assert_called_once_with(job)
+
+    async def test_unavailable_entry_loads_no_sources(self):
+        """The guard runs before any download, so an unavailable entry costs no
+        network fetch, no summary and no embedding."""
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(vector_store=vs)
+        svc._handle_disable = AsyncMock()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result(available=False)),
+            ),
+            patch("rag_api.services.indexing._load_source", AsyncMock()) as load,
+        ):
+            await svc._handle_index(_make_job())
+
+        load.assert_not_called()
+        vs.aadd_documents.assert_not_called()
+
+    async def test_unavailable_entry_does_not_update_cms(self):
+        svc = _make_indexing_service()
+        svc._handle_disable = AsyncMock()
+        svc._update_cms_post_index = AsyncMock()
+
+        with patch(
+            "rag_api.services.indexing.fetch_cms_content",
+            AsyncMock(return_value=_make_cms_result(available=False)),
+        ):
+            await svc._handle_index(_make_job())
+
+        svc._update_cms_post_index.assert_not_called()
+
+    async def test_missing_available_key_indexes_normally(self):
+        """Back-compat: a payload without the key must not disable content."""
+        cms = _make_cms_result()
+        del cms["available"]
+        svc = _make_indexing_service()
+        svc._handle_disable = AsyncMock()
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=cms),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(side_effect=RuntimeError("stop after the guard")),
+            ),
+        ):
+            with pytest.raises(ValueError, match="All sources failed"):
+                await svc._handle_index(_make_job())
+
+        svc._handle_disable.assert_not_called()
+
+
 class TestHandleIndex:
     async def test_raises_when_no_sources(self):
         svc = _make_indexing_service()
@@ -1478,6 +1589,123 @@ class TestHandleIndex:
             await svc._handle_index(job)
 
         assert job.document_source_id == doc_source.id
+
+    async def test_disabled_source_does_not_take_skip_unchanged_path(self):
+        """Re-enabling must never short-circuit.
+
+        A disabled row keeps status == "indexed", so without the `available`
+        clause an unchanged re-enable would take the skip path, return before
+        the step-12 upsert and never set available back to True — leaving the
+        document hidden permanently.
+        """
+        from rag_api.models.db import DocumentSource, EmbeddingModel
+
+        docs = _make_loaded_docs(["Stable text."])
+        sorted_pages = sorted(d.page_content for d in docs if d.page_content.strip())
+        existing_hash = hashlib.sha256("\n\n".join(sorted_pages).encode()).hexdigest()
+
+        model_id = uuid4()
+        active_model = MagicMock(spec=EmbeddingModel)
+        active_model.id = model_id
+
+        doc_source = MagicMock(spec=DocumentSource)
+        doc_source.id = uuid4()
+        doc_source.content_hash = existing_hash  # content did NOT change
+        doc_source.status = "indexed"
+        doc_source.available = False  # ← the disabled state
+        doc_source.embedding_model_id = model_id
+        doc_source.language = "es"
+
+        db = _make_mock_db()
+        ds_result = MagicMock()
+        ds_result.scalars.return_value.first.return_value = doc_source
+        db.execute.return_value = ds_result
+
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = active_model
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source", AsyncMock(return_value=docs)
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+            patch.object(svc, "_update_cms_post_index", AsyncMock()),
+        ):
+            await svc._handle_index(_make_job())
+
+        # Full re-index ran, and availability was restored.
+        vs.aadd_documents.assert_called_once()
+        assert doc_source.available is True
+        assert doc_source.status == "indexed"
+
+    async def test_content_changed_while_disabled_is_picked_up(self):
+        """The reason re-enable is a re-index and not a flag flip: the content
+        may have been edited during the disabled window."""
+        from rag_api.models.db import DocumentSource, EmbeddingModel
+
+        new_docs = _make_loaded_docs(["Entirely new text."])
+        sorted_pages = sorted(
+            d.page_content for d in new_docs if d.page_content.strip()
+        )
+        new_hash = hashlib.sha256("\n\n".join(sorted_pages).encode()).hexdigest()
+
+        model_id = uuid4()
+        active_model = MagicMock(spec=EmbeddingModel)
+        active_model.id = model_id
+
+        doc_source = MagicMock(spec=DocumentSource)
+        doc_source.id = uuid4()
+        doc_source.content_hash = "hash-viejo"
+        doc_source.status = "indexed"
+        doc_source.available = False
+        doc_source.embedding_model_id = model_id
+        doc_source.language = "es"
+
+        db = _make_mock_db()
+        ds_result = MagicMock()
+        ds_result.scalars.return_value.first.return_value = doc_source
+        db.execute.return_value = ds_result
+
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+        svc._active_embedding_model = active_model
+
+        with (
+            patch(
+                "rag_api.services.indexing.fetch_cms_content",
+                AsyncMock(return_value=_make_cms_result()),
+            ),
+            patch(
+                "rag_api.services.indexing._load_source",
+                AsyncMock(return_value=new_docs),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary",
+                AsyncMock(return_value="resumen"),
+            ),
+            patch(
+                "rag_api.services.indexing.generate_summary_with_language",
+                AsyncMock(return_value=_make_summary_with_language()),
+            ),
+            patch.object(svc, "_update_cms_post_index", AsyncMock()),
+        ):
+            await svc._handle_index(_make_job())
+
+        assert doc_source.content_hash == new_hash
+        assert doc_source.available is True
+        vs.aadd_documents.assert_called_once()
 
     async def test_content_hash_is_order_stable(self):
         """Same content pages in different order must produce the same hash."""
@@ -1826,6 +2054,124 @@ class TestHandleIndex:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+class TestHandleDisable:
+    """Soft delete: hide the document, keep its chunks and vectors."""
+
+    def _ds(self, status="indexed"):
+        from rag_api.models.db import DocumentSource
+
+        doc_source = MagicMock(spec=DocumentSource)
+        doc_source.id = uuid4()
+        doc_source.status = status
+        doc_source.available = True
+        return doc_source
+
+    def _db_returning(self, doc_sources):
+        db = _make_mock_db()
+        ds_result = MagicMock()
+        ds_result.scalars.return_value.all.return_value = doc_sources
+        db.execute.side_effect = [ds_result]
+        return db
+
+    async def test_unknown_source_is_noop(self):
+        db = self._db_returning([])
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        vs.adelete.assert_not_called()
+        db.flush.assert_not_called()
+
+    async def test_known_source_marked_unavailable(self):
+        doc_source = self._ds()
+        svc = _make_indexing_service(db=self._db_returning([doc_source]))
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        assert doc_source.available is False
+
+    async def test_chunks_and_vectors_are_preserved(self):
+        doc_source = self._ds()
+        doc_source.chunk_count = 42
+        db = self._db_returning([doc_source])
+        vs = _make_mock_vector_store()
+        svc = _make_indexing_service(db=db, vector_store=vs)
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        vs.adelete.assert_not_called()
+        assert doc_source.chunk_count == 42
+
+    async def test_does_not_touch_status_or_content_hash(self):
+        """Only `available` may be written.
+
+        `status` still has to describe pipeline state while the document is
+        hidden, and `content_hash` is what lets a later re-index detect whether
+        the content changed during the disabled window.
+        """
+        doc_source = self._ds(status="error")
+        doc_source.content_hash = "abc123"
+        svc = _make_indexing_service(db=self._db_returning([doc_source]))
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        assert doc_source.available is False
+        assert doc_source.status == "error"
+        assert doc_source.content_hash == "abc123"
+
+    async def test_all_duplicate_null_language_rows_disabled(self):
+        """content is not localized, so duplicate NULL-language rows are the
+        normal risk (docs/indexing.md §12.1). Disabling only the newest would
+        leave the sibling's chunks joinable and still cited."""
+        first, second = self._ds(), self._ds()
+        svc = _make_indexing_service(db=self._db_returning([first, second]))
+
+        await svc._handle_disable(_make_job(operation="disable", language=None))
+
+        assert first.available is False
+        assert second.available is False
+
+    async def test_archived_source_is_skipped(self):
+        """An archived source has no chunks; marking it unavailable would claim
+        retained chunks that do not exist."""
+        archived = self._ds(status="archived")
+        svc = _make_indexing_service(db=self._db_returning([archived]))
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        assert archived.available is True
+        assert archived.status == "archived"
+
+    async def test_does_not_call_cms_post_index(self):
+        """The anti-loop invariant.
+
+        A write-back to CMS fires another entry.update webhook, which maps
+        straight back to disable — and disable deliberately bypasses the
+        post-index cooldown, so the loop would have no brake.
+        """
+        doc_source = self._ds()
+        svc = _make_indexing_service(db=self._db_returning([doc_source]))
+        svc._update_cms_post_index = AsyncMock()
+
+        await svc._handle_disable(_make_job(operation="disable"))
+
+        svc._update_cms_post_index.assert_not_called()
+
+    async def test_does_not_fetch_from_cms(self):
+        """No network I/O at all, so disable can never fail transiently and sit
+        in backoff while unavailable content stays retrievable."""
+        doc_source = self._ds()
+        svc = _make_indexing_service(db=self._db_returning([doc_source]))
+
+        with patch(
+            "rag_api.services.indexing.fetch_cms_content", new=AsyncMock()
+        ) as fetch:
+            await svc._handle_disable(_make_job(operation="disable"))
+
+        fetch.assert_not_called()
+
+
 class TestHandleDelete:
     async def test_unknown_source_is_noop(self):
         db = _make_mock_db()
@@ -1907,6 +2253,41 @@ class TestProcessJob:
 
         assert job.status == "completed"
         svc._handle_delete.assert_called_once_with(job)
+
+    async def test_successful_disable_job_marked_completed(self):
+        svc = _make_indexing_service()
+        svc._handle_disable = AsyncMock()
+
+        job = _make_job(operation="disable", attempts=1)
+        await svc.process_job(job)
+
+        assert job.status == "completed"
+        svc._handle_disable.assert_called_once_with(job)
+
+    async def test_disable_does_not_reach_handle_index(self):
+        svc = _make_indexing_service()
+        svc._handle_disable = AsyncMock()
+        svc._handle_index = AsyncMock()
+
+        await svc.process_job(_make_job(operation="disable", attempts=1))
+
+        svc._handle_index.assert_not_called()
+
+    async def test_unknown_operation_raises_instead_of_indexing(self):
+        """Previously anything that was not "delete" fell through to
+        _handle_index, so a typo or a new operation would silently index."""
+        db = _make_mock_db()
+        svc = _make_indexing_service(db=db)
+        svc._handle_index = AsyncMock()
+
+        job = _make_job(operation="disble", attempts=1, max_attempts=3)  # typo
+        db.get = AsyncMock(return_value=job)
+
+        await svc.process_job(job)
+
+        svc._handle_index.assert_not_called()
+        assert job.status == "pending"
+        assert "disble" in job.error_message
 
     async def test_failed_job_below_max_attempts_goes_pending_with_backoff(self):
         # db.get must return the real job so job.attempts/max_attempts are ints,
@@ -2132,42 +2513,57 @@ class TestEnqueueCooldownAndDedup:
         r = MagicMock()
         r.scalar_one_or_none.return_value = None
         r.scalars.return_value.first.return_value = None
+        r.scalars.return_value.all.return_value = []
         return r
 
     def _job_result(self, job):
+        # Serves both lookups in enqueue_document: the queued-job lookup reads
+        # .first(), the DocumentSource lookup reads .all().
         r = MagicMock()
         r.scalar_one_or_none.return_value = job
         r.scalars.return_value.first.return_value = job
+        r.scalars.return_value.all.return_value = [job]
         return r
 
-    def _make_doc_source(self, last_indexed_at, status="indexed"):
+    def _rows_result(self, rows):
+        r = MagicMock()
+        r.scalars.return_value.first.return_value = rows[0] if rows else None
+        r.scalars.return_value.all.return_value = rows
+        return r
+
+    def _make_doc_source(self, last_indexed_at, status="indexed", available=True):
         from rag_api.models.db import DocumentSource
 
         ds = MagicMock(spec=DocumentSource)
         ds.id = uuid4()
         ds.status = status
+        ds.available = available
         ds.last_indexed_at = last_indexed_at
         return ds
 
-    async def test_enqueue_skips_when_pending_job_exists(self):
+    def _make_queued_job(self, operation, status="pending"):
         from rag_api.models.db import IndexingQueue
 
-        existing = MagicMock(spec=IndexingQueue)
-        existing.id = uuid4()
+        job = MagicMock(spec=IndexingQueue)
+        job.id = uuid4()
+        job.operation = operation
+        job.status = status
+        return job
+
+    async def test_enqueue_skips_when_pending_job_exists(self):
+        existing = self._make_queued_job("index", status="pending")
         db = _make_mock_db()
         db.execute.return_value = self._job_result(existing)
 
         svc = _make_indexing_service(db=db)
-        result = await svc.enqueue_document("content", "doc-1")
+        result = await svc.enqueue_document("content", "doc-1", operation="index")
 
         assert result is existing
+        assert existing.operation == "index"
         db.add.assert_not_called()
 
     async def test_enqueue_skips_when_processing_job_exists(self):
-        from rag_api.models.db import IndexingQueue
-
-        processing = MagicMock(spec=IndexingQueue)
-        processing.id = uuid4()
+        processing = self._make_queued_job("reindex", status="processing")
         db = _make_mock_db()
         db.execute.return_value = self._job_result(processing)
 
@@ -2176,6 +2572,175 @@ class TestEnqueueCooldownAndDedup:
 
         assert result is processing
         db.add.assert_not_called()
+
+    # -- Operation precedence ------------------------------------------------
+    # CMS emits one webhook per edit and never replays, so an incoming
+    # operation that a queued job swallows is lost for good.
+
+    async def test_pending_reindex_upgraded_to_disable(self):
+        pending = self._make_queued_job("reindex")
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(pending)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document(
+            "content", "doc-1", operation="disable"
+        )
+
+        assert result is pending
+        assert pending.operation == "disable"
+        db.add.assert_not_called()
+
+    async def test_pending_disable_upgraded_to_delete(self):
+        """The entry is gone from the CMS: hiding it would orphan its chunks
+        forever, because no further webhook can arrive for it."""
+        pending = self._make_queued_job("disable")
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(pending)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="delete")
+
+        assert result is pending
+        assert pending.operation == "delete"
+
+    async def test_pending_delete_not_downgraded(self):
+        pending = self._make_queued_job("delete")
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(pending)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is pending
+        assert pending.operation == "delete"
+
+    async def test_pending_disable_not_downgraded_to_reindex(self):
+        pending = self._make_queued_job("disable")
+        db = _make_mock_db()
+        db.execute.return_value = self._job_result(pending)
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="reindex")
+
+        assert result is pending
+        assert pending.operation == "disable"
+
+    async def test_processing_job_does_not_suppress_disable(self):
+        """A running job has already read its input — _handle_index refetched the
+        entry from CMS — so upgrading its row would change nothing. The
+        disable needs a job of its own."""
+        running = self._make_queued_job("reindex", status="processing")
+        ds = self._make_doc_source(last_indexed_at=None)
+        db = _make_mock_db()
+        db.execute.side_effect = [
+            self._job_result(running),
+            self._rows_result([ds]),
+        ]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is not running
+        assert running.operation == "reindex"
+        db.add.assert_called_once()
+
+    # -- Cooldown ------------------------------------------------------------
+
+    async def test_disable_bypasses_cooldown(self):
+        """The scenario that matters most: publish a document, then
+        deactivate it minutes later. Dropping that disable would leave it
+        retrievable with no webhook to retry."""
+        from datetime import timedelta
+
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        ds = self._make_doc_source(last_indexed_at=recent)
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._rows_result([ds])]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is not None
+        db.add.assert_called_once()
+
+    async def test_reenable_of_disabled_source_bypasses_cooldown(self):
+        """A hidden row keeps status == "indexed" and a recent last_indexed_at,
+        so without the availability check the re-enable would be swallowed and
+        the document would stay dark until someone edited it again."""
+        from datetime import timedelta
+
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        ds = self._make_doc_source(last_indexed_at=recent, available=False)
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._rows_result([ds])]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="reindex")
+
+        assert result is not None
+        db.add.assert_called_once()
+
+    async def test_cooldown_not_applied_when_a_duplicate_row_is_disabled(self):
+        """With duplicate NULL-language rows the newest may be indexed and
+        recent while a sibling is hidden — the enqueue must still go through."""
+        from datetime import timedelta
+
+        recent = datetime.now(timezone.utc) - timedelta(seconds=60)
+        fresh = self._make_doc_source(last_indexed_at=recent)
+        hidden = self._make_doc_source(last_indexed_at=recent, available=False)
+        db = _make_mock_db()
+        db.execute.side_effect = [
+            self._no_job_result(),
+            self._rows_result([fresh, hidden]),
+        ]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="reindex")
+
+        assert result is not None
+
+    # -- Disable brakes ------------------------------------------------------
+
+    async def test_disable_dropped_when_never_indexed(self):
+        """entry.create carrying available: false — nothing to hide, so the
+        whole indexing pipeline is skipped without creating a job."""
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._rows_result([])]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is None
+        db.add.assert_not_called()
+
+    async def test_disable_dropped_when_already_disabled(self):
+        """Also the anti-loop brake: disable bypasses the cooldown, so it must
+        not keep creating jobs for a document that is already hidden."""
+        ds = self._make_doc_source(last_indexed_at=None, available=False)
+        db = _make_mock_db()
+        db.execute.side_effect = [self._no_job_result(), self._rows_result([ds])]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is None
+        db.add.assert_not_called()
+
+    async def test_disable_proceeds_when_one_duplicate_still_available(self):
+        ds_hidden = self._make_doc_source(last_indexed_at=None, available=False)
+        ds_live = self._make_doc_source(last_indexed_at=None, available=True)
+        db = _make_mock_db()
+        db.execute.side_effect = [
+            self._no_job_result(),
+            self._rows_result([ds_hidden, ds_live]),
+        ]
+
+        svc = _make_indexing_service(db=db)
+        result = await svc.enqueue_document("content", "doc-1", operation="disable")
+
+        assert result is not None
+        db.add.assert_called_once()
 
     async def test_enqueue_skips_within_cooldown_window(self):
         from datetime import timedelta

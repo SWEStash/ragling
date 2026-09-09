@@ -1,8 +1,7 @@
+import logging
 import operator
 import re
 from typing import Annotated, Optional
-
-_SAFE_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 from uuid import uuid4
 
 from langchain_core.documents import Document
@@ -30,6 +29,10 @@ from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
     CHUNK_SUMMARY_PREFIX_RE,
 )
+
+_SAFE_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+logger = logging.getLogger(__name__)
 
 # Maps ISO 639-1 language codes to PostgreSQL FTS configuration names.
 # Extend this dict to support additional languages — no other code changes needed.
@@ -327,6 +330,7 @@ class RAGAssistant:
         retrieval_k: int = 10,
         bm25_candidate_multiplier: int = 5,
         bm25_min_score: float = 0.0,
+        dense_overfetch: int = 3,
         final_k: int = 5,
         langfuse_client: Optional[Langfuse] = None,
         router_model: Optional[BaseChatModel] = None,
@@ -351,6 +355,7 @@ class RAGAssistant:
             retrieval_k (int, optional): Number of candidates to fetch from each retriever before fusion. Defaults to 10.
             bm25_candidate_multiplier (int, optional): Controls the broadening factor for BM25 candidate retrieval. Defaults to 5.
             bm25_min_score (float, optional): Minimum BM25 score for sparse results to participate in RRF. Defaults to 0.0 (no filter).
+            dense_overfetch (int, optional): Multiplier applied to retrieval_k before the dense availability filter, so hiding documents does not shrink the result set. Defaults to 3.
             final_k (int, optional): Max documents passed to the LLM after RRF fusion. Defaults to 5.
             langfuse_client (Optional[Langfuse], optional): Langfuse client for remote prompt management. Falls back to hardcoded prompts on error or when None.
             router_model (Optional[BaseChatModel], optional): Chat model for the router and casual response nodes. Defaults to chat_model if None.
@@ -379,6 +384,7 @@ class RAGAssistant:
         self.retrieval_k = retrieval_k
         self.bm25_candidate_multiplier = bm25_candidate_multiplier
         self.bm25_min_score = bm25_min_score
+        self.dense_overfetch = dense_overfetch
         self.final_k = final_k
         self.langfuse_client = langfuse_client
         self.router_prompt_name = router_prompt_name
@@ -394,7 +400,7 @@ class RAGAssistant:
         Create the assistant's state graph.
 
         Graph topology (Adaptive RAG):
-            load_memories → route_query
+            load_memories → prune_context → route_query
               → [CASUAL]     → respond_casual → END
               → [SUFFICIENT] → generate → END
               → [RETRIEVE]   → dense_retrieve ─┐
@@ -553,12 +559,29 @@ class RAGAssistant:
             return {"messages": [response]}
 
         async def dense_retrieve(state: RAGAssistant.State):
-            """Run dense (vector) search and store scored results in state."""
+            """Run dense (vector) search and store scored results in state.
+
+            Unlike the sparse path, the vector search cannot join
+            document_sources, so hidden documents are removed afterwards. It
+            over-fetches to compensate: filtering k rows would otherwise return
+            fewer than k whenever any hidden document ranked well.
+            """
             query = state["retrieval_query"]
             results = await self.vector_store.asimilarity_search_with_relevance_scores(
-                query, k=self.retrieval_k, score_threshold=self.score_threshold
+                query,
+                k=self.retrieval_k * self.dense_overfetch,
+                score_threshold=self.score_threshold,
             )
-            return {"_dense_results": results}
+            hidden = await self._unavailable_keys(doc.metadata for doc, _ in results)
+            # Filter in place: RRF consumes rank position, so the surviving
+            # documents have to keep their relative order. Returning fewer than
+            # retrieval_k is correct when the available pool is exhausted.
+            visible = [
+                (doc, score)
+                for doc, score in results
+                if self._is_visible(doc.metadata, hidden)
+            ]
+            return {"_dense_results": visible[: self.retrieval_k]}
 
         async def sparse_retrieve(state: RAGAssistant.State):
             """Run sparse (BM25) search, apply min-score filter, store in state."""
@@ -595,7 +618,7 @@ class RAGAssistant:
 
             # Merge into the existing active context pool.
             # Upsert by doc_id (re-retrieval refreshes turn + score).
-            existing: list[ContextDoc] = state.get("active_context") or []
+            existing: list[ContextDoc] = list(state.get("active_context") or [])
             by_id: dict[str, ContextDoc] = {}
             no_id: list[ContextDoc] = []
             for cd in existing:
@@ -618,6 +641,29 @@ class RAGAssistant:
                 "_retrieval_turn": 1,
                 "_dense_results": [],
                 "_sparse_results": [],
+            }
+
+        async def prune_context(state: RAGAssistant.State):
+            """Drop hidden (disabled) documents from the checkpointed pool,
+            once per turn.
+
+            Runs between load_memories and route_query so every downstream
+            consumer reads an already-clean pool. The retrieval nodes still
+            filter their own *fresh* results (a vector search or a BM25 query
+            can return a hidden chunk); this node only owns the pool.
+            """
+            active_context: list[ContextDoc] = state.get("active_context") or []
+            if not active_context:
+                return {}
+
+            hidden = await self._unavailable_keys(cd.metadata for cd in active_context)
+            if not hidden:
+                return {}
+
+            return {
+                "active_context": [
+                    cd for cd in active_context if self._is_visible(cd.metadata, hidden)
+                ]
             }
 
         async def generate(state: RAGAssistant.State, config: RunnableConfig):
@@ -720,10 +766,12 @@ class RAGAssistant:
         graph_builder.add_node(dense_retrieve)
         graph_builder.add_node(sparse_retrieve)
         graph_builder.add_node(rank_filter)
+        graph_builder.add_node(prune_context)
         graph_builder.add_node(generate)
 
         graph_builder.set_entry_point("load_memories")
-        graph_builder.add_edge("load_memories", "route_query")
+        graph_builder.add_edge("load_memories", "prune_context")
+        graph_builder.add_edge("prune_context", "route_query")
         graph_builder.add_conditional_edges("route_query", route_decision_edges)
         graph_builder.add_edge("respond_casual", END)
         graph_builder.add_edge("dense_retrieve", "rank_filter")
@@ -795,8 +843,11 @@ class RAGAssistant:
             JOIN document_sources ds ON ds.id = dc.document_source_id
                 AND (ds.pgvector_table_name = :table_name OR ds.pgvector_table_name IS NULL)
             WHERE
-                dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
-                OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+                ds.available
+                AND (
+                    dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+                    OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+                )
             LIMIT :candidates
         """)
 
@@ -836,6 +887,55 @@ class RAGAssistant:
             )
             for row, score in scored[:k]
         ]
+
+    async def _unavailable_keys(self, metadatas) -> set[tuple[str, str]]:
+        """Return the ``(source_type, documentId)`` pairs that are hidden.
+
+        Content deactivated in the CMS keeps its chunks and vectors, so every
+        read path has to exclude it explicitly. Keying on the CMS document id
+        rather than the chunk id is what lets one helper serve them all.
+
+        Fails open. A database error here would otherwise blank out the
+        assistant's whole context.
+        """
+        keys = {
+            (m.get("source_type"), m.get("documentId"))
+            for m in metadatas
+            if m and m.get("documentId")
+        }
+        if not keys:
+            return set()
+
+        try:
+            async with self.db_session_factory() as session:
+                result = await session.execute(
+                    text("""
+                        SELECT source_type, source_id
+                        FROM document_sources
+                        WHERE NOT available
+                          AND source_id = ANY(:source_ids)
+                    """),
+                    {"source_ids": [doc_id for _, doc_id in keys]},
+                )
+                hidden = {(row.source_type, row.source_id) for row in result.fetchall()}
+        except Exception:
+            logger.exception("Availability check failed, keeping retrieved documents")
+            return set()
+
+        # Match on the pair so a document id reused across source types cannot
+        # hide an unrelated document.
+        return {k for k in keys if k in hidden}
+
+    @staticmethod
+    def _is_visible(metadata: dict, hidden_keys: set[tuple[str, str]]) -> bool:
+        """True when this chunk's document is not hidden.
+
+        Chunks with no ``documentId`` (older rows, hand-seeded fixtures) are kept.
+        """
+        doc_id = (metadata or {}).get("documentId")
+        if not doc_id:
+            return True
+        return ((metadata or {}).get("source_type"), doc_id) not in hidden_keys
 
     @staticmethod
     def _rrf_fusion(
@@ -953,11 +1053,21 @@ class RAGAssistant:
         """
         sources_index = await self.get_sources_index(config)
         if message_id is not None:
-            return sources_index.get(message_id, [])
-        result: list[dict] = []
-        for meta_list in sources_index.values():
-            result.extend(meta_list)
-        return result
+            metadata_list = list(sources_index.get(message_id, []))
+        else:
+            metadata_list = []
+            for meta_list in sources_index.values():
+                metadata_list.extend(meta_list)
+
+        # sources_index is checkpointed per AI message and never rewritten, so
+        # answers given before a document was hidden would keep offering links
+        # to it every time the conversation is reopened. Filter on read.
+        if not metadata_list:
+            return metadata_list
+        hidden = await self._unavailable_keys(metadata_list)
+        if not hidden:
+            return metadata_list
+        return [m for m in metadata_list if self._is_visible(m, hidden)]
 
     async def get_last_message(self, config: RunnableConfig) -> AIMessage:
         """

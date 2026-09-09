@@ -31,16 +31,34 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _operation_from_event(event: str) -> Optional[str]:
-    """Map a CMS event name to an indexing operation."""
+def _operation_from_event(event: str, available: bool = True) -> Optional[str]:
+    """Map a CMS event name and the entry's availability to an operation.
+
+    ``entry.update`` carrying ``available: false`` deactivates ``content`` entry.
+    Availability therefore has to be part of the mapping, not just the event name.
+
+    ``entry.delete`` ignores availability: the entry is gone from the CMS, so the
+    embeddings are deleted as well.
+    """
+    if event == "entry.delete":
+        return "delete"
+    if not available and event in ("entry.create", "entry.update", "entry.publish"):
+        return "disable"
     mapping = {
         "entry.create": "index",
         "entry.update": "reindex",
         "entry.publish": "reindex",
         "entry.unpublish": "delete",
-        "entry.delete": "delete",
     }
     return mapping.get(event)
+
+
+def _entry_is_available(entry: dict) -> bool:
+    """Read the CMS availability flag from a webhook entry payload.
+
+    Only an explicit ``False`` hides content.
+    """
+    return entry.get("available", True) is not False
 
 
 # ---------------------------------------------------------------------------
@@ -69,14 +87,17 @@ async def cms_webhook(
     Supported events:
     - entry.create / entry.update / entry.publish → index / reindex
     - entry.unpublish / entry.delete              → delete
+    - any of the above carrying ``available: false`` (except entry.delete)
+      → disable, which hides the document without dropping its embeddings
     """
 
-    operation = _operation_from_event(payload.event)
+    entry = payload.entry or {}
+
+    operation = _operation_from_event(payload.event, _entry_is_available(entry))
     if operation is None:
         logger.debug("Webhook event '%s' not handled — skipping", payload.event)
         return {"queued": False, "reason": f"event '{payload.event}' not handled"}
 
-    entry = payload.entry or {}
     source_id = str(entry.get("documentId") or entry.get("id") or "")
     if not source_id:
         raise HTTPException(
@@ -142,6 +163,15 @@ async def enqueue_document(
         priority=body.priority,
         skip_cooldown=True,
     )
+    if job is None:
+        # skip_cooldown rules out the cooldown path, so the only way to get here
+        # is a `disable` for a document that is not indexed and available.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Nothing to {body.operation} for {body.source_type}/{body.source_id}"
+            ),
+        )
     logger.info(
         "Manual enqueue: %s job for %s/%s [job_id=%s]",
         body.operation,

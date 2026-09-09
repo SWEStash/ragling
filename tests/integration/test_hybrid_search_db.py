@@ -821,3 +821,70 @@ class TestMetadataTsvSchema:
                 )
             )
             assert idx.scalar_one_or_none() == "ix_document_sources_metadata_tsv"
+
+
+# ---------------------------------------------------------------------------
+# Availability filtering (CMS `available`) against the real database
+# ---------------------------------------------------------------------------
+
+
+async def _set_available(engine, doc_source_id, value):
+    factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    async with factory() as session:
+        async with session.begin():
+            await session.execute(
+                text(
+                    "UPDATE document_sources SET available = :v WHERE id = :id"
+                ),
+                {"v": value, "id": doc_source_id},
+            )
+
+
+class TestBM25AvailabilityFilter:
+    async def test_pending_status_source_is_still_returned(
+        self, bm25_assistant, hybrid_seeded
+    ):
+        """The predicate is `ds.available`, deliberately not `status = 'indexed'`.
+
+        This fixture creates its DocumentSource without a status, so the column
+        defaults to 'pending' — a status-based filter would return nothing here
+        and silently hide legitimately indexed content whose pipeline state is
+        anything other than 'indexed'.
+        """
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        assert len(results) > 0
+
+    async def test_disabled_source_is_excluded_via_content_branch(
+        self, bm25_assistant, hybrid_seeded
+    ):
+        """The parenthesization guard.
+
+        This fixture leaves metadata_tsv NULL, so the query can only match
+        through content_tsv. If the availability predicate were appended to the
+        unparenthesized OR it would bind to the metadata branch only, and these
+        rows would still come back.
+        """
+        engine = hybrid_seeded["pg_async_engine"]
+        doc_source_id = hybrid_seeded["doc_source_id"]
+
+        before = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        assert len(before) > 0
+
+        await _set_available(engine, doc_source_id, False)
+        try:
+            after = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+            assert after == []
+        finally:
+            await _set_available(engine, doc_source_id, True)
+
+    async def test_reenabled_source_is_returned_again(
+        self, bm25_assistant, hybrid_seeded
+    ):
+        engine = hybrid_seeded["pg_async_engine"]
+        doc_source_id = hybrid_seeded["doc_source_id"]
+
+        await _set_available(engine, doc_source_id, False)
+        assert await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5) == []
+
+        await _set_available(engine, doc_source_id, True)
+        assert len(await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)) > 0

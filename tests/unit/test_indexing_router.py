@@ -45,6 +45,60 @@ class TestOperationFromEvent:
 
         assert _operation_from_event(event) == expected
 
+    @pytest.mark.parametrize(
+        "event,expected",
+        [
+            # Deactivation arrives as an ordinary update/create because
+            # content has drafts disabled.
+            ("entry.create", "disable"),
+            ("entry.update", "disable"),
+            ("entry.publish", "disable"),
+            # The entry is gone from the CMS — hiding it is not enough.
+            ("entry.delete", "delete"),
+            ("entry.unpublish", "delete"),
+            # Unhandled events stay unhandled regardless of availability.
+            ("entry.draft", None),
+            ("", None),
+            ("entry.CREATE", None),
+            ("unknown.event", None),
+        ],
+    )
+    def test_operation_from_event_when_unavailable(self, event, expected):
+        from rag_api.routers.indexing import _operation_from_event
+
+        assert _operation_from_event(event, available=False) == expected
+
+    def test_operation_from_event_defaults_to_available(self):
+        """The legacy one-argument call must keep its original mapping."""
+        from rag_api.routers.indexing import _operation_from_event
+
+        assert _operation_from_event("entry.update") == "reindex"
+        assert _operation_from_event("entry.create") == "index"
+
+
+class TestEntryIsAvailable:
+    """Only an explicit False may hide content.
+
+    The failure mode of the opposite default is that a malformed or partial
+    payload disables the whole corpus, so each shape is pinned.
+    """
+
+    @pytest.mark.parametrize(
+        "entry,expected",
+        [
+            ({}, True),
+            ({"available": True}, True),
+            ({"available": None}, True),
+            ({"available": "false"}, True),  # string, not the boolean
+            ({"available": 0}, True),  # falsy but not False
+            ({"available": False}, False),
+        ],
+    )
+    def test_entry_is_available(self, entry, expected):
+        from rag_api.routers.indexing import _entry_is_available
+
+        assert _entry_is_available(entry) is expected
+
 
 # ---------------------------------------------------------------------------
 # Webhook helper
@@ -95,6 +149,86 @@ class TestWebhookPayloadParsing:
         result = await cms_webhook(payload, svc=svc, _=None)
         assert result["queued"] is True
         svc.enqueue_document.assert_called_once()
+
+    async def test_unavailable_update_enqueues_disable(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        payload = _make_payload(
+            event="entry.update",
+            entry={"documentId": "doc-001", "available": False},
+        )
+        result = await cms_webhook(payload, svc=svc, _=None)
+        assert svc.enqueue_document.call_args.kwargs["operation"] == "disable"
+        assert result["operation"] == "disable"
+
+    async def test_unavailable_create_enqueues_disable(self):
+        """A create for an already-indexed documentId must still hide it.
+
+        Webhook redelivery, a CMS restore and a content re-import can all replay
+        a create for content that already has a DocumentSource row.
+        """
+        from rag_api.routers.indexing import cms_webhook
+
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        payload = _make_payload(
+            event="entry.create",
+            entry={"documentId": "doc-001", "available": False},
+        )
+        await cms_webhook(payload, svc=svc, _=None)
+        assert svc.enqueue_document.call_args.kwargs["operation"] == "disable"
+
+    async def test_available_update_still_enqueues_reindex(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        payload = _make_payload(
+            event="entry.update",
+            entry={"documentId": "doc-001", "available": True},
+        )
+        await cms_webhook(payload, svc=svc, _=None)
+        assert svc.enqueue_document.call_args.kwargs["operation"] == "reindex"
+
+    async def test_missing_disponible_treated_as_available(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        payload = _make_payload(event="entry.update", entry={"documentId": "doc-001"})
+        await cms_webhook(payload, svc=svc, _=None)
+        assert svc.enqueue_document.call_args.kwargs["operation"] == "reindex"
+
+    async def test_delete_ignores_disponible(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        mock_job = MagicMock()
+        mock_job.id = uuid4()
+        svc = _make_svc(job=mock_job)
+        payload = _make_payload(
+            event="entry.delete",
+            entry={"documentId": "doc-001", "available": False},
+        )
+        await cms_webhook(payload, svc=svc, _=None)
+        assert svc.enqueue_document.call_args.kwargs["operation"] == "delete"
+
+    async def test_unsupported_content_type_skipped_even_when_unavailable(self):
+        from rag_api.routers.indexing import cms_webhook
+
+        payload = _make_payload(
+            model="publicacion",
+            entry={"documentId": "doc-001", "available": False},
+        )
+        svc = _make_svc()
+        result = await cms_webhook(payload, svc=svc, _=None)
+        assert result["queued"] is False
+        svc.enqueue_document.assert_not_called()
 
     async def test_unsupported_content_type_skipped(self):
         from rag_api.routers.indexing import cms_webhook
