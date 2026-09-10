@@ -38,7 +38,10 @@ from rag_api.config import Settings
 from rag_api.models.db import (
     DocumentChunk,
     DocumentSource,
+    DocumentSourceStatus,
     EmbeddingModel,
+    IndexingJobStatus,
+    IndexingOperation,
     IndexingQueue,
 )
 from rag_api.services.ai import generate_summary, generate_summary_with_language
@@ -101,10 +104,10 @@ _SUPPORTED_CONTENT_LANGS = {"es", "en"}
 # hiding outranks (re)indexing: acting on stale intent would leave content the
 # CMS has withdrawn either retrievable or orphaned.
 _OPERATION_PRECEDENCE = {
-    "index": 1,
-    "reindex": 1,
-    "disable": 2,
-    "delete": 3,
+    IndexingOperation.INDEX: 1,
+    IndexingOperation.REINDEX: 1,
+    IndexingOperation.DISABLE: 2,
+    IndexingOperation.DELETE: 3,
 }
 
 # Summary prefix injected into each chunk's page_content during indexing.
@@ -880,7 +883,7 @@ class IndexingService:
         source_type: str,
         source_id: str,
         language: Optional[str] = None,
-        operation: str = "index",
+        operation: str = IndexingOperation.INDEX,
         priority: int = 0,
         skip_cooldown: bool = False,
     ) -> Optional[IndexingQueue]:
@@ -903,7 +906,9 @@ class IndexingService:
                 IndexingQueue.source_type == source_type,
                 IndexingQueue.source_id == source_id,
                 IndexingQueue.language == language,
-                IndexingQueue.status.in_(["pending", "processing"]),
+                IndexingQueue.status.in_(
+                    [IndexingJobStatus.PENDING, IndexingJobStatus.PROCESSING]
+                ),
             )
         )
         existing_job = existing.scalars().first()
@@ -911,7 +916,10 @@ class IndexingService:
             incoming_rank = _OPERATION_PRECEDENCE.get(operation, 0)
             existing_rank = _OPERATION_PRECEDENCE.get(existing_job.operation, 0)
 
-            if existing_job.status == "processing" and incoming_rank > existing_rank:
+            if (
+                existing_job.status == IndexingJobStatus.PROCESSING
+                and incoming_rank > existing_rank
+            ):
                 # The running job already read its input (e.g. _handle_index has
                 # refetched the entry from CMS), so upgrading its row would
                 # change nothing. Let a second job follow it instead.
@@ -974,7 +982,9 @@ class IndexingService:
         # already-unavailable one would only be rewritten to the same value. The
         # second case is also a brake, a disable that created a job every time
         # could be re-triggered indefinitely, and disable bypasses the cooldown.
-        if operation == "disable" and not any(ds.available for ds in doc_sources):
+        if operation == IndexingOperation.DISABLE and not any(
+            ds.available for ds in doc_sources
+        ):
             logger.debug(
                 "Skipping disable enqueue for %s/%s — nothing indexed and available",
                 source_type,
@@ -994,10 +1004,10 @@ class IndexingService:
         # would stay hidden until someone edited it again.
         if (
             not skip_cooldown
-            and operation not in ("delete", "disable")
+            and operation not in (IndexingOperation.DELETE, IndexingOperation.DISABLE)
             and doc_sources
             and all(
-                ds.status == "indexed"
+                ds.status == DocumentSourceStatus.INDEXED
                 and ds.available
                 and ds.last_indexed_at is not None
                 for ds in doc_sources
@@ -1041,7 +1051,7 @@ class IndexingService:
         result = await self.db.execute(
             select(IndexingQueue)
             .where(
-                IndexingQueue.status == "pending",
+                IndexingQueue.status == IndexingJobStatus.PENDING,
                 IndexingQueue.scheduled_at <= func.now(),
             )
             .order_by(IndexingQueue.priority.desc(), IndexingQueue.scheduled_at.asc())
@@ -1052,7 +1062,7 @@ class IndexingService:
         if job is None:
             return None
 
-        job.status = "processing"
+        job.status = IndexingJobStatus.PROCESSING
         job.started_at = datetime.now(timezone.utc)
         job.attempts += 1
         await self.db.commit()
@@ -1065,16 +1075,16 @@ class IndexingService:
     async def process_job(self, job: IndexingQueue) -> None:
         """Dispatch to the appropriate handler and update job status."""
         try:
-            if job.operation == "delete":
+            if job.operation == IndexingOperation.DELETE:
                 await self._handle_delete(job)
-            elif job.operation == "disable":
+            elif job.operation == IndexingOperation.DISABLE:
                 await self._handle_disable(job)
-            elif job.operation in ("index", "reindex"):
+            elif job.operation in (IndexingOperation.INDEX, IndexingOperation.REINDEX):
                 await self._handle_index(job)
             else:
                 raise ValueError(f"Unknown indexing operation {job.operation!r}")
 
-            job.status = "completed"
+            job.status = IndexingJobStatus.COMPLETED
             job.completed_at = datetime.now(timezone.utc)
             job.error_message = None
             logger.info(
@@ -1099,10 +1109,10 @@ class IndexingService:
             job = await self.db.get(IndexingQueue, job_id)
             job.error_message = err_msg
             if job.attempts >= job.max_attempts:
-                job.status = "failed"
+                job.status = IndexingJobStatus.FAILED
             else:
                 # Exponential backoff: 5, 25, 125 minutes
-                job.status = "pending"
+                job.status = IndexingJobStatus.PENDING
                 job.scheduled_at = datetime.now(timezone.utc) + timedelta(
                     minutes=5**job.attempts
                 )
@@ -1243,7 +1253,7 @@ class IndexingService:
         if (
             doc_source is not None
             and doc_source.content_hash == content_hash
-            and doc_source.status == "indexed"
+            and doc_source.status == DocumentSourceStatus.INDEXED
             and doc_source.available
             and (
                 active_model is None or doc_source.embedding_model_id == active_model.id
@@ -1435,7 +1445,7 @@ class IndexingService:
         doc_source.content_hash = content_hash
         doc_source.char_count = len(combined_text)
         doc_source.chunk_count = len(texts)
-        doc_source.status = "indexed"
+        doc_source.status = DocumentSourceStatus.INDEXED
         # Reaching step 12 means CMS reported the entry as available (the
         # guard at step 1 diverts it otherwise), so this also completes a
         # re-enable.
@@ -1544,7 +1554,7 @@ class IndexingService:
         for doc_source in doc_sources:
             # An archived source has already had its chunks deleted; marking it
             # unavailable would claim chunks are being retained when none exist.
-            if doc_source.status == "archived":
+            if doc_source.status == DocumentSourceStatus.ARCHIVED:
                 continue
             doc_source.available = False
             disabled += 1
@@ -1587,7 +1597,7 @@ class IndexingService:
             job.source_id,
             deleted_count,
         )
-        doc_source.status = "archived"
+        doc_source.status = DocumentSourceStatus.ARCHIVED
         doc_source.chunk_count = 0
         # Clear the hash so the skip-unchanged branch in _handle_index can never
         # short-circuit a re-index of a source whose chunks are already gone.

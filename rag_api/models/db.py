@@ -1,4 +1,5 @@
 from datetime import datetime
+from enum import StrEnum
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -18,6 +19,41 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# ---------------------------------------------------------------------------
+# Column vocabularies
+# ---------------------------------------------------------------------------
+# The columns stay VARCHAR(20) with no CHECK constraint, so Postgres returns plain
+# `str`.
+
+
+class IndexingJobStatus(StrEnum):
+    """Lifecycle of an ``indexing_queue`` row."""
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class IndexingOperation(StrEnum):
+    """What an ``indexing_queue`` job asks the worker to do."""
+
+    INDEX = "index"
+    REINDEX = "reindex"
+    DISABLE = "disable"
+    DELETE = "delete"
+
+
+class DocumentSourceStatus(StrEnum):
+    """Pipeline state of a ``document_sources`` row."""
+
+    PENDING = "pending"
+    INDEXED = "indexed"
+    STALE = "stale"
+    ARCHIVED = "archived"
+    ERROR = "error"
 
 
 class Base(DeclarativeBase):
@@ -196,9 +232,9 @@ class DocumentSource(Base):
     title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Drives to_tsvector() config in document_chunks; None when CMS has no localization
     language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
-    # pending | indexed | stale | archived | error
+    # Values: DocumentSourceStatus
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default="pending"
+        String(20), nullable=False, server_default=DocumentSourceStatus.PENDING.value
     )
     # Mirrors the CMS `available` flag. False hides the source from every
     # retrieval path while keeping its chunks and vectors intact, so re-enabling
@@ -293,7 +329,7 @@ class IndexingQueue(Base):
             "ix_indexing_queue_pending",
             "priority",
             "scheduled_at",
-            postgresql_where=text("status = 'pending'"),
+            postgresql_where=text(f"status = '{IndexingJobStatus.PENDING.value}'"),
         ),
         # Deduplication check before enqueuing
         Index("ix_indexing_queue_source", "source_type", "source_id", "language"),
@@ -310,13 +346,13 @@ class IndexingQueue(Base):
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
     language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
-    # index | reindex | delete
+    # Values: IndexingOperation
     operation: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default="index"
+        String(20), nullable=False, server_default=IndexingOperation.INDEX.value
     )
-    # pending | processing | completed | failed | cancelled
+    # Values: IndexingJobStatus
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, server_default="pending"
+        String(20), nullable=False, server_default=IndexingJobStatus.PENDING.value
     )
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)

@@ -14,7 +14,7 @@ from rag_api.dependencies import (
     require_api_key,
     require_cms_signature,
 )
-from rag_api.models.db import IndexingQueue
+from rag_api.models.db import IndexingJobStatus, IndexingOperation, IndexingQueue
 from rag_api.models.indexing import (
     EnqueueRequest,
     IndexingQueueItem,
@@ -41,14 +41,14 @@ def _operation_from_event(event: str, available: bool = True) -> Optional[str]:
     embeddings are deleted as well.
     """
     if event == "entry.delete":
-        return "delete"
+        return IndexingOperation.DELETE
     if not available and event in ("entry.create", "entry.update", "entry.publish"):
-        return "disable"
+        return IndexingOperation.DISABLE
     mapping = {
-        "entry.create": "index",
-        "entry.update": "reindex",
-        "entry.publish": "reindex",
-        "entry.unpublish": "delete",
+        "entry.create": IndexingOperation.INDEX,
+        "entry.update": IndexingOperation.REINDEX,
+        "entry.publish": IndexingOperation.REINDEX,
+        "entry.unpublish": IndexingOperation.DELETE,
     }
     return mapping.get(event)
 
@@ -224,14 +224,14 @@ async def retry_job(
     job = await db.get(IndexingQueue, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
-    if job.status not in ("failed", "cancelled"):
+    if job.status not in (IndexingJobStatus.FAILED, IndexingJobStatus.CANCELLED):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Job is '{job.status}' — only failed or cancelled jobs can be retried",
         )
 
     old_status = job.status
-    job.status = "pending"
+    job.status = IndexingJobStatus.PENDING
     job.attempts = 0
     job.error_message = None
     job.scheduled_at = datetime.now(timezone.utc)

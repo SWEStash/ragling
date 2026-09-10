@@ -87,7 +87,11 @@ async def _fetch_cms_availability(settings) -> dict[str, bool]:
 
 async def _main(apply: bool, fix_reenable: bool) -> None:
     from rag_api.config import Settings
-    from rag_api.models.db import DocumentSource
+    from rag_api.models.db import (
+        DocumentSource,
+        DocumentSourceStatus,
+        IndexingOperation,
+    )
     from rag_api.services.indexing import IndexingService
 
     settings = Settings()
@@ -110,7 +114,7 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                             select(DocumentSource).where(
                                 DocumentSource.source_type == _SOURCE_TYPE,
                                 DocumentSource.pgvector_table_name == collection,
-                                DocumentSource.status != "archived",
+                                DocumentSource.status != DocumentSourceStatus.ARCHIVED,
                             )
                         )
                     )
@@ -159,7 +163,7 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                     source_type=row.source_type,
                     source_id=row.source_id,
                     language=row.language,
-                    operation="disable",
+                    operation=IndexingOperation.DISABLE,
                     skip_cooldown=True,
                 )
                 if job is not None:
@@ -172,7 +176,7 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                         source_type=row.source_type,
                         source_id=row.source_id,
                         language=row.language,
-                        operation="reindex",
+                        operation=IndexingOperation.REINDEX,
                         skip_cooldown=True,
                     )
                     if job is not None:

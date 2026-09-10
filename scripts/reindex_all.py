@@ -42,7 +42,11 @@ logger = logging.getLogger(__name__)
 
 async def _main(source_type_filter: Optional[str], dry_run: bool) -> None:
     from rag_api.config import Settings
-    from rag_api.models.db import DocumentSource
+    from rag_api.models.db import (
+        DocumentSource,
+        DocumentSourceStatus,
+        IndexingOperation,
+    )
     from rag_api.services.indexing import IndexingService
 
     settings = Settings()
@@ -62,7 +66,7 @@ async def _main(source_type_filter: Optional[str], dry_run: bool) -> None:
                 DocumentSource.source_id,
                 DocumentSource.language,
             ).where(
-                DocumentSource.status == "indexed",
+                DocumentSource.status == DocumentSourceStatus.INDEXED,
                 DocumentSource.pgvector_table_name == production_collection,
             )
             if source_type_filter:
@@ -87,7 +91,8 @@ async def _main(source_type_filter: Optional[str], dry_run: bool) -> None:
         # Clear content_hash so _handle_index does not short-circuit.
         async with session.begin():
             where_clause = (
-                "WHERE status = 'indexed' AND pgvector_table_name = :collection"
+                f"WHERE status = '{DocumentSourceStatus.INDEXED.value}' "
+                "AND pgvector_table_name = :collection"
             )
             params: dict = {"collection": production_collection}
             if source_type_filter:
@@ -109,7 +114,7 @@ async def _main(source_type_filter: Optional[str], dry_run: bool) -> None:
                 source_type=r.source_type,
                 source_id=r.source_id,
                 language=r.language,
-                operation="index",
+                operation=IndexingOperation.INDEX,
                 skip_cooldown=True,
             )
             if job is not None:
