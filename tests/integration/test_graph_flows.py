@@ -354,6 +354,7 @@ class TestGraphRouting:
         assert "rank_filter" in node_names
         assert "prune_context" in node_names
         assert "generate" in node_names
+        assert "respond_blocked" in node_names
 
 
 # ---------------------------------------------------------------------------

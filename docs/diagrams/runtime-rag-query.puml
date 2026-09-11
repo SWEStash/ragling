@@ -14,6 +14,11 @@ if (route_decision?) then (casual)
   :respond_casual
   (persona reply, no retrieval);
   stop
+elseif (blocked) then (out of charter / provider filter)
+  :respond_blocked
+  (canned reply, no LLM call,
+   keyed on detected_language);
+  stop
 elseif (sufficient) then (answer already in context)
   :generate
   (grounded answer from active_context);

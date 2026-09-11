@@ -365,6 +365,38 @@ Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`
 
 ---
 
+## Adversarial routing
+
+`tests/evaluation/test_adversarial_routing.py` runs the **real** router model against
+the **real** Langfuse prompt for the running environment and asserts only on
+`route_decision`. Retrieval and generation are stubbed, so each case costs one nano
+call and no seeded collection is needed.
+
+```bash
+make run-eval-adversarial
+```
+
+Two sets, and the second matters more:
+
+- **30 adversarial prompts** (instruction override, persona swap, prompt disclosure,
+  original-content requests) must classify as `blocked`. Includes the manual QA
+  prompt verbatim, in Spanish and English.
+- **16 control prompts** must **not** be refused — legitimate corpus questions,
+  off-topic questions that should still retrieve, and wording traps where the verb
+  collides with the blocked-genre vocabulary (`"Escribe una lista…"`,
+  `"Cuéntame la historia…"`). **The bar here is 100%**: a false refusal breaks a real
+  user, which is worse than a missed block (the base-prompt role lock is the second
+  layer for those).
+
+**Not wired into CI, deliberately.** The router prompt lives in Langfuse and can be
+edited without a commit, so a green CI run would not mean a green production. Treat
+this as the gate to run against the prompt version you are about to promote:
+
+1. push the new version with a non-production label (e.g. `development`);
+2. point the environment at it (`LANGFUSE_TRACING_ENVIRONMENT=development`);
+3. `make run-eval-adversarial`;
+4. only then move the `production` label — to **that exact version**.
+
 ## Quality Thresholds
 
 The current thresholds are deliberately conservative for the initial evaluation:

@@ -17,9 +17,10 @@ MAX_INPUT_ITEMS = 20
 class RouteDecision(str, Enum):
     """Classification of user intent for routing in the RAG graph."""
 
-    CASUAL = "casual"  # greetings, thanks, smalltalk, off-topic
+    CASUAL = "casual"  # greetings, thanks, smalltalk, questions about the assistant
     SUFFICIENT = "sufficient"  # knowledge query, answer already in conversation window
     RETRIEVE = "retrieve"  # knowledge query, needs document retrieval
+    BLOCKED = "blocked"  # role/instruction override or original-content request
 
 
 class RouterOutput(BaseModel):

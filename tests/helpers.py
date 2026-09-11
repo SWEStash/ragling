@@ -45,6 +45,24 @@ def _setup_casual_path(
     return casual_response
 
 
+def _setup_blocked_path(mock_router_model, detected_language="es"):
+    """Configure mocks for the refusal path (router -> respond_blocked -> END).
+
+    Deliberately configures no chat-model ainvoke: the refusal is canned, so any
+    LLM call from this path is a regression and the assert_not_called checks in
+    TestBlockedPath must catch it.
+    """
+    router_output = RouterOutput(
+        decision=RouteDecision.BLOCKED,
+        reasoning="out of charter",
+        detected_language=detected_language,
+    )
+    mock_router_model.with_structured_output.return_value.ainvoke = AsyncMock(
+        return_value=router_output
+    )
+    return router_output
+
+
 def _setup_sufficient_path(
     mock_router_model,
     mock_chat_model,

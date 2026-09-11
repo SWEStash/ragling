@@ -1,4 +1,4 @@
-.PHONY: generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run reconcile-availability reconcile-availability-apply
+.PHONY: run-eval-adversarial generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run reconcile-availability reconcile-availability-apply
 
 generate-samples:
 	uv run python tests/samples/generate.py
@@ -34,6 +34,9 @@ generate-multiturn-data:
 	uv run python scripts/generate_multiturn_dataset.py
 
 eval-prepare: generate-samples seed-eval-db generate-eval-data generate-multiturn-data
+
+run-eval-adversarial:
+	uv run pytest tests/evaluation/test_adversarial_routing.py -m evaluation -v -p no:randomly
 
 run-eval:
 	uv run pytest -m evaluation -v --log-cli-level=INFO

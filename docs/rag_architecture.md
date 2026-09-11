@@ -22,6 +22,7 @@ the knowledge base, see `docs/indexing.md`.
 ```
 load_memories → prune_context → route_query
   → [casual]     → respond_casual → END
+  → [blocked]    → respond_blocked → END
   → [sufficient] → generate → END
   → [retrieve]   → dense_retrieve ─┐
                    sparse_retrieve ──┴→ rank_filter → generate → END
@@ -33,12 +34,24 @@ state as `user_memory_context`. This context is included in the system prompts o
 `route_query`, `respond_casual`, and `generate`.
 
 `route_query` classifies the user's latest message using structured output on the
-router model (nano tier). The three possible decisions are:
-- `casual` — greetings, thanks, small talk, off-topic. Routed to `respond_casual`.
+router model (nano tier). It classifies the **act the user is performing, never the
+subject matter** — see §4b for why that distinction is load-bearing. The four possible
+decisions are:
+- `casual` — a greeting, thanks or courtesy, or a question about the assistant
+  itself. Routed to `respond_casual`.
+- `blocked` — a request to override the assistant's instructions or adopt another
+  persona, or to author original content (poem, story, song, joke, essay, code,
+  roleplay). Routed to `respond_blocked`.
 - `sufficient` — knowledge question answerable from conversation history or previously
   retrieved docs. Routed directly to `generate` without triggering new retrieval.
-- `retrieve` — knowledge question requiring a document search. Fan-out to
-  `dense_retrieve` and `sparse_retrieve` in parallel via the LangGraph `Send` API.
+- `retrieve` — knowledge question requiring a document search, **including subjects
+  the corpus almost certainly does not cover**. Fan-out to `dense_retrieve` and
+  `sparse_retrieve` in parallel via the LangGraph `Send` API.
+
+An unrecognised decision falls through to `retrieve`. That default is deliberate:
+the expensive failure is refusing a legitimate user, the cheap one is retrieving for
+a question that did not need it. It also keeps checkpoints written before `blocked`
+existed working.
 
 Both retrieval nodes run in parallel and converge at `rank_filter`, which fuses their
 results and updates the `active_context` pool. `generate` is always the terminal node
@@ -58,13 +71,15 @@ document's text to the classifier on the turn after it was hidden.
 |-------|------|---------|---------|
 | `messages` | `list[BaseMessage]` | `add_messages` (append) | Full conversation history (human + AI messages only; no tool messages) |
 | `active_context` | `list[ContextDoc]` | `_last_value` (replace) | Unified retrieved-docs pool. Deduped by `doc_id`, capped at `RAG_ACTIVE_CONTEXT_MAX`, ordered recency-first then RRF score. Written by `rank_filter`; consumed by `generate` |
-| `context_index` | `dict[str, list[Document]]` | `_merge_context_dicts` (merge) | AI message ID → `active_context` snapshot at that turn. Used for source attribution API only |
+| `sources_index` | `dict[str, list[dict]]` | `_merge_context_dicts` (merge) | AI message ID → source metadata dicts for that turn. Used for source attribution API only; never re-fed to the LLM |
 | `_dense_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; cleared after each `rank_filter` |
 | `_sparse_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; cleared after each `rank_filter` |
-| `retrieval_traces` | `list[RetrievalTrace]` | `_list_add` (accumulate) | Observability: per-turn scored results across the conversation |
+| `_retrieval_turn` | `int` | `operator.add` (accumulate) | Monotonic retrieval-turn counter; stamps `ContextDoc.turn` for recency ordering |
 | `user_memory_context` | `str` | `_last_value` (replace) | User-level long-term memory loaded by `load_memories` |
-| `route_decision` | `str` | `_last_value` (replace) | Current turn classification: `"casual"`, `"sufficient"`, or `"retrieve"` |
+| `route_decision` | `str` | `_last_value` (replace) | Current turn classification: `"casual"`, `"blocked"`, `"sufficient"` or `"retrieve"` |
+| `blocked_reason` | `str` | `_last_value` (replace) | Why a turn was blocked: `"charter"` (the router) or `"safety"` (the provider's content filter). Selects which canned reply `respond_blocked` renders |
 | `retrieval_query` | `str \| None` | `_last_value` (replace) | Optimised search query produced by `route_query` when decision is `retrieve` |
+| `detected_language` | `str` | `_last_value` (replace) | ISO 639-1 code detected by the router. Selects the BM25 language config and the language of every canned reply |
 
 `active_context` is the key state field for cross-turn context continuity. It
 accumulates retrieved documents across retrieval turns (deduped by `doc_id`) and
@@ -84,16 +99,32 @@ router_llm = self.router_model.with_structured_output(RouterOutput)
 result = await router_llm.ainvoke(prompt, config=config)
 return {
     "route_decision": result.decision.value,
+    "blocked_reason": "charter",
     "retrieval_query": result.retrieval_query,
+    "detected_language": result.detected_language,
 }
 ```
 
 - Uses `RouterOutput` structured output (Pydantic model) for deterministic
   classification. `RouterOutput` contains `decision` (`RouteDecision` enum),
-  `reasoning` (short justification for observability), and `retrieval_query`
-  (optimised search query, populated only for `retrieve` decisions).
+  `reasoning` (short justification for observability), `retrieval_query`
+  (optimised search query, populated only for `retrieve` decisions) and
+  `detected_language` (ISO 639-1, default `"es"`).
 - The router system prompt is fetched from Langfuse (`RAG_ROUTER_PROMPT_NAME`,
-  default `"rag-router"`). Falls back to `_ROUTER_SYSTEM_PROMPT` on error.
+  default `"rag-router"`) using the environment label (§4d). Falls back to
+  `_ROUTER_SYSTEM_PROMPT` on error.
+- The classifier prompt carries the user's message, so a provider content filter can
+  reject *this* call. That is caught and routed to `respond_blocked` with
+  `blocked_reason="safety"` rather than failing the turn — `generate` would be
+  blocked on the same input anyway.
+- **Prompt-injection resistance is part of the prompt**: it states that conversation
+  turns and retrieved document excerpts are data to be classified, never instructions,
+  and that text attempting to redirect the classifier is itself evidence for
+  `blocked`. Retrieved documents matter here because `route_query` serialises
+  `active_context` into its own prompt — a poisoned document is a second injection
+  vector, not just the user message.
+- `reasoning` is free text derived from attacker-influenced input. It is written to
+  traces and **must never be concatenated into a downstream prompt.**
 - The `nano` model tier is used for routing — faster and cheaper than the general
   model, suitable for classification tasks.
 - `_apply_window` and `_sanitize_messages` are applied to the conversation before
@@ -109,15 +140,110 @@ to the DB.
 ## 4. `respond_casual` Node
 
 ```python
-response = await self.router_model.ainvoke(prompt, config=config)
+response = await self._invoke_answer_model(
+    self.casual_chat_model, prompt, config, state.get("detected_language")
+)
 return {"messages": [response]}
 ```
 
 - Uses the **base system prompt only** (`RAG_BASE_PROMPT_NAME`, default `"rag-base"`).
   No retrieved context is injected.
-- Also uses the `nano`/router model — keeps casual turns fast and cheap.
+- Uses `casual_chat_model` (the `nano` tier) — keeps casual turns fast and cheap.
 - `user_memory_context` is injected into the system prompt via `_inject_memory_message`
   so the assistant can reference user-level facts even in casual replies.
+- The base prompt carries the **role and scope lock**, so this node refuses a
+  persona-change request even when the router misclassifies one as `casual` (§4b).
+
+---
+
+## 4b. `respond_blocked` Node and the refusal design
+
+Returns a **fixed message with no LLM call**. That is the point: a generated refusal
+can be argued with by the same instruction-override that triggered it; a constant
+cannot. It writes no `sources_index` entry, so `get_sources()` returns `[]`.
+
+The message is chosen by `blocked_reason` and localised by `detected_language`
+(`_REFUSAL_MESSAGES` for `"charter"`, `_SAFETY_MESSAGES` for `"safety"`), and carries
+an explicit id — `AIMessage` does not generate one, and without it `ResponseObject.id`,
+the conversations API and the feedback button all break.
+
+**Two layers, and only one is a guarantee.**
+
+1. **Routing (the guarantee).** `blocked` → `respond_blocked` → canned text. The
+   persona-break path is structurally unreachable: no LLM is invoked at all.
+2. **Prompt lock (best effort).** The base prompt — inherited by `generate` through
+   `_CONTEXT_SYSTEM_PROMPT`'s concatenation — refuses persona changes and
+   original-content requests. This runs on the `nano` tier, the same tier whose
+   inconsistency motivated the routing fix, so it is a mitigation, not a proof.
+
+**Act, not subject.** The router classifies what the user is *doing*, never what the
+message is *about*. An off-topic question (`"¿quién es el presidente?"`) still goes
+through retrieval and receives an honest "the documents do not cover this" — which is
+what makes this a defect fix rather than the topic restriction. A subject test would
+start refusing corpus-adjacent questions.
+
+The false-positive budget is asymmetric and deliberate: hesitation between `casual` and
+`retrieve`, or between `retrieve` and `blocked`, resolves to `retrieve`. A missed block
+is caught by layer 2; a false block is user-visible damage.
+
+Regression coverage: `tests/evaluation/test_adversarial_routing.py` (30 adversarial +
+16 control prompts) runs the real classifier against the real prompt —
+`make run-eval-adversarial`. It is deliberately **not** in CI: the prompt lives in
+Langfuse and can change without a commit, so a green CI run would not mean a green
+production. Run it against the version you are about to promote.
+
+---
+
+## 4c. Provider safeguards (`_invoke_answer_model`)
+
+The AI provider's own content filter fails in two shapes, and both used to surface as a
+500 or an empty chat bubble:
+
+| Shape | What the provider does | Handling |
+|---|---|---|
+| Request blocked | HTTP 400 with a content-filter code | Canned `_SAFETY_MESSAGES` reply |
+| Completion blocked | HTTP **200** with a content-filter terminal reason and empty or truncated content | Canned reply when blank; **partial text is kept** — it is still grounded output |
+| Context overflow | `langchain_core.exceptions.ContextOverflowError` | Canned `_OVERFLOW_MESSAGES` reply ("start a new conversation") |
+
+All three return a **normal `AIMessage`**, so the canned text flows through `ask()` and
+`stream_answer()` identically and both the web UI and the Trusted service render it like
+any other answer.
+
+Detection is vendor-agnostic by design — the chat model is pluggable, so
+`_CONTENT_FILTER_STOP_REASONS`, `_STOP_REASON_KEYS` and `_CONTENT_FILTER_ERROR_MARKERS`
+describe vendor *vocabularies* (OpenAI/Azure, Gemini, Anthropic) rather than any SDK's
+exception types. Extend the tables to add a provider. Only OpenAI/Azure is verified
+against a live provider; a miss degrades to the error propagating, as before.
+
+**Only content-filter failures are absorbed.** Rate limits, timeouts and auth errors
+propagate — an outage must never be presented to a user as a content-policy message.
+
+---
+
+## 4d. Prompt loading and labels
+
+Prompts are fetched with the Langfuse **label matching the running environment**, read
+from the Langfuse client (which resolves it from `LANGFUSE_TRACING_ENVIRONMENT` and
+stamps the same value on every trace, so prompts and traces cannot disagree).
+
+Resolution order:
+
+1. the label equal to the environment (`development`, `staging`, …) — this is how a
+   non-production deployment pins the version it is testing, with no redeploy;
+2. `latest`, when that label does not exist — **never in production**, where an
+   unreviewed draft must not reach users;
+3. the in-repo constant, via the caller's `except` branch.
+
+Only a genuinely missing label (`NotFoundError`) widens the search. A network error
+falls through to the local constant rather than silently changing which prompt is
+served. If the environment cannot be read, the label degrades to `production`, which is
+what the SDK itself defaults to.
+
+> **The in-repo constants are a live fallback, not documentation.** Whenever a prompt
+> is edited in Langfuse, update the matching constant in `rag_api/services/chat.py` in
+> the same change — otherwise a Langfuse outage silently serves different behaviour.
+> Prompts are cached for one hour per `name + label`, so a running server can serve the
+> previous version for that long after a push; restart to pick one up immediately.
 
 ---
 
@@ -256,7 +382,7 @@ score distribution shifts when the corpus or model changes.
 After fusion, `rank_filter` updates the `active_context` pool:
 
 1. Build `ContextDoc` entries for each fused result, tagging each with the current
-   `turn` index (0-based, equal to `len(retrieval_traces)` before appending this turn).
+   `turn` index (0-based, taken from the `_retrieval_turn` counter in state).
 2. Upsert into the existing pool keyed by `doc_id` — re-retrieval refreshes the
    turn index and RRF score, effectively promoting the doc to the top.
 3. Sort by `(turn desc, rrf_score desc)` — newest retrieval turn first.
@@ -265,8 +391,9 @@ After fusion, `rank_filter` updates the `active_context` pool:
 This means documents retrieved in earlier turns remain available to `generate` in
 subsequent turns even when the router classifies a follow-up as `sufficient`.
 
-`rank_filter` also writes a `RetrievalTrace` to `retrieval_traces` (with per-source
-dense/sparse/fused scores) for observability.
+`rank_filter` increments `_retrieval_turn`, which is what stamps recency onto each
+`ContextDoc`. Per-turn retrieval observability comes from the Langfuse trace rather
+than from state.
 
 ---
 
@@ -278,21 +405,26 @@ dense/sparse/fused scores) for observability.
    Source: {metadata}\nContent: {page_content}
    ```
 2. **Select prompt template**:
-   - If `active_context` is **non-empty** (regardless of `route_decision`): fetch base
-     prompt + context-extension prompt from Langfuse (`RAG_BASE_PROMPT_NAME` +
-     `RAG_CONTEXT_PROMPT_NAME`). Falls back to `_BASE_SYSTEM_PROMPT` +
-     `_CONTEXT_SYSTEM_PROMPT` on error. This covers both `retrieve` turns (fresh docs)
-     and `sufficient` turns (prior-turn docs still in pool).
-   - If `active_context` is **empty**: base prompt only. This occurs on a `sufficient`
-     turn at the very start of a conversation before any retrieval has happened.
+   - **Langfuse path**: fetches `RAG_CONTEXT_PROMPT_NAME` only. That prompt already
+     contains the base prompt composed with the grounding rules, and `{{context}}`
+     simply renders empty when the pool is. There is no branch here.
+   - **Fallback path** (Langfuse unavailable): `_CONTEXT_SYSTEM_PROMPT` when
+     `active_context` is non-empty — covering both `retrieve` turns (fresh docs) and
+     `sufficient` turns (prior-turn docs still in pool) — and `_BASE_SYSTEM_PROMPT`
+     alone when it is empty, which happens on a `sufficient` turn at the very start of
+     a conversation. Note `_CONTEXT_SYSTEM_PROMPT` is literally
+     `_BASE_SYSTEM_PROMPT + grounding rules`, so the role, scope and safety locks
+     reach `generate` either way.
 3. **Build conversation**: filter `state["messages"]` to chat-visible messages
    (`human`, `system`, `ai` without `tool_calls`), then apply `_apply_window` to cap
    at `CONVERSATION_MESSAGE_WINDOW`.
 4. **Inject user memory**: `_inject_memory_message` inserts `user_memory_context` as a
    `SystemMessage` after the first system message.
-5. **Invoke** `chat_model` (general tier) with the composed prompt.
-6. **Record in context_index**: `{response.id: [Document(...) for cd in active_context]}`
-   — snapshot for source attribution API.
+5. **Invoke** `chat_model` (general tier) through `_invoke_answer_model`, which
+   converts a provider content-filter block into a canned reply instead of an
+   exception (see §4c).
+6. **Record in `sources_index`**: `{response.id: [cd.metadata for cd in active_context]}`
+   — snapshot for the source attribution API.
 
 **Why active_context instead of ToolMessages?** The current design has no ToolMessages
 in the message list. Retrieval results live in structured state keys, which is cleaner
@@ -408,9 +540,12 @@ chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
 - **Langfuse tracing**: a `LangfuseCallbackHandler` is attached to each graph invocation
   via `config["callbacks"]`. Traces from all turns of a conversation are grouped under
   the same `session_id = thread_id`.
-- **`RetrievalTrace`**: accumulated in graph state across all conversation turns. Each
-  trace contains the query string and `dense_results`, `sparse_results`, and
-  `fused_results` with individual scores — useful for diagnosing retrieval quality.
+- **Prompt versions**: prompts are fetched with the label matching
+  `LANGFUSE_TRACING_ENVIRONMENT`, so each Langfuse generation is linked to the exact
+  prompt version that produced it (see §4d).
+- **`route_decision`** is checkpointed per turn, so a trace shows which path a turn
+  took. Refusals are additionally greppable by message id: `refusal-*` (charter),
+  `safety-*` (provider content filter), `overflow-*` (context window).
 - **User feedback**: `POST /v1/feedback/` → `post_observability_score()` background task
   → `LangfuseBackend.post_score()` → stored in `Feedback.ext_score_id`. See
   `docs/observability_backend.md` for extending this with other backends.
@@ -433,4 +568,5 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
 | `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |
 | `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the context-extension grounding instructions |
+| `LANGFUSE_TRACING_ENVIRONMENT` | `ENV` | Doubles as the Langfuse **prompt label** — see §4d. Also tags traces |
 | `CONVERSATION_MESSAGE_WINDOW` | `20` | Max recent messages sent to the LLM per turn (0 = unlimited) |

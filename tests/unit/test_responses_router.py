@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from langchain_core.messages import AIMessageChunk
 
 pytestmark = pytest.mark.unit
 
@@ -125,25 +124,29 @@ class TestBuildResponseObject:
 
 
 class TestStreamV2Events:
-    def _make_session_with_chunks(self, chunks, context_docs=None):
-        """Build a ChatSession mock that streams the given AIMessageChunks."""
+    """SSE framing only.
+
+    The router no longer knows how the graph produces an answer: it consumes
+    ChatSession.stream_answer, which yields (text, message_id) pairs. Node
+    filtering and the no-tokens fallback are covered by TestStreamAnswer in
+    tests/unit/test_graph_nodes.py, next to the graph that owns them.
+    """
+
+    def _make_session(self, pairs=None, error=None):
+        """Build a ChatSession mock whose stream_answer yields the given pairs."""
         session = MagicMock()
         session.thread_id = str(uuid4())
         session.title = "Stream test"
 
-        async def _stream_chunks(message, run_id=None):
-            for chunk in chunks:
-                yield chunk, {"langgraph_node": "generate"}
+        async def _stream_answer(message, run_id=None):
+            if error is not None:
+                raise error
+            for text, message_id in pairs or []:
+                yield text, message_id
 
-        session.stream_chunks = _stream_chunks
+        session.stream_answer = _stream_answer
         session.get_last_trace_id = MagicMock(return_value=None)
         session.get_sources = AsyncMock(return_value=[])
-
-        if context_docs is None:
-            context_docs = []
-        session.assistant = MagicMock()
-        session.assistant.get_sources = AsyncMock(return_value=[cd.metadata for cd in context_docs])
-        session.graph_config = {}
         return session
 
     async def _collect_events(self, session, message="hola"):
@@ -151,21 +154,14 @@ class TestStreamV2Events:
 
         events = []
         async for frame in _stream_v2_events(session, message):
-            # Each frame: "event: <name>\ndata: {...}\n\n"
             lines = frame.strip().splitlines()
             event_name = lines[0].replace("event: ", "")
-            data_str = "".join(
-                line.replace("data: ", "") for line in lines[1:]
-            )
+            data_str = "".join(line.replace("data: ", "") for line in lines[1:])
             events.append((event_name, json.loads(data_str)))
         return events
 
     async def test_emits_events_in_correct_order(self):
-        chunks = [
-            AIMessageChunk(content="Hello", id="msg-s1"),
-            AIMessageChunk(content=" world", id="msg-s1"),
-        ]
-        session = self._make_session_with_chunks(chunks)
+        session = self._make_session([("Hello", "msg-s1"), (" world", "msg-s1")])
         events = await self._collect_events(session)
 
         names = [e[0] for e in events]
@@ -176,7 +172,7 @@ class TestStreamV2Events:
         assert names[-1] == "response.done"
 
     async def test_response_created_has_correct_fields(self):
-        session = self._make_session_with_chunks([])
+        session = self._make_session([])
         events = await self._collect_events(session)
 
         created_data = events[0][1]
@@ -184,29 +180,52 @@ class TestStreamV2Events:
         assert created_data["response"]["conversation_id"] == session.thread_id
 
     async def test_text_delta_events_accumulate(self):
-        chunks = [
-            AIMessageChunk(content="Hello", id="msg-acc"),
-            AIMessageChunk(content=" world", id="msg-acc"),
-        ]
-        session = self._make_session_with_chunks(chunks)
+        session = self._make_session([("Hello", "msg-acc"), (" world", "msg-acc")])
         events = await self._collect_events(session)
 
-        deltas = [data["delta"] for name, data in events if name == "response.text.delta"]
+        deltas = [d["delta"] for n, d in events if n == "response.text.delta"]
         assert "".join(deltas) == "Hello world"
 
-    async def test_response_done_contains_full_object(self):
-        chunks = [AIMessageChunk(content="full text", id="msg-done")]
-        session = self._make_session_with_chunks(chunks)
+    async def test_item_id_comes_from_first_pair(self):
+        session = self._make_session([("a", "msg-first"), ("b", "msg-first")])
         events = await self._collect_events(session)
 
-        done_event = next(data for name, data in events if name == "response.done")
+        done = next(d for n, d in events if n == "response.text.done")
+        assert done["item_id"] == "msg-first"
+
+    async def test_response_done_contains_full_object(self):
+        session = self._make_session([("full text", "msg-done")])
+        events = await self._collect_events(session)
+
+        done_event = next(d for n, d in events if n == "response.done")
         assert done_event["response"]["output_text"] == "full text"
 
-    async def test_no_delta_events_when_no_content_chunks(self):
-        # Chunks with empty content should not emit delta events
-        chunks = [AIMessageChunk(content="", id="msg-empty")]
-        session = self._make_session_with_chunks(chunks)
+    async def test_no_delta_events_when_answer_is_empty(self):
+        """stream_answer yielding nothing must still produce a well-formed tail."""
+        session = self._make_session([])
         events = await self._collect_events(session)
 
-        delta_events = [name for name, _ in events if name == "response.text.delta"]
-        assert len(delta_events) == 0
+        assert [n for n, _ in events if n == "response.text.delta"] == []
+        done = next(d for n, d in events if n == "response.text.done")
+        assert done["text"] == ""
+        final = next(d for n, d in events if n == "response.done")
+        assert final["response"]["output_text"] == ""
+
+    async def test_error_event_when_stream_fails(self):
+        session = self._make_session(error=RuntimeError("graph failed"))
+        events = await self._collect_events(session)
+
+        assert events[-1][0] == "response.error"
+        assert "graph failed" in events[-1][1]["error"]
+        assert [n for n, _ in events if n == "response.done"] == []
+
+    async def test_canned_answer_streams_as_single_delta(self):
+        """A refusal arrives as one pair and must reach the client intact:
+        the web UI renders text only from response.text.delta."""
+        session = self._make_session([("Solo respondo preguntas.", "refusal-abc")])
+        events = await self._collect_events(session)
+
+        deltas = [d["delta"] for n, d in events if n == "response.text.delta"]
+        assert deltas == ["Solo respondo preguntas."]
+        final = next(d for n, d in events if n == "response.done")
+        assert final["response"]["id"] == "refusal-abc"

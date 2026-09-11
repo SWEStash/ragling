@@ -103,27 +103,20 @@ async def _stream_v2_events(
     # --- events 3: response.text.delta (one per LLM chunk) ---
     run_id = uuid4()
     try:
-        async for message_chunk, _metadata in chat_session.stream_chunks(
+        async for chunk_text, message_id in chat_session.stream_answer(
             message, run_id=run_id
         ):
-            node = _metadata.get("langgraph_node", "")
-            if (
-                message_chunk.content
-                and message_chunk.type in ("AIMessageChunk")
-                and node in ("respond_casual", "generate")
-            ):
-                if item_id == "":
-                    item_id = message_chunk.id
-                chunk_text = message_chunk.content
-                accumulated_text += chunk_text
-                yield _sse_event(
-                    "response.text.delta",
-                    {
-                        "type": "response.text.delta",
-                        "item_id": item_id,
-                        "delta": chunk_text,
-                    },
-                )
+            if item_id == "":
+                item_id = message_id
+            accumulated_text += chunk_text
+            yield _sse_event(
+                "response.text.delta",
+                {
+                    "type": "response.text.delta",
+                    "item_id": item_id,
+                    "delta": chunk_text,
+                },
+            )
     except Exception as exc:
         yield _sse_event(
             "response.error",
@@ -199,7 +192,11 @@ async def create_response_endpoint(
     )
 
 
-@router.post("/stream", status_code=status.HTTP_200_OK, dependencies=[Depends(check_llm_rate_limit)])
+@router.post(
+    "/stream",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(check_llm_rate_limit)],
+)
 async def create_response_stream_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),
