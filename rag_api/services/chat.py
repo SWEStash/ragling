@@ -400,6 +400,11 @@ def _get_public_url(m: dict) -> str:
     return m.get("cms_public_url") or m.get("source_url", "")
 
 
+def _unique_public_urls(metadata_list: list[dict]) -> list[str]:
+    """Deduplicate public URLs keeping first-occurrence (rank) order."""
+    return list(dict.fromkeys(u for m in metadata_list if (u := _get_public_url(m))))
+
+
 def _apply_window(messages: list, window: int) -> list:
     """Keep only the last *window* messages. 0 or negative = unlimited."""
     if window > 0 and len(messages) > window:
@@ -1401,7 +1406,7 @@ class RAGAssistant:
             config (RunnableConfig): The configuration options for the request.
             message_id (str | None): When provided, returns only the metadata for
                 that specific AI message. When omitted, returns the union across
-                all conversation turns (callers deduplicate by URL via set()).
+                all conversation turns (callers deduplicate by URL).
 
         Returns:
             list[dict]: The list of source metadata dicts.
@@ -1562,9 +1567,7 @@ class ChatSession:
         response = await self.assistant.invoke(message, config=config)
         last_message = response["messages"][-1]
         metadata_list = response.get("sources_index", {}).get(last_message.id, [])
-        sources = list(
-            {_get_public_url(m) for m in metadata_list if _get_public_url(m)}
-        )
+        sources = _unique_public_urls(metadata_list)
         trace_id = minted_trace_id or (
             self._langfuse_handler.last_trace_id if self._langfuse_handler else None
         )
@@ -1678,7 +1681,7 @@ class ChatSession:
         metadata_list = await self.assistant.get_sources(
             self.graph_config, message_id=message_id
         )
-        return list({_get_public_url(m) for m in metadata_list if _get_public_url(m)})
+        return _unique_public_urls(metadata_list)
 
     async def get_active_context(self) -> list[Document]:
         """

@@ -202,6 +202,31 @@ class TestChatSessionRetrieval:
         sources = await mock_chat_session.get_sources()
         assert len(sources) == 2
 
+    async def test_ask_sources_preserve_rank_order(self, mock_chat_session):
+        """Sources keep the ranked order of sources_index, first occurrence wins."""
+        ranked = [f"https://example.com/doc-{i:02d}" for i in range(20, 0, -1)]
+        # Interleave duplicates (multiple chunks of one document share a URL).
+        meta = [{"source_url": u} for u in ranked] + [
+            {"source_url": u} for u in ranked[::3]
+        ]
+        mock_chat_session.assistant.invoke = AsyncMock(
+            return_value={
+                "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
+                "sources_index": {"x": meta},
+            }
+        )
+        _, sources, _ = await mock_chat_session.ask("query")
+        assert sources == ranked
+
+    async def test_get_sources_preserves_rank_order(self, mock_chat_session):
+        ranked = [f"https://example.com/doc-{i:02d}" for i in range(20, 0, -1)]
+        meta = [{"source_url": u} for u in ranked[:10]]
+        meta += [{"source_url": ranked[0]}]  # later chunk of the top document
+        meta += [{"source_url": u} for u in ranked[10:]]
+        mock_chat_session.assistant.get_sources = AsyncMock(return_value=meta)
+        sources = await mock_chat_session.get_sources()
+        assert sources == ranked
+
     async def test_get_message_default_returns_last(self, mock_chat_session):
         msg = await mock_chat_session.get_message()
         assert isinstance(msg, AIMessage)
