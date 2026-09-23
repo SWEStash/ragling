@@ -17,13 +17,22 @@ Actions:
   * CMS says unavailable, store says available  -> enqueue `disable`
   * CMS says available, store says unavailable  -> reported only, unless
     --fix-reenable is passed (re-enabling costs a full re-index, so it is opt-in)
-  * Indexed here but absent from the CMS        -> reported only; deleting is a
-    destructive call that belongs to a human
+  * Indexed here but absent from the CMS        -> reported only, unless
+    --delete-orphans is passed. This is content deleted in the CMS whose delete
+    webhook never arrived. Deleting embeddings cannot be undone, so it is opt-in
+    and guarded: it is refused when the CMS reports no entries at all, or when the
+    orphans exceed 10% of the indexed sources (override with --max-deletes N).
+    Either condition is what a bad CMS read looks like, and a bad read makes the
+    whole corpus look orphaned.
+
+All actions go through the indexing queue, so the worker applies them exactly as
+it would a webhook-triggered job.
 
 Usage:
     uv run python scripts/reconcile_availability.py              # dry-run
     uv run python scripts/reconcile_availability.py --apply
     uv run python scripts/reconcile_availability.py --apply --fix-reenable
+    uv run python scripts/reconcile_availability.py --apply --delete-orphans
 """
 
 from __future__ import annotations
@@ -41,6 +50,46 @@ logger = logging.getLogger(__name__)
 
 _PAGE_SIZE = 100
 _SOURCE_TYPE = "content"
+# Default cap on orphan deletes, as a share of the indexed sources.
+_MAX_ORPHAN_DELETE_RATIO = 0.10
+
+
+def _orphan_delete_blocker(
+    cms_count: int, indexed_count: int, orphan_count: int, max_deletes: int | None
+) -> str | None:
+    """Return why deleting orphans is refused, or None when it may proceed."""
+    if cms_count == 0:
+        return "the CMS reported no content entries; refusing to delete anything"
+    limit = (
+        max_deletes
+        if max_deletes is not None
+        else max(1, int(indexed_count * _MAX_ORPHAN_DELETE_RATIO))
+    )
+    if orphan_count > limit:
+        return (
+            f"{orphan_count} orphan(s) exceed the limit of {limit}; check that the "
+            "CMS read is complete, then pass --max-deletes N to confirm"
+        )
+    return None
+
+
+async def _enqueue_all(svc, rows, operation: str) -> int:
+    """Enqueue `operation` for each source row; return how many jobs were created.
+
+    Each job keeps the row's own language, which is what the worker matches on.
+    """
+    enqueued = 0
+    for row in rows:
+        job = await svc.enqueue_document(
+            source_type=row.source_type,
+            source_id=row.source_id,
+            language=row.language,
+            operation=operation,
+            skip_cooldown=True,
+        )
+        if job is not None:
+            enqueued += 1
+    return enqueued
 
 
 async def _fetch_cms_availability(settings) -> dict[str, bool]:
@@ -85,7 +134,9 @@ async def _fetch_cms_availability(settings) -> dict[str, bool]:
     return availability
 
 
-async def _main(apply: bool, fix_reenable: bool) -> None:
+async def _main(
+    apply: bool, fix_reenable: bool, delete_orphans: bool, max_deletes: int | None
+) -> None:
     from rag_api.config import Settings
     from rag_api.models.db import (
         DocumentSource,
@@ -146,8 +197,8 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                 logger.info("  re-enable %s (%s)", row.source_id, row.title)
             for row in orphaned:
                 logger.warning(
-                    "  absent from CMS %s (%s) - review manually; deleting its "
-                    "embeddings is destructive",
+                    "  absent from CMS %s (%s) - deleting its embeddings is "
+                    "destructive; pass --delete-orphans to remove it",
                     row.source_id,
                     row.title,
                 )
@@ -157,30 +208,13 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                 return
 
             svc = IndexingService(db=session, vector_store=None, settings=settings)
-            enqueued = 0
-            for row in to_disable:
-                job = await svc.enqueue_document(
-                    source_type=row.source_type,
-                    source_id=row.source_id,
-                    language=row.language,
-                    operation=IndexingOperation.DISABLE,
-                    skip_cooldown=True,
-                )
-                if job is not None:
-                    enqueued += 1
+            enqueued = await _enqueue_all(svc, to_disable, IndexingOperation.DISABLE)
 
             reenqueued = 0
             if fix_reenable:
-                for row in to_reenable:
-                    job = await svc.enqueue_document(
-                        source_type=row.source_type,
-                        source_id=row.source_id,
-                        language=row.language,
-                        operation=IndexingOperation.REINDEX,
-                        skip_cooldown=True,
-                    )
-                    if job is not None:
-                        reenqueued += 1
+                reenqueued = await _enqueue_all(
+                    svc, to_reenable, IndexingOperation.REINDEX
+                )
             elif to_reenable:
                 logger.info(
                     "%d source(s) could be re-enabled - pass --fix-reenable to "
@@ -188,10 +222,26 @@ async def _main(apply: bool, fix_reenable: bool) -> None:
                     len(to_reenable),
                 )
 
+            deleted = 0
+            if delete_orphans and orphaned:
+                blocker = _orphan_delete_blocker(
+                    cms_count=len(cms),
+                    indexed_count=len(rows),
+                    orphan_count=len(orphaned),
+                    max_deletes=max_deletes,
+                )
+                if blocker:
+                    logger.error("Not deleting orphans: %s", blocker)
+                else:
+                    deleted = await _enqueue_all(
+                        svc, orphaned, IndexingOperation.DELETE
+                    )
+
             logger.info(
-                "Enqueued %d disable job(s) and %d re-index job(s)",
+                "Enqueued %d disable job(s), %d re-index job(s) and %d delete job(s)",
                 enqueued,
                 reenqueued,
+                deleted,
             )
     finally:
         await engine.dispose()
@@ -217,5 +267,25 @@ if __name__ == "__main__":
             "the CMS. Each one pays a full re-embedding."
         ),
     )
+    parser.add_argument(
+        "--delete-orphans",
+        action="store_true",
+        help=(
+            "With --apply, also enqueue a delete for sources indexed here but absent "
+            "from the CMS. Irreversible; refused on an empty CMS read or above the "
+            "--max-deletes limit."
+        ),
+    )
+    parser.add_argument(
+        "--max-deletes",
+        type=int,
+        default=None,
+        help=(
+            "Maximum orphans --delete-orphans may remove "
+            f"(default: {int(_MAX_ORPHAN_DELETE_RATIO * 100)}%% of indexed sources)."
+        ),
+    )
     args = parser.parse_args()
-    asyncio.run(_main(args.apply, args.fix_reenable))
+    asyncio.run(
+        _main(args.apply, args.fix_reenable, args.delete_orphans, args.max_deletes)
+    )

@@ -380,7 +380,15 @@ make reconcile-availability-apply    # enqueue the disable jobs
 
 It also reports sources hidden here but available in the CMS (`--fix-reenable` acts on
 them, opt-in because each pays a full re-index) and sources indexed here but absent from
-the CMS (reported only — deleting embeddings is a destructive call for a human).
+the CMS — content deleted in the CMS whose `entry.delete` webhook never arrived (a network
+failure, the RAG being down, or a deletion from before the CMS sent delete webhooks).
+
+`--apply --delete-orphans` enqueues a `delete` job for each of those, so the worker
+removes the chunks and archives the source exactly as it would for a webhook. It is
+opt-in and guarded because it cannot be undone and because a bad CMS read makes *every*
+source look orphaned: the script refuses when the CMS reports no entries, or when the
+orphans exceed 10% of the indexed sources. After checking that the CMS read is complete,
+`--max-deletes N` sets the limit explicitly (it can also be used to be stricter).
 
 Note that `scripts/reindex_all.py` filters on `status == "indexed"` and so still picks
 up hidden sources, but step 1b diverts them back to `disable` rather than re-embedding

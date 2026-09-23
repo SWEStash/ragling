@@ -1,9 +1,9 @@
 """Unit tests for scripts/reconcile_availability.py.
 
-Only the CMS-facing half is covered here: the reconciliation classification
-itself is exercised end to end against a real database by the integration and
-e2e suites, whereas the paginated CMS read is pure parsing and is where a
-wrong default would silently hide the whole corpus.
+Covered here: the paginated CMS read, which is pure parsing and is where a
+wrong default would silently hide the whole corpus, and the orphan-delete guard
+and enqueueing, where a bad CMS read would delete it. The classification and
+the `_main` wiring (database scan, flag handling) have no automated test.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -126,3 +126,81 @@ class TestFetchCmsAvailability:
             result = await _fetch_cms_availability(_settings())
 
         assert result == {}
+
+
+class TestOrphanDeleteGuard:
+    """Deleting is irreversible, and a bad CMS read makes everything an orphan."""
+
+    def test_allows_a_small_orphan_set(self):
+        from scripts.reconcile_availability import _orphan_delete_blocker
+
+        assert (
+            _orphan_delete_blocker(
+                cms_count=140, indexed_count=139, orphan_count=3, max_deletes=None
+            )
+            is None
+        )
+
+    def test_refuses_when_the_cms_reports_nothing(self):
+        """An empty read would make the whole corpus look orphaned."""
+        from scripts.reconcile_availability import _orphan_delete_blocker
+
+        reason = _orphan_delete_blocker(
+            cms_count=0, indexed_count=139, orphan_count=139, max_deletes=1000
+        )
+
+        assert reason is not None
+        assert "no content" in reason
+
+    def test_refuses_above_ten_percent_by_default(self):
+        from scripts.reconcile_availability import _orphan_delete_blocker
+
+        reason = _orphan_delete_blocker(
+            cms_count=100, indexed_count=139, orphan_count=14, max_deletes=None
+        )
+
+        assert reason is not None
+        assert "--max-deletes" in reason
+
+    def test_explicit_max_deletes_overrides_the_default(self):
+        from scripts.reconcile_availability import _orphan_delete_blocker
+
+        assert (
+            _orphan_delete_blocker(
+                cms_count=100, indexed_count=139, orphan_count=14, max_deletes=20
+            )
+            is None
+        )
+
+    def test_explicit_max_deletes_can_be_stricter(self):
+        from scripts.reconcile_availability import _orphan_delete_blocker
+
+        assert (
+            _orphan_delete_blocker(
+                cms_count=140, indexed_count=139, orphan_count=3, max_deletes=2
+            )
+            is not None
+        )
+
+
+class TestEnqueueAll:
+    async def test_enqueues_a_delete_per_orphan_with_its_own_language(self):
+        """Going through the queue keeps the webhook's delete semantics."""
+        from rag_api.models.db import IndexingOperation
+        from scripts.reconcile_availability import _enqueue_all
+
+        orphans = [
+            MagicMock(source_type="content", source_id="a", language=None),
+            MagicMock(source_type="content", source_id="b", language="es"),
+        ]
+        svc = MagicMock()
+        svc.enqueue_document = AsyncMock(side_effect=[MagicMock(), None])
+
+        enqueued = await _enqueue_all(svc, orphans, IndexingOperation.DELETE)
+
+        assert enqueued == 1  # a None return (nothing to do) is not counted
+        calls = svc.enqueue_document.await_args_list
+        assert [c.kwargs["source_id"] for c in calls] == ["a", "b"]
+        assert [c.kwargs["language"] for c in calls] == [None, "es"]
+        assert all(c.kwargs["operation"] == IndexingOperation.DELETE for c in calls)
+        assert all(c.kwargs["skip_cooldown"] is True for c in calls)
