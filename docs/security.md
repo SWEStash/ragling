@@ -216,8 +216,9 @@ and never cookies — credentialed CORS would only matter for cookie-based auth.
 Two extra rules are enforced by the config validator:
 
 - `*` is rejected in **all** environments — origins must be listed explicitly.
-- In production, every origin must use `https://` and the list cannot be empty;
-  the service refuses to start otherwise.
+- In production, every origin must use `https://`; the service refuses to start
+  otherwise. An empty list is allowed and is the strictest setting (no cross-origin
+  browser access) — the right choice when the API is only called server-to-server.
 
 OpenAPI documentation endpoints (`/docs`, `/redoc`, `/openapi.json`) are disabled when
 `ENV=production` (`IS_PRODUCTION=True`). They are only accessible in development.
@@ -240,8 +241,9 @@ Before deploying to production, verify the following:
   discontinued.
 - `OVERRIDE_AUTH_DISABLED` is unset (or explicitly `False`) in production. The application
   enforces this, but the environment should not rely on that guard alone.
-- `BACKEND_CORS_ORIGINS` lists specific frontend origins, every entry uses `https://`,
-  and `*` is absent. The config validator enforces this in production.
+- `BACKEND_CORS_ORIGINS` is empty (server-to-server only) or lists specific frontend
+  origins, every entry using `https://`, with `*` absent. The config validator enforces
+  this in production.
 - `CMS_WEBHOOK_SECRET` is set and matches the value in the CMS container.
   The service refuses to start without it in production. Treat as a shared HMAC secret.
 - `RATE_LIMIT_STORAGE_URI` is set to a Redis URI if running with multiple Uvicorn workers

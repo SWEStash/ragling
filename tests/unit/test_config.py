@@ -277,7 +277,7 @@ class TestAuthDisabledFailClosed:
 
 
 class TestCORSHardening:
-    """reject '*' anywhere; require https + non-empty in production."""
+    """reject '*' anywhere; require https in production (empty list allowed)."""
 
     def test_wildcard_rejected_in_dev(self):
         with pytest.raises(ValueError, match=r"\*"):
@@ -295,11 +295,11 @@ class TestCORSHardening:
         with pytest.raises(ValueError, match="https"):
             fake_settings(ENV="production", **kwargs)
 
-    def test_production_rejects_empty_origins(self):
+    def test_production_allows_empty_origins(self):
         kwargs = dict(_PROD_SECRETS)
         kwargs["BACKEND_CORS_ORIGINS"] = ""
-        with pytest.raises(ValueError, match="at least one origin"):
-            fake_settings(ENV="production", **kwargs)
+        s = fake_settings(ENV="production", **kwargs)
+        assert s.cors_origins == []
 
     def test_production_accepts_https_origin(self):
         kwargs = dict(_PROD_SECRETS)

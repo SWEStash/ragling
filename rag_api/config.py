@@ -267,15 +267,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_cors_origins_production(self) -> "Settings":
-        """In production, every CORS origin must be https and the list must be non-empty."""
+        """In production, every CORS origin must be https."""
         if not self.IS_PRODUCTION:
             return self
-        origins = self.cors_origins
-        if not origins:
-            raise ValueError(
-                "BACKEND_CORS_ORIGINS must list at least one origin in production"
-            )
-        bad = [o for o in origins if not o.lower().startswith("https://")]
+        bad = [o for o in self.cors_origins if not o.lower().startswith("https://")]
         if bad:
             raise ValueError(
                 f"BACKEND_CORS_ORIGINS must use https in production, got: {bad}"
