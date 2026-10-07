@@ -616,7 +616,7 @@ async def _fetch_web_page(
     """
     from bs4 import BeautifulSoup
 
-    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
+    max_bytes = settings.INDEXING_MEMORY_LIMIT_BYTES
     req_headers = _BROWSER_HEADERS
 
     transport: httpx.AsyncHTTPTransport | None = None
@@ -670,7 +670,7 @@ async def _load_plain_text(
     When hostname and resolved_ip are provided the connection is made to the
     pre-resolved IP to prevent DNS-rebinding TOCTOU attacks.
     """
-    max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
+    max_bytes = settings.INDEXING_MEMORY_LIMIT_BYTES
 
     transport: httpx.AsyncHTTPTransport | None = None
     if hostname is not None and resolved_ip is not None:
@@ -699,36 +699,37 @@ async def _load_plain_text(
 
 
 async def _load_cms_file(url: str, settings: Settings) -> list[Document]:
-    """Download a CMS-hosted file with auth token, then load it with Docling."""
+    """Stream a CMS-hosted file to disk with auth token, then load it.
+
+    Streams to a temp file so peak memory stays bounded by the chunk size, not
+    the file size (uploads go up to INDEXING_MAX_DOWNLOAD_BYTES).
+    """
     max_bytes = settings.INDEXING_MAX_DOWNLOAD_BYTES
     headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
-    async with httpx.AsyncClient(timeout=60) as client:
-        async with client.stream("GET", url, headers=headers) as r:
-            r.raise_for_status()
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in r.aiter_bytes(chunk_size=65536):
-                total += len(chunk)
-                if total > max_bytes:
-                    raise RuntimeError(
-                        f"CMS file exceeds size limit ({max_bytes} bytes)"
-                    )
-                chunks.append(chunk)
-    raw = b"".join(chunks)
-
     suffix = Path(url.split("?")[0]).suffix.lower() or ".bin"
-
-    # Plain-text files don't need Docling
-    if suffix in _PLAIN_TEXT_EXTENSIONS:
-        text = raw.decode("utf-8", errors="replace")
-        if not text.strip():
-            raise RuntimeError(f"Plain-text CMS file is empty: {url}")
-        return [Document(page_content=text, metadata={"source_url": url})]
-
     tmp = tempfile.mkdtemp()
     try:
         tmp_path = Path(tmp) / f"file{suffix}"
-        tmp_path.write_bytes(raw)
+        async with httpx.AsyncClient(timeout=60) as client:
+            async with client.stream("GET", url, headers=headers) as r:
+                r.raise_for_status()
+                total = 0
+                with tmp_path.open("wb") as fh:
+                    async for chunk in r.aiter_bytes(chunk_size=65536):
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise RuntimeError(
+                                f"CMS file exceeds size limit ({max_bytes} bytes)"
+                            )
+                        fh.write(chunk)
+
+        # Plain-text files don't need Docling
+        if suffix in _PLAIN_TEXT_EXTENSIONS:
+            text = tmp_path.read_text(encoding="utf-8", errors="replace")
+            if not text.strip():
+                raise RuntimeError(f"Plain-text CMS file is empty: {url}")
+            return [Document(page_content=text, metadata={"source_url": url})]
+
         docs = await _load_with_docling(
             str(tmp_path), enable_ocr=suffix in _IMAGE_EXTENSIONS
         )

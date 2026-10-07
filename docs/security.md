@@ -195,14 +195,7 @@ value is used in a raw SQL `FROM` clause (BM25 sparse retrieval). This prevents 
 injection via a misconfigured collection name.
 
 The indexing pipeline enforces explicit resource limits when downloading and processing
-external documents:
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `INDEXING_MAX_DOWNLOAD_BYTES` | 200 MB | Maximum compressed download size |
-| `INDEXING_MAX_DECOMPRESSED_BYTES` | 500 MB | Maximum decompressed content size |
-| `INDEXING_MAX_ARCHIVE_MEMBERS` | 200 | Maximum files extracted from an archive |
-| `INDEXING_ALLOWED_URL_SCHEMES` | `["http", "https"]` | Allowlist for indexable URL schemes |
+external documents, see [indexing configuration](./indexing.md#10-config-reference).
 
 ---
 

@@ -274,8 +274,13 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `INDEXING_CHUNK_OVERLAP` | `50` | Overlap tokens between adjacent chunks |
 | `INDEXING_MIN_CONTENT_CHARS` | `200` | Threshold below which content is "thin" and triggers the BeautifulSoup fallback |
 | `INDEXING_WORKER_POLL_INTERVAL` | `5.0` | Worker loop sleep when queue is empty (seconds) |
+| `INDEXING_MAX_DOWNLOAD_MB` | `500` | Download cap for files and archives (streamed to disk), keep aligned with the CMS upload limit |
+| `INDEXING_MAX_DECOMPRESSED_MB` | `1024` | Total extracted size cap for zip/rar archives |
+| `INDEXING_MEMORY_LIMIT_MB` | `100` | Download cap for loaders that buffer the whole body in memory: external web pages (BeautifulSoup) and external `.txt`/`.md` links |
 | `INDEXING_POST_INDEX_COOLDOWN_SECONDS` | `3600` | Drop webhook re-enqueues within this window after a successful index (`delete` and `disable` are exempt — see §11) |
 | `AI_SERVICE_EMBEDDING_DIMENSIONS` | `1536` | Dimensions of the active embedding model (`text-embedding-3-small`) |
+| `INDEXING_MAX_ARCHIVE_MEMBERS` | 200 | Maximum files extracted from an archive |
+| `INDEXING_ALLOWED_URL_SCHEMES` | `["http", "https"]` | Allowlist for indexable URL schemes |
 
 ---
 

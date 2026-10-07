@@ -171,8 +171,12 @@ class Settings(BaseSettings):
     # Minimum total characters for loaded content to be considered non-thin
     INDEXING_MIN_CONTENT_CHARS: int = Field(200)
     # Security limits for document loading
-    INDEXING_MAX_DOWNLOAD_BYTES: int = Field(200 * 1024 * 1024)  # 200 MB
-    INDEXING_MAX_DECOMPRESSED_BYTES: int = Field(500 * 1024 * 1024)  # 500 MB
+    # Sizes in MB, keep the download cap aligned with the CMS upload limit.
+    INDEXING_MAX_DOWNLOAD_MB: int = Field(500, gt=0)
+    INDEXING_MAX_DECOMPRESSED_MB: int = Field(1024, gt=0)
+    # Cap for loaders that must hold the whole download in memory (external web
+    # pages and plain-text links).
+    INDEXING_MEMORY_LIMIT_MB: int = Field(100, gt=0)
     INDEXING_MAX_ARCHIVE_MEMBERS: int = Field(200)
     INDEXING_ALLOWED_URL_SCHEMES: list[str] = Field(default=["http", "https"])
 
@@ -183,6 +187,18 @@ class Settings(BaseSettings):
     OVERRIDE_AUTH_DISABLED: Optional[bool] = Field(default=None)
 
     @computed_field
+    @property
+    def INDEXING_MAX_DOWNLOAD_BYTES(self) -> int:
+        return self.INDEXING_MAX_DOWNLOAD_MB * 1024 * 1024
+
+    @property
+    def INDEXING_MAX_DECOMPRESSED_BYTES(self) -> int:
+        return self.INDEXING_MAX_DECOMPRESSED_MB * 1024 * 1024
+
+    @property
+    def INDEXING_MEMORY_LIMIT_BYTES(self) -> int:
+        return self.INDEXING_MEMORY_LIMIT_MB * 1024 * 1024
+
     @property
     def AUTH_DISABLED(self) -> bool:
         if hasattr(self, "IS_PRODUCTION") and self.IS_PRODUCTION:

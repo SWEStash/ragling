@@ -3293,14 +3293,14 @@ class TestFileSizeLimits:
     async def test_load_compressed_rejects_oversized_download(self, tmp_path):
         from rag_api.services.indexing import _load_compressed
 
-        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=100)
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_MB=1)
 
         class FakeResponse:
             def raise_for_status(self):
                 pass
 
             async def aiter_bytes(self, chunk_size=65536):
-                yield b"x" * 200
+                yield b"x" * (1024 * 1024 + 1)
 
             async def __aenter__(self):
                 return self
@@ -3326,14 +3326,14 @@ class TestFileSizeLimits:
     async def test_load_plain_text_rejects_oversized_download(self):
         from rag_api.services.indexing import _load_plain_text
 
-        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=50)
+        settings = _make_settings(INDEXING_MEMORY_LIMIT_MB=1)
 
         class FakeResponse:
             def raise_for_status(self):
                 pass
 
             async def aiter_bytes(self, chunk_size=65536):
-                yield b"x" * 200
+                yield b"x" * (1024 * 1024 + 1)
 
             async def __aenter__(self):
                 return self
@@ -3359,12 +3359,12 @@ class TestFileSizeLimits:
     async def test_load_cms_file_rejects_oversized_response(self):
         from rag_api.services.indexing import _load_cms_file
 
-        settings = _make_settings(INDEXING_MAX_DOWNLOAD_BYTES=50)
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_MB=1)
 
         class FakeResponse:
             def raise_for_status(self): pass
             async def aiter_bytes(self, chunk_size=65536):
-                yield b"x" * 200
+                yield b"x" * (1024 * 1024 + 1)
             async def __aenter__(self): return self
             async def __aexit__(self, *a): pass
 
@@ -3376,6 +3376,36 @@ class TestFileSizeLimits:
         with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()):
             with pytest.raises(RuntimeError, match="exceeds size limit"):
                 await _load_cms_file("http://cms.local/file.pdf", settings)
+
+    @pytest.mark.asyncio
+    async def test_load_cms_file_removes_partial_download_on_oversize(self, tmp_path):
+        from rag_api.services.indexing import _load_cms_file
+
+        settings = _make_settings(INDEXING_MAX_DOWNLOAD_MB=1)
+        work_dir = tmp_path / "dl"
+        work_dir.mkdir()
+
+        class FakeResponse:
+            def raise_for_status(self): pass
+            async def aiter_bytes(self, chunk_size=65536):
+                yield b"x" * (1024 * 1024)
+                yield b"x"
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        class FakeClient:
+            def stream(self, method, url, **kw): return FakeResponse()
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): pass
+
+        with (
+            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()),
+            patch("rag_api.services.indexing.tempfile.mkdtemp", return_value=str(work_dir)),
+        ):
+            with pytest.raises(RuntimeError, match="exceeds size limit"):
+                await _load_cms_file("http://cms.local/file.pdf", settings)
+
+        assert not work_dir.exists()
 
 
 # ---------------------------------------------------------------------------
