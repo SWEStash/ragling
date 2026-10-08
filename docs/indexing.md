@@ -76,7 +76,8 @@ The worker is started as a background `asyncio` task during app lifespan
    - Re-schedule `pending` with **exponential backoff**: `5^attempts` minutes
      (5 min, 25 min, 125 min, …).
 5. **When queue drains**: call `vector_store.areindex()` to rebuild IVFFlat centroids so
-   newly added embeddings are well-clustered for ANN search.
+   newly added embeddings are well-clustered for ANN search. A failure here is logged
+   and skipped; the usual cause is a too-low `maintenance_work_mem` (see §12.3).
 6. **Sleep** for `INDEXING_WORKER_POLL_INTERVAL` (default 5.0 s) when idle.
 
 Each job runs inside its own database session (created inside the loop) to avoid
@@ -470,3 +471,34 @@ the CI/build host must be able to reach it. The payoff is that the **runtime** c
 needs no HuggingFace egress and incurs no cold-start model download on the first PDF.
 Plain-text (`.txt`/`.md`), YouTube transcripts, and external-URL sources bypass Docling
 entirely and are unaffected.
+
+### 12.3 IVFFlat rebuild needs `maintenance_work_mem` above the 64 MB default
+
+The worker's post-drain `areindex()` rebuilds the IVFFlat index (`lists=100`). pgvector
+trains the centroids on a sample of `max(lists × 50, 10000)` vectors and reserves memory
+for the **full sample up front**: at 1536 dims that is ~61.5 MB before any data, plus
+~400 bytes per sampled row, peaking at ~65 MB once the table holds 10,000 vectors.
+Postgres's default `maintenance_work_mem` is 64 MB, so the build starts failing at
+about **9,076 vectors** with:
+
+```
+ERROR:  memory required is 65 MB, maintenance_work_mem is 64 MB
+STATEMENT:  REINDEX INDEX "public"."rag_documentslangchainvectorindex";
+```
+
+It is a per-operation Postgres limit, not host memory pressure. The worker logs
+`areindex() failed — continuing` and the old index stays in place (`REINDEX` is
+transactional), so search keeps working, but new embeddings are no longer clustered into
+retrained centroids.
+
+**Fix:** run Postgres with `maintenance_work_mem=256MB`. `compose.yaml` passes
+it on the command line; on any other instance, or to apply it without recreating the container:
+
+```sql
+ALTER SYSTEM SET maintenance_work_mem = '256MB';
+SELECT pg_reload_conf();
+```
+
+The requirement stops growing once the sample is full, so revisit it only if `lists`
+goes above 200 (the sample then grows to `lists × 50`) or the embedding dimension
+changes.
