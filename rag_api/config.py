@@ -88,11 +88,16 @@ class Settings(BaseSettings):
         return v
 
     # AI service config
-    AI_SERVICE_API_KEY: str
-    AI_SERVICE_ENDPOINT: str
+    # Which of these are mandatory depends on the provider (see rag_api/providers).
+    AI_SERVICE_API_KEY: Optional[str] = Field(None)
+    AI_SERVICE_ENDPOINT: Optional[str] = Field(None)
+    # Only for azure_openai.
+    AI_SERVICE_API_VERSION: Optional[str] = Field(None)
+    # Only for bedrock.
+    AI_SERVICE_REGION: Optional[str] = Field(None)
     # AI Chat Completion config
-    # LangChain model provider (e.g. "openai", "anthropic", "azure_openai", "google_vertexai").
-    # See langchain init_chat_model docs for supported providers.
+    # openai (also any compatible endpoint), azure_openai, anthropic, google,
+    # bedrock, mistral, ollama, or a provider registered by another package.
     AI_SERVICE_CHAT_MODEL_PROVIDER: str = Field("openai")
     # General-tier chat model (RAG generation, tool calling). Required.
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
@@ -106,6 +111,13 @@ class Settings(BaseSettings):
     # than prod without touching eval code.
     AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME: Optional[str] = Field(None)
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
+    # Embeddings may come from a different provider than chat. Unset values
+    # inherit the chat ones only when both use the same provider.
+    AI_SERVICE_EMBEDDING_PROVIDER: Optional[str] = Field(None)
+    AI_SERVICE_EMBEDDING_API_KEY: Optional[str] = Field(None)
+    AI_SERVICE_EMBEDDING_ENDPOINT: Optional[str] = Field(None)
+    AI_SERVICE_EMBEDDING_API_VERSION: Optional[str] = Field(None)
+    AI_SERVICE_EMBEDDING_REGION: Optional[str] = Field(None)
     # Langfuse config (all optional — NullBackend is used when unset)
     LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
     LANGFUSE_SECRET_KEY: Optional[str] = Field(None)
@@ -318,6 +330,18 @@ class Settings(BaseSettings):
             self.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME = (
                 self.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME
             )
+        return self
+
+    @model_validator(mode="after")
+    def _resolve_embedding_provider(self) -> "Settings":
+        """Inherit chat credentials, but never send them to a different vendor."""
+        if self.AI_SERVICE_EMBEDDING_PROVIDER is None:
+            self.AI_SERVICE_EMBEDDING_PROVIDER = self.AI_SERVICE_CHAT_MODEL_PROVIDER
+        if self.AI_SERVICE_EMBEDDING_PROVIDER == self.AI_SERVICE_CHAT_MODEL_PROVIDER:
+            for name in ("API_KEY", "ENDPOINT", "API_VERSION", "REGION"):
+                if getattr(self, f"AI_SERVICE_EMBEDDING_{name}") is None:
+                    chat_value = getattr(self, f"AI_SERVICE_{name}")
+                    setattr(self, f"AI_SERVICE_EMBEDDING_{name}", chat_value)
         return self
 
     @model_validator(mode="after")

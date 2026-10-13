@@ -26,6 +26,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from rag_api.providers import available_providers
 from rag_api.models.chat import ContextDoc, RouterOutput
 from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
@@ -203,35 +204,22 @@ _OVERFLOW_MESSAGES: dict[str, str] = {
     ),
 }
 
-# How AI providers say "a safety filter stopped this".
-#
-# The chat model is pluggable (AI_SERVICE_CHAT_MODEL_PROVIDER), so this has to
-# describe vocabularies rather than one SDK's exception types.
-_CONTENT_FILTER_STOP_REASONS = frozenset(
-    {
-        "content_filter",  # OpenAI, Azure OpenAI
-        "safety",  # Google Gemini / Vertex AI
-        "prohibited_content",  # Google Gemini / Vertex AI
-        "blocklist",  # Google Gemini / Vertex AI
-        "refusal",  # Anthropic
-    }
+# How AI providers say "a safety filter stopped this". Each provider declares its
+# own vocabulary; matching against all of them keeps this working behind
+# gateways that proxy another vendor.
+_PROVIDER_SPECS = available_providers().values()
+_CONTENT_FILTER_STOP_REASONS = frozenset().union(
+    *(spec.content_filter_stop_reasons for spec in _PROVIDER_SPECS)
 )
-
-# The key holding that reason. LangChain forwards provider metadata largely
-# as-is, so the name differs per vendor.
-_STOP_REASON_KEYS = ("finish_reason", "stop_reason", "finishReason")
-
-# Substrings identifying a content-filter rejection in an error. These are
-# matched against free-form error text, so they must stay specific enough not to
+_STOP_REASON_KEYS = tuple(
+    dict.fromkeys(key for spec in _PROVIDER_SPECS for key in spec.stop_reason_keys)
+)
+# Matched against free-form error text, so they must stay specific enough not to
 # fire on unrelated failures.
-_CONTENT_FILTER_ERROR_MARKERS = (
-    "content_filter",  # OpenAI, Azure OpenAI
-    "content_policy",  # OpenAI
-    "responsibleaipolicyviolation",  # Azure OpenAI innererror
-    "prohibited_content",  # Google Gemini / Vertex AI
-    "blockedreason",  # Google Gemini / Vertex AI
-    "safety_ratings",  # Google Gemini / Vertex AI
-    "stop_reason: refusal",  # Anthropic
+_CONTENT_FILTER_ERROR_MARKERS = tuple(
+    dict.fromkeys(
+        marker for spec in _PROVIDER_SPECS for marker in spec.content_filter_error_markers
+    )
 )
 
 

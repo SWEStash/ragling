@@ -1,7 +1,10 @@
 [project]
-name = "rag-api"
-version = "0.1.0"
-description = "RAG chatbot API consuming CMS content"
+name = "ragling"
+version = "0.6.0"
+description = "Cost-conscious, self-hosted RAG service: hybrid retrieval, pluggable LLM providers and a plain content API"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi",
@@ -32,7 +35,17 @@ dependencies = [
     "torch",
     "torchvision",
     "redis>=7.4.0",
+    "python-multipart>=0.0.31",
 ]
+
+# OpenAI, Azure OpenAI and any OpenAI-compatible endpoint work out of the box.
+[project.optional-dependencies]
+anthropic = ["langchain-anthropic>=1.1,<2"]
+google = ["langchain-google-genai>=4.0,<5"]
+bedrock = ["langchain-aws>=1.1,<2"]
+mistral = ["langchain-mistralai>=1.1,<2"]
+ollama = ["langchain-ollama>=1.0,<2"]
+all-providers = ["ragling[anthropic,google,bedrock,mistral,ollama]"]
 
 [dependency-groups]
 dev = [

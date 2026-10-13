@@ -857,66 +857,39 @@ class TestStreamChunks:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _reload_ai_module_with_mock():
-    """Reload rag_api.services.ai under patches and return the init_chat_model mock.
-
-    The module executes side effects at import time so we must:
-    1. Clear the lru_cache on get_settings
-    2. Remove the module from sys.modules so reload actually re-executes it
-    3. Patch init_chat_model before the re-import
-    """
-    import sys
-
-    from rag_api.config import get_settings
-
-    get_settings.cache_clear()
-
-    with (
-        patch("langchain.chat_models.init_chat_model") as mock_init,
-        patch("langchain_openai.OpenAIEmbeddings"),
-    ):
-        sys.modules.pop("rag_api.services.ai", None)
-        import rag_api.services.ai  # noqa: F811
-
-        return mock_init
-
 
 class TestModelConfiguration:
-    """Verify chat model is instantiated with the correct parameters."""
+    """Verify each chat tier reaches the provider layer with the right parameters."""
 
-    def test_chat_model_streaming_enabled(self):
-        """General chat model should have streaming=True (first init_chat_model call).
+    @staticmethod
+    def _calls():
+        """Reload ai.py with the provider layer mocked; one call per tier."""
+        import importlib
 
-        mini and nano tiers are built after and use streaming=False; assert
-        against the first call explicitly.
-        """
-        mock = _reload_ai_module_with_mock()
-        assert mock.call_args_list[0].kwargs.get("streaming") is True
+        import rag_api.services.ai as ai_module
 
-    def test_chat_model_max_retries(self):
-        """General chat model should be configured with max_retries=3."""
-        mock = _reload_ai_module_with_mock()
-        assert mock.call_args_list[0].kwargs.get("max_retries") == 3
+        with patch("rag_api.providers.build_chat_model") as mock:
+            importlib.reload(ai_module)
+        importlib.reload(ai_module)
+        return mock.call_args_list
 
-    def test_chat_model_max_tokens_unbounded(self):
-        """Chat model should have max_tokens=None (no artificial limit)."""
-        mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("max_tokens") is None
-
-    def test_chat_model_deployment_name(self):
-        """Chat model should use the configured deployment name."""
+    def test_general_tier(self):
         from rag_api.config import get_settings
 
-        mock = _reload_ai_module_with_mock()
-        assert (
-            mock.call_args_list[0].args[0]
-            == get_settings().AI_SERVICE_CHAT_DEPLOYMENT_NAME
-        )
+        settings = get_settings()
+        provider, model, config, options = self._calls()[0].args
+        assert provider == settings.AI_SERVICE_CHAT_MODEL_PROVIDER
+        assert model == settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME
+        assert config.api_key == settings.AI_SERVICE_API_KEY
+        assert options.streaming is True
+        assert options.max_retries == 3
+        # No artificial output limit.
+        assert "max_tokens" not in options.extra
 
-    def test_chat_model_provider(self):
-        """Chat model should use the configured provider."""
-        mock = _reload_ai_module_with_mock()
-        assert mock.call_args.kwargs.get("model_provider") == "openai"
+    def test_eval_tier_does_not_stream(self):
+        options = self._calls()[-1].args[3]
+        assert options.streaming is False
+        assert options.max_retries == 5
 
 
 class TestRAGAssistantConfig:

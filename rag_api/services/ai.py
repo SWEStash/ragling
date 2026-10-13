@@ -1,13 +1,17 @@
 from functools import lru_cache
 from typing import Optional
 
-from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import OpenAIEmbeddings
 from pydantic import BaseModel, Field
 
 from rag_api.config import get_settings
+from rag_api.providers import (
+    ChatOptions,
+    ProviderConfig,
+    build_chat_model,
+    build_embeddings,
+)
 
 settings = get_settings()
 
@@ -23,32 +27,48 @@ class SummaryWithLanguage(BaseModel):
 # LLMs and embeddings
 # ---------------------------------------------------------------------------
 
-embedding_model = OpenAIEmbeddings(
-    base_url=settings.AI_SERVICE_ENDPOINT,
-    api_key=settings.AI_SERVICE_API_KEY,
-    model=settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
+embedding_model = build_embeddings(
+    settings.AI_SERVICE_EMBEDDING_PROVIDER,
+    settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
+    ProviderConfig(
+        api_key=settings.AI_SERVICE_EMBEDDING_API_KEY,
+        endpoint=settings.AI_SERVICE_EMBEDDING_ENDPOINT,
+        api_version=settings.AI_SERVICE_EMBEDDING_API_VERSION,
+        region=settings.AI_SERVICE_EMBEDDING_REGION,
+    ),
+    settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
 )
 
 
-def create_chat_model(deployment_name: str, **overrides) -> BaseChatModel:
-    """Create a chat model instance via LangChain's provider-agnostic factory.
+def create_chat_model(
+    deployment_name: str,
+    *,
+    streaming: bool = True,
+    max_retries: int = 3,
+    timeout: float | None = None,
+    **extra,
+) -> BaseChatModel:
+    """Create a chat model on the configured provider.
 
     Public so tests and scripts that need custom knobs (e.g. Ragas requires
-    streaming=False) can build a model without importing any vendor package directly.
+    streaming=False) can build a model without importing any vendor package.
+    ``extra`` reaches the vendor client untouched.
     """
-    kwargs = dict(
-        base_url=settings.AI_SERVICE_ENDPOINT,
-        api_key=settings.AI_SERVICE_API_KEY,
-        max_tokens=None,
-        timeout=None,
-        max_retries=3,
-        streaming=True,
-    )
-    kwargs.update(overrides)
-    return init_chat_model(
+    return build_chat_model(
+        settings.AI_SERVICE_CHAT_MODEL_PROVIDER,
         deployment_name,
-        model_provider=settings.AI_SERVICE_CHAT_MODEL_PROVIDER,
-        **kwargs,
+        ProviderConfig(
+            api_key=settings.AI_SERVICE_API_KEY,
+            endpoint=settings.AI_SERVICE_ENDPOINT,
+            api_version=settings.AI_SERVICE_API_VERSION,
+            region=settings.AI_SERVICE_REGION,
+        ),
+        ChatOptions(
+            streaming=streaming,
+            max_retries=max_retries,
+            timeout=timeout,
+            extra=extra,
+        ),
     )
 
 
@@ -66,7 +86,6 @@ chat_model_nano = create_chat_model(settings.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAM
 # Eval tier — Ragas metrics and dataset generation.
 # Falls back eval → mini → general via Settings validator.
 # streaming=False: Ragas expects complete responses.
-# Provider-agnostic: uses init_chat_model like all other tiers.
 # Ragas PydanticPrompt detects BaseChatModel via is_langchain_llm() and
 # calls agenerate_prompt() directly — always async, no wrapper needed.
 chat_model_eval = create_chat_model(
