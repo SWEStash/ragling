@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from rag_api.models.db import DocumentChunk, DocumentSource, EmbeddingModel
 from tests.fixtures.sample_documents import (
     SAMPLE_DOCUMENTS,
-    cms_id,
+    chunk_id_for,
     seed_document_chunks,
     seed_vector_store,
 )
@@ -58,7 +58,7 @@ async def hybrid_seeded(
     """
     from langchain_postgres import PGVectorStore
 
-    seeded_ids = [cms_id(d["metadata"]["documentId"]) for d in SAMPLE_DOCUMENTS]
+    seeded_ids = [chunk_id_for(d["metadata"]["document_id"]) for d in SAMPLE_DOCUMENTS]
     factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
 
     # Pre-cleanup: idempotent guard against orphan rows from prior failed runs
@@ -593,8 +593,8 @@ async def metadata_aware_seeded(
 
     Body: a generic Spanish sentence with no proper nouns or year literals.
     Metadata:
-        - autores: "García López" (diacritic — tests unaccent + symmetric FTS)
-        - etiquetas: "validación, métricas" (multi-word tag)
+        - authors: "García López" (diacritic — tests unaccent + symmetric FTS)
+        - tags: "validación, métricas" (multi-word tag)
         - fecha: "2023-05-15" (year literal)
     """
     from langchain_postgres import PGVectorStore
@@ -619,7 +619,7 @@ async def metadata_aware_seeded(
     )
     embedded_content = metadata_header + body
 
-    chunk_id = cms_id("metadata-aware-doc-1")
+    chunk_id = chunk_id_for("metadata-aware-doc-1")
     inserted_embedding_model = False
     doc_source_id = None
 
@@ -650,9 +650,9 @@ async def metadata_aware_seeded(
                 embedding_model_id=embedding_model_id,
                 pgvector_table_name="rag_int_test",
                 metadata_={
-                    "titulo": "Uso de Modelos",
-                    "autores": "García López",
-                    "etiquetas": "validación, métricas",
+                    "title": "Uso de Modelos",
+                    "authors": "García López",
+                    "tags": "validación, métricas",
                     "fecha": "2023-05-15",
                     "language": "es",
                 },
@@ -759,7 +759,7 @@ class TestBM25MetadataAware:
     async def test_bm25_finds_document_by_accent_variant(
         self, metadata_aware_assistant, metadata_aware_seeded
     ):
-        """unaccent() lets 'Garcia' (no accent) match autores 'García' (with accent)."""
+        """unaccent() lets 'Garcia' (no accent) match authors 'García' (with accent)."""
         results = await metadata_aware_assistant._bm25_search(
             "Garcia", k=5, lang="es"
         )
@@ -824,7 +824,7 @@ class TestMetadataTsvSchema:
 
 
 # ---------------------------------------------------------------------------
-# Availability filtering (CMS `available`) against the real database
+# Availability filtering (`available`) against the real database
 # ---------------------------------------------------------------------------
 
 

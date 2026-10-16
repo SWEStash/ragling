@@ -115,7 +115,7 @@ def sample_documents() -> list[Document]:
             page_content="Neural networks combine layers with activation functions such as softmax.",
             metadata={
                 "source_url": "https://example.com/neural-networks",
-                "documentId": "cms-doc-1",
+                "document_id": "doc-1",
                 "title": "Neural Networks",
             },
         ),
@@ -123,7 +123,7 @@ def sample_documents() -> list[Document]:
             page_content="The gradient points in the direction in which the loss grows fastest.",
             metadata={
                 "source_url": "https://example.com/gradient",
-                "documentId": "cms-doc-2",
+                "document_id": "doc-2",
                 "title": "The Gradient",
             },
         ),
@@ -131,7 +131,7 @@ def sample_documents() -> list[Document]:
             page_content="Classical methods, such as linear regression, are easy to interpret.",
             metadata={
                 "source_url": "https://example.com/classical-methods",
-                "documentId": "cms-doc-3",
+                "document_id": "doc-3",
                 "title": "Classical methods",
             },
         ),

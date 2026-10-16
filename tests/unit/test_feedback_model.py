@@ -127,17 +127,3 @@ class TestMemoryItemLengthBounds:
             MemoryItem(key="x" * 101, content="hi")
 
 
-class TestEnqueueRequestLengthBounds:
-    """indexing bounds."""
-
-    def test_oversized_source_id_rejected(self):
-        from rag_api.models.indexing import EnqueueRequest
-
-        with pytest.raises(ValidationError):
-            EnqueueRequest(source_type="content", source_id="x" * 256)
-
-    def test_oversized_source_type_rejected(self):
-        from rag_api.models.indexing import EnqueueRequest
-
-        with pytest.raises(ValidationError):
-            EnqueueRequest(source_type="x" * 51, source_id="abc")

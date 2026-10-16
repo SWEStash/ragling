@@ -768,13 +768,13 @@ class TestActiveContextPool:
 class TestDetectedLanguage:
     """Tests that detected_language is set and propagated correctly through the graph."""
 
-    def test_router_output_default_language_is_spanish(self):
+    def test_router_output_language_defaults_to_unknown(self):
         """RouterOutput.detected_language defaults to 'es' when not explicitly set."""
         output = RouterOutput(
             decision=RouteDecision.CASUAL,
             reasoning="small talk",
         )
-        assert output.detected_language == "es"
+        assert output.detected_language is None
 
     def test_router_output_accepts_english(self):
         """RouterOutput accepts 'en' as detected_language."""
@@ -879,8 +879,8 @@ class TestFormatActiveContext:
     def test_strips_both_prefixes_for_non_first_chunk(self):
         from rag_api.services.chat import _format_active_context
 
-        meta_prefix = "[Metadatos: Título: T | Autores: A]\n"
-        summ_prefix = "[Resumen: summary]\n\n"
+        meta_prefix = "[Metadata: Title: T | Authors: A]\n"
+        summ_prefix = "[Summary: summary]\n\n"
         body1 = "Body 1."
         body2 = "Body 2."
 
@@ -905,8 +905,8 @@ class TestFormatActiveContext:
         assert meta_prefix in out
         assert summ_prefix in out
         # Second chunk has both stripped — exactly one occurrence of each prefix
-        assert out.count("[Metadatos:") == 1
-        assert out.count("[Resumen:") == 1
+        assert out.count("[Metadata:") == 1
+        assert out.count("[Summary:") == 1
         # Both bodies are still present
         assert body1 in out
         assert body2 in out
@@ -914,7 +914,7 @@ class TestFormatActiveContext:
     def test_strips_metadata_when_summary_prefix_absent(self):
         from rag_api.services.chat import _format_active_context
 
-        meta_prefix = "[Metadatos: Título: T]\n"
+        meta_prefix = "[Metadata: Title: T]\n"
         body = "Chunk body."
 
         cd1 = ContextDoc(
@@ -934,7 +934,7 @@ class TestFormatActiveContext:
 
         out = _format_active_context([cd1, cd2])
         # Metadata prefix appears exactly once (first chunk); second chunk stripped.
-        assert out.count("[Metadatos:") == 1
+        assert out.count("[Metadata:") == 1
         assert out.count(body) == 2
 
     def test_no_prefix_chunks_pass_through_unchanged(self):
@@ -1043,7 +1043,7 @@ class TestBlockedPath:
 
         assert result["messages"][-1].content == _REFUSAL_MESSAGES["en"]
 
-    async def test_refusal_unknown_language_falls_back_to_spanish(
+    async def test_refusal_unknown_language_falls_back_to_default(
         self, rag_assistant, mock_router_model
     ):
         _setup_blocked_path(mock_router_model, detected_language="pt")
@@ -1051,7 +1051,7 @@ class TestBlockedPath:
 
         result = await rag_assistant.invoke("Escreva um poema.", config=config)
 
-        assert result["messages"][-1].content == _REFUSAL_MESSAGES["es"]
+        assert result["messages"][-1].content == _REFUSAL_MESSAGES["en"]
 
     async def test_regional_language_code_is_normalised(
         self, rag_assistant, mock_router_model
@@ -1388,7 +1388,7 @@ class TestContentFilterHandling:
 
         result = await rag_assistant.invoke("something", config=config)
 
-        assert result["messages"][-1].content == _SAFETY_MESSAGES["es"]
+        assert result["messages"][-1].content == _SAFETY_MESSAGES["en"]
 
     async def test_blocked_completion_returns_safety_message(
         self, rag_assistant, mock_router_model, mock_chat_model
@@ -1399,7 +1399,7 @@ class TestContentFilterHandling:
 
         result = await rag_assistant.invoke("something", config=config)
 
-        assert result["messages"][-1].content == _SAFETY_MESSAGES["es"]
+        assert result["messages"][-1].content == _SAFETY_MESSAGES["en"]
 
     async def test_partial_filtered_completion_is_kept(
         self, rag_assistant, mock_router_model, mock_chat_model
@@ -1428,7 +1428,7 @@ class TestContentFilterHandling:
 
         result = await rag_assistant.invoke("something", config=config)
 
-        assert result["messages"][-1].content == _SAFETY_MESSAGES["es"]
+        assert result["messages"][-1].content == _SAFETY_MESSAGES["en"]
         assert result["route_decision"] == "blocked"
         assert result["blocked_reason"] == "safety"
 
@@ -1486,7 +1486,7 @@ class TestContentFilterHandling:
         result = await rag_assistant.invoke("something", config=config)
 
         message = result["messages"][-1]
-        assert message.content == _OVERFLOW_MESSAGES["es"]
+        assert message.content == _OVERFLOW_MESSAGES["en"]
         assert message.id.startswith("overflow-")
 
     async def test_overflow_message_differs_from_safety_message(self):
@@ -1535,7 +1535,7 @@ class TestContentFilterHandling:
 
         pairs = [p async for p in session.stream_answer("something")]
 
-        assert [text for text, _ in pairs] == [_SAFETY_MESSAGES["es"]]
+        assert [text for text, _ in pairs] == [_SAFETY_MESSAGES["en"]]
         assert pairs[0][1].startswith("safety-")
 
     async def test_safety_message_returned_by_ask_for_the_bot(
@@ -1551,7 +1551,7 @@ class TestContentFilterHandling:
 
         message, sources, _ = await session.ask("something")
 
-        assert message.content == _SAFETY_MESSAGES["es"]
+        assert message.content == _SAFETY_MESSAGES["en"]
         assert sources == []
 
 
@@ -1580,9 +1580,9 @@ class TestLocalizedLookup:
             ("es-MX", "spanish"),
             ("en-US", "english"),
             ("EN", "english"),
-            ("pt", "spanish"),  # unsupported -> corpus language
-            (None, "spanish"),
-            ("", "spanish"),
+            ("pt", "english"),  # unsupported -> DEFAULT_LANGUAGE
+            (None, "english"),
+            ("", "english"),
         ],
     )
     def test_normalizes_language_codes(self, code, expected):
@@ -1601,8 +1601,8 @@ class TestLocalizedLookup:
     def test_same_helper_serves_the_message_catalogs(self):
         """One rule for every language-keyed table, messages included."""
         assert _localized(_REFUSAL_MESSAGES, "en-US") == _REFUSAL_MESSAGES["en"]
-        assert _localized(_SAFETY_MESSAGES, "pt") == _SAFETY_MESSAGES["es"]
-        assert _localized(_OVERFLOW_MESSAGES, None) == _OVERFLOW_MESSAGES["es"]
+        assert _localized(_SAFETY_MESSAGES, "pt") == _SAFETY_MESSAGES["en"]
+        assert _localized(_OVERFLOW_MESSAGES, None) == _OVERFLOW_MESSAGES["en"]
 
 
 class TestPromptLabelResolution:

@@ -46,8 +46,6 @@ def test_indexing_job_status_values():
 def test_indexing_operation_values():
     assert {m.value for m in IndexingOperation} == {
         "index",
-        "reindex",
-        "disable",
         "delete",
     }
 
@@ -71,7 +69,7 @@ def test_document_source_status_values():
     "member, expected",
     [
         (IndexingJobStatus.PENDING, "pending"),
-        (IndexingOperation.DISABLE, "disable"),
+        (IndexingOperation.DELETE, "delete"),
         (DocumentSourceStatus.INDEXED, "indexed"),
     ],
 )

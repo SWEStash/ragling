@@ -30,8 +30,6 @@ def _make_settings_with_langfuse():
         AI_SERVICE_ENDPOINT="https://test.openai.azure.com/",
         AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-4o-mini",
         AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME="text-embedding-3-small",
-        CMS_URL="http://localhost:1400",
-        CMS_API_TOKEN="tok",
         LANGFUSE_PUBLIC_KEY="pub",
         LANGFUSE_SECRET_KEY="sec",
         LANGFUSE_HOST="http://lf:3000",
@@ -44,8 +42,6 @@ def _make_settings_without_langfuse(**missing):
         AI_SERVICE_ENDPOINT="https://test.openai.azure.com/",
         AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-4o-mini",
         AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME="text-embedding-3-small",
-        CMS_URL="http://localhost:1400",
-        CMS_API_TOKEN="tok",
         LANGFUSE_PUBLIC_KEY="pub",
         LANGFUSE_SECRET_KEY="sec",
         LANGFUSE_HOST="http://lf:3000",
@@ -95,7 +91,6 @@ class TestGetObservabilityBackend:
 
     def test_conforms_to_protocol(self):
         from rag_api.services.feedback import (
-            LangfuseBackend,
             NullBackend,
             ObservabilityBackend,
             get_observability_backend,

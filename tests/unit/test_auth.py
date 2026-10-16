@@ -12,7 +12,6 @@ Tests cover:
 
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
 
 import jwt
 import pytest
@@ -290,34 +289,32 @@ class TestGetCurrentUser:
 
         assert result.external_id == "42"
 
-    async def test_service_key_invalid_user_id_format_raises_400(self):
+
+
+    async def test_service_key_user_id_too_long_raises_400(self):
         from rag_api.dependencies import get_current_user
 
-        request = self._make_request(
-            service_key="my-service-key", user_id="service-user-7"
-        )
-        db = self._make_db()
+        request = self._make_request(service_key="my-service-key", user_id="x" * 256)
         settings = self._make_settings(service_service_key="my-service-key")
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request=request, db=db, settings=settings)
+            await get_current_user(request=request, db=self._make_db(), settings=settings)
 
         assert exc_info.value.status_code == 400
-        assert "numeric" in exc_info.value.detail.lower()
 
-    async def test_service_key_user_id_path_traversal_raises_400(self):
+    async def test_service_key_accepts_non_numeric_user_id(self):
         from rag_api.dependencies import get_current_user
+        from rag_api.models.db import User
 
-        request = self._make_request(
-            service_key="my-service-key", user_id="../admin"
-        )
-        db = self._make_db()
+        existing_user = MagicMock(spec=User)
+        request = self._make_request(service_key="my-service-key", user_id="user-7f3a")
         settings = self._make_settings(service_service_key="my-service-key")
 
-        with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request=request, db=db, settings=settings)
+        result = await get_current_user(
+            request=request, db=self._make_db(existing_user), settings=settings
+        )
 
-        assert exc_info.value.status_code == 400
+        assert result is existing_user
 
     async def test_service_key_missing_user_id_raises_400(self):
         from rag_api.dependencies import get_current_user
@@ -357,32 +354,7 @@ class TestGetCurrentUser:
 
     # --- X-User-Id range validation ---
 
-    async def test_service_key_user_id_zero_raises_400(self):
-        from rag_api.dependencies import get_current_user
 
-        request = self._make_request(service_key="my-service-key", user_id="0")
-        db = self._make_db()
-        settings = self._make_settings(service_service_key="my-service-key")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request=request, db=db, settings=settings)
-
-        assert exc_info.value.status_code == 400
-        assert "range" in exc_info.value.detail.lower()
-
-    async def test_service_key_user_id_overflow_raises_400(self):
-        from rag_api.dependencies import get_current_user
-
-        overflow_id = str(2**64)  # exceeds int64 max
-        request = self._make_request(service_key="my-service-key", user_id=overflow_id)
-        db = self._make_db()
-        settings = self._make_settings(service_service_key="my-service-key")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request=request, db=db, settings=settings)
-
-        assert exc_info.value.status_code == 400
-        assert "range" in exc_info.value.detail.lower()
 
     async def test_service_key_user_id_minimum_valid_passes(self):
         from rag_api.dependencies import get_current_user
@@ -437,58 +409,6 @@ class TestValidateApiKey:
         from rag_api.services.auth import validate_api_key
 
         assert validate_api_key("secret-key-extra", ["secret-key"]) is False
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# 3b. validate_webhook_signature
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestValidateWebhookSignature:
-    """Tests for rag_api.services.auth.validate_webhook_signature."""
-
-    _SECRET = "test-webhook-secret-32-chars-xxxxx"
-    _BODY = b'{"event":"entry.update","entry":{"id":1}}'
-
-    def _sig(self, body: bytes = None, secret: str = None) -> str:
-        import hashlib
-        import hmac as _hmac
-
-        return _hmac.new(
-            (secret or self._SECRET).encode(),
-            body if body is not None else self._BODY,
-            hashlib.sha256,
-        ).hexdigest()
-
-    def test_accepts_correct_signature(self):
-        from rag_api.services.auth import validate_webhook_signature
-
-        assert validate_webhook_signature(self._BODY, self._sig(), self._SECRET) is True
-
-    def test_rejects_wrong_signature(self):
-        from rag_api.services.auth import validate_webhook_signature
-
-        assert (
-            validate_webhook_signature(self._BODY, "0" * 64, self._SECRET) is False
-        )
-
-    def test_rejects_tampered_body(self):
-        from rag_api.services.auth import validate_webhook_signature
-
-        good = self._sig()
-        tampered = self._BODY + b"x"
-        assert validate_webhook_signature(tampered, good, self._SECRET) is False
-
-    def test_rejects_wrong_secret(self):
-        from rag_api.services.auth import validate_webhook_signature
-
-        good = self._sig(secret="other-secret")
-        assert validate_webhook_signature(self._BODY, good, self._SECRET) is False
-
-    def test_rejects_empty_signature(self):
-        from rag_api.services.auth import validate_webhook_signature
-
-        assert validate_webhook_signature(self._BODY, "", self._SECRET) is False
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -581,94 +501,3 @@ class TestRequireApiKey:
         await require_api_key(request=request, settings=settings)  # no exception
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# 5. require_cms_signature dependency
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestRequireCmsSignature:
-    """Tests for rag_api.dependencies.require_cms_signature."""
-
-    _SECRET = "webhook-secret-32chars-xxxxxxxxxxx"
-    _BODY = b'{"event":"entry.update"}'
-
-    def _sig(self) -> str:
-        import hashlib
-        import hmac as _hmac
-
-        return _hmac.new(self._SECRET.encode(), self._BODY, hashlib.sha256).hexdigest()
-
-    def _make_request(self, signature=None, body=None) -> MagicMock:
-        request = MagicMock()
-        headers = {}
-        if signature is not None:
-            headers["X-CMS-Signature"] = signature
-        request.headers = headers
-        request.body = AsyncMock(return_value=body if body is not None else self._BODY)
-        return request
-
-    def _make_settings(
-        self, *, secret=_SECRET, is_production=False, auth_disabled=False
-    ) -> MagicMock:
-        s = MagicMock()
-        s.CMS_WEBHOOK_SECRET = secret
-        s.IS_PRODUCTION = is_production
-        s.AUTH_DISABLED = auth_disabled
-        return s
-
-    async def test_auth_disabled_bypasses(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=None)
-        settings = self._make_settings(auth_disabled=True, secret=None)
-        await require_cms_signature(request=request, settings=settings)
-
-    async def test_dev_no_secret_skipped(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=None)
-        settings = self._make_settings(secret=None, is_production=False)
-        await require_cms_signature(request=request, settings=settings)
-
-    async def test_production_missing_secret_raises_500(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature="anything")
-        settings = self._make_settings(secret=None, is_production=True)
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-        assert exc_info.value.status_code == 500
-
-    async def test_missing_signature_header_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=None)
-        settings = self._make_settings()
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-        assert exc_info.value.status_code == 401
-
-    async def test_valid_signature_passes(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=self._sig())
-        settings = self._make_settings()
-        await require_cms_signature(request=request, settings=settings)
-
-    async def test_invalid_signature_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature="0" * 64)
-        settings = self._make_settings()
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-        assert exc_info.value.status_code == 401
-
-    async def test_tampered_body_raises_401(self):
-        from rag_api.dependencies import require_cms_signature
-
-        request = self._make_request(signature=self._sig(), body=self._BODY + b"x")
-        settings = self._make_settings()
-        with pytest.raises(HTTPException) as exc_info:
-            await require_cms_signature(request=request, settings=settings)
-        assert exc_info.value.status_code == 401

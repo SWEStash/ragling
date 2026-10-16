@@ -849,7 +849,7 @@ class TestWithRealPgVector:
         # Verify documents have expected metadata keys
         for m in context:
             assert "source_url" in m
-            assert "documentId" in m
+            assert "document_id" in m
             assert "title" in m
 
     async def test_retrieved_docs_from_seeded_set(
@@ -863,10 +863,10 @@ class TestWithRealPgVector:
 
         context = await pg_integration_assistant.get_sources(config)
         valid_ids = {f"cms-{str(i).zfill(3)}" for i in range(1, 26)}
-        seeded_docs = [m for m in context if m.get("documentId") in valid_ids]
+        seeded_docs = [m for m in context if m.get("document_id") in valid_ids]
         assert len(seeded_docs) > 0, (
             f"Expected at least one seeded document, got IDs: "
-            f"{[m.get('documentId') for m in context]}"
+            f"{[m.get('document_id') for m in context]}"
         )
 
     async def test_high_threshold_filters_results(
@@ -1092,7 +1092,7 @@ class TestHybridSearchIntegration:
 
 
 class TestDisabledContextPruning:
-    """Content hidden in the CMS must leave the conversation state too."""
+    """Content hidden must leave the conversation state too."""
 
     async def test_disabled_doc_pruned_on_sufficient_turn(
         self,
@@ -1115,8 +1115,8 @@ class TestDisabledContextPruning:
 
         ctx_t1 = integration_assistant.graph.get_state(config).values["active_context"]
         assert len(ctx_t1) > 0
-        hidden_doc_id = ctx_t1[0].metadata.get("documentId")
-        assert hidden_doc_id, "seeded chunks must carry documentId"
+        hidden_doc_id = ctx_t1[0].metadata.get("document_id")
+        assert hidden_doc_id, "seeded chunks must carry document_id"
 
         # Make the availability query report that document as hidden.
         hidden_row = MagicMock()
@@ -1132,5 +1132,5 @@ class TestDisabledContextPruning:
 
         ctx_t2 = integration_assistant.graph.get_state(config).values["active_context"]
         assert all(
-            cd.metadata.get("documentId") != hidden_doc_id for cd in ctx_t2
+            cd.metadata.get("document_id") != hidden_doc_id for cd in ctx_t2
         )

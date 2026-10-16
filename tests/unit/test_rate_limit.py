@@ -1,7 +1,7 @@
 """Unit tests for RateLimiterService and the FastAPI rate-limit dependencies."""
 
 import hashlib
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException

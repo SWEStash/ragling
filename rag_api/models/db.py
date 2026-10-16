@@ -41,8 +41,6 @@ class IndexingOperation(StrEnum):
     """What an ``indexing_queue`` job asks the worker to do."""
 
     INDEX = "index"
-    REINDEX = "reindex"
-    DISABLE = "disable"
     DELETE = "delete"
 
 
@@ -176,7 +174,7 @@ class EmbeddingModel(Base):
 
 class DocumentSource(Base):
     """
-    One row per source document (a CMS article, a PDF).
+    One row per document submitted to the content API.
     Tracks provenance, change detection, and which model generated its chunks.
 
     pgvector_table_name stores the name of the langchain_postgres v2 collection table
@@ -189,8 +187,7 @@ class DocumentSource(Base):
         UniqueConstraint(
             "source_type",
             "source_id",
-            "language",
-            name="uq_document_sources_type_id_lang",
+            name="uq_document_sources_type_id",
         ),
         Index(
             "ix_document_sources_pgvector_table_status", "pgvector_table_name", "status"
@@ -228,17 +225,15 @@ class DocumentSource(Base):
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    source_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    # Drives to_tsvector() config in document_chunks; None when CMS has no localization
+    # Language declared by the client; None means detect it while indexing
     language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     # Values: DocumentSourceStatus
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=DocumentSourceStatus.PENDING.value
     )
-    # Mirrors the CMS `available` flag. False hides the source from every
-    # retrieval path while keeping its chunks and vectors intact, so re-enabling
-    # is a plain re-index.
+    # False hides the document from every retrieval path while keeping its chunks
+    # and vectors intact, so showing it again costs nothing.
     available: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
@@ -249,8 +244,13 @@ class DocumentSource(Base):
     last_indexed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # What to index: [{"kind": "file"|"text", "name", "path"} | {"kind": "url", "url"}].
+    # Kept so a re-index never needs the client to send the content again.
+    inputs: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB, nullable=True)
-    # Weighted FTS vector built from title + autores + etiquetas + fecha at index
+    # Weighted FTS vector built from title + authors + tags + date at index
     # time (with unaccent applied). OR-joined into BM25 Stage 1 so author/tag/year
     # queries surface chunks whose document metadata matches even when the chunk
     # body does not contain the query terms.
@@ -317,7 +317,7 @@ class DocumentChunk(Base):
 
 class IndexingQueue(Base):
     """
-    Async job queue for document processing from CMS webhooks or cron.
+    Async job queue for document processing.
     Workers use SELECT … FOR UPDATE SKIP LOCKED against the partial index
     ix_indexing_queue_pending which only covers status='pending' rows.
     """
@@ -327,12 +327,19 @@ class IndexingQueue(Base):
         # Worker polling index — stays small because it covers only pending rows
         Index(
             "ix_indexing_queue_pending",
-            "priority",
             "scheduled_at",
             postgresql_where=text(f"status = '{IndexingJobStatus.PENDING.value}'"),
         ),
         # Deduplication check before enqueuing
-        Index("ix_indexing_queue_source", "source_type", "source_id", "language"),
+        Index("ix_indexing_queue_source", "source_type", "source_id"),
+        # Two workers must never process the same document at once
+        Index(
+            "uq_indexing_queue_one_processing",
+            "source_type",
+            "source_id",
+            unique=True,
+            postgresql_where=text(f"status = '{IndexingJobStatus.PROCESSING.value}'"),
+        ),
     )
 
     id: Mapped[uuid4] = mapped_column(
@@ -345,7 +352,6 @@ class IndexingQueue(Base):
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     # Values: IndexingOperation
     operation: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=IndexingOperation.INDEX.value
@@ -354,7 +360,6 @@ class IndexingQueue(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=IndexingJobStatus.PENDING.value
     )
-    priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     max_attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=3)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

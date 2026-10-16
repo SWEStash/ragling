@@ -1,6 +1,7 @@
 import re
 from functools import lru_cache
-from typing import ClassVar, Optional
+from pathlib import Path
+from typing import ClassVar, Literal, Optional
 
 from pydantic import (
     AnyUrl,
@@ -49,7 +50,7 @@ class Settings(BaseSettings):
     def cors_origins(self) -> list[str]:
         return [o.strip() for o in self.BACKEND_CORS_ORIGINS.split(",") if o.strip()]
 
-    # Conexion a la DB del servicio
+    # Service database connection
     POSTGRES_HOST: str = Field("localhost")
     POSTGRES_PORT: str = Field("5432")
     POSTGRES_USER: str = Field("postgres")
@@ -127,20 +128,20 @@ class Settings(BaseSettings):
     # e2e / eval traffic in the Langfuse UI.
     LANGFUSE_TRACING_ENVIRONMENT: Optional[str] = Field(None)
 
-    # CMS config
-    CMS_URL: str
-    CMS_API_TOKEN: str
-    # Public frontend base URL for CMS content pages (e.g. "https://example.org/contents").
-    # When set, the chat API returns <PUBLIC_CONTENT_BASE_URL>/<source_id> as the source URL
-    # instead of the raw source URL (PDF, YouTube, etc.).
+    # Public site where documents can be read (e.g. "https://example.org/library").
+    # When set, a document without its own public_url is cited as
+    # <PUBLIC_CONTENT_BASE_URL>/<external_id>.
     PUBLIC_CONTENT_BASE_URL: Optional[str] = Field(None)
 
     # API PORT
     API_PORT: int = Field(8000)
 
+    # Language assumed when it cannot be detected: "en" or "es".
+    DEFAULT_LANGUAGE: Literal["en", "es"] = Field("en")
+
     # RAG_TUNING
     RAG_THRESHOLD_SCORE: float = Field(0.5)
-    RAG_ASSISTANT_NAME: str = Field("Asistente")
+    RAG_ASSISTANT_NAME: str = Field("Assistant")
     # Name of the Langfuse text prompt used by the router node.
     RAG_ROUTER_PROMPT_NAME: str = Field("rag-router")
     # Name of the Langfuse text prompt for the shared base system prompt
@@ -159,7 +160,7 @@ class Settings(BaseSettings):
     RAG_RETRIEVAL_K: int = Field(15)
     # Multiplier applied to RAG_RETRIEVAL_K by the dense retriever before its
     # availability filter runs. The vector search cannot join document_sources,
-    # so content hidden in the CMS is dropped after the fact; over-fetching keeps
+    # so unavailable content is dropped after the fact; over-fetching keeps
     # the surviving pool at RAG_RETRIEVAL_K instead of shrinking it.
     RAG_DENSE_OVERFETCH: int = Field(3)
     # Max documents kept in the active context pool across conversation turns.
@@ -174,16 +175,20 @@ class Settings(BaseSettings):
     INDEXING_CHUNK_SIZE: int = Field(512)
     INDEXING_CHUNK_OVERLAP: int = Field(50)
     INDEXING_WORKER_POLL_INTERVAL: float = Field(5.0)
-    # Seconds after indexing during which a new enqueue is silently dropped.
-    # Prevents the post-index CMS update (indexed_at/resumen) from triggering
-    # an infinite webhook → re-index loop.
-    INDEXING_POST_INDEX_COOLDOWN_SECONDS: int = Field(3600, ge=60)
+    # A job still "processing" after this long is assumed lost to a crash and is
+    # picked up again. Keep it above the time your largest document needs.
+    INDEXING_JOB_LEASE_MINUTES: int = Field(120, gt=0)
+    # Prepend an LLM summary of the source to each chunk before embedding. Improves
+    # retrieval for one cheap call per source; turn off for zero LLM indexing cost.
+    INDEXING_SUMMARIES_ENABLED: bool = Field(True)
+    # Where uploaded files are kept so documents can be re-indexed.
+    UPLOAD_DIR: Path = Field(Path("data/uploads"))
     # Dimensions of the active embedding model (text-embedding-3-small = 1536)
     AI_SERVICE_EMBEDDING_DIMENSIONS: int = Field(1536)
     # Minimum total characters for loaded content to be considered non-thin
     INDEXING_MIN_CONTENT_CHARS: int = Field(200)
     # Security limits for document loading
-    # Sizes in MB, keep the download cap aligned with the CMS upload limit.
+    # In MB. The download cap also applies to each upload request.
     INDEXING_MAX_DOWNLOAD_MB: int = Field(500, gt=0)
     INDEXING_MAX_DECOMPRESSED_MB: int = Field(1024, gt=0)
     # Cap for loaders that must hold the whole download in memory (external web
@@ -223,14 +228,10 @@ class Settings(BaseSettings):
     # Comma-separated static API keys for machine-to-machine access
     M2M_API_KEYS: Optional[str] = Field(None)
 
-    # Shared secret for HS256 JWTs minted by the frontend gateway
+    # Shared secret for HS256 user JWTs, minted by your frontend or gateway
     ASSISTANT_JWT_SECRET: Optional[str] = Field(None)
     # Service key for Trusted service (X-Service-Key header)
     TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
-    # Shared HMAC-SHA256 secret used to sign CMS webhook payloads.
-    # CMS (lifecycle hook) computes hex(HMAC) of the raw body and sends it as
-    # X-CMS-Signature; rag-api verifies on /indexing/webhook.
-    CMS_WEBHOOK_SECRET: Optional[str] = Field(None)
 
     # Rate limiting (LLM generation and M2M endpoints only)
     # Set RATE_LIMIT_ENABLED=False to disable globally (e.g. in integration tests).
@@ -283,11 +284,10 @@ class Settings(BaseSettings):
                 _check("M2M_API_KEYS entry", token, required=True)
         else:
             errors.append("M2M_API_KEYS must be set in production")
-        # TRUSTED_SERVICE_KEY is optional (only used if Trusted service is enabled),
+        # TRUSTED_SERVICE_KEY is optional (only used by trusted backends),
         # but if set, must be strong.
         if self.TRUSTED_SERVICE_KEY is not None:
             _check("TRUSTED_SERVICE_KEY", self.TRUSTED_SERVICE_KEY, required=False)
-        _check("CMS_WEBHOOK_SECRET", self.CMS_WEBHOOK_SECRET, required=True)
 
         if errors:
             raise ValueError("Insecure production config: " + "; ".join(errors))
@@ -353,6 +353,8 @@ class Settings(BaseSettings):
     class Config:
         case_sensitive = True
         env_file = ".env"
+        # .env is shared with Docker Compose and other tools.
+        extra = "ignore"
 
 
 @lru_cache()

@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 async def upsert_feedback(db: AsyncSession, body: FeedbackInput) -> Feedback:
-    result = await db.execute(select(Feedback).where(Feedback.message_id == body.message_id))
+    result = await db.execute(
+        select(Feedback).where(Feedback.message_id == body.message_id)
+    )
     feedback = result.scalar_one_or_none()
 
     if feedback is None:
@@ -107,7 +109,11 @@ class NullBackend:
 
 
 def get_observability_backend(settings: Settings) -> ObservabilityBackend:
-    if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
+    if (
+        settings.LANGFUSE_PUBLIC_KEY
+        and settings.LANGFUSE_SECRET_KEY
+        and settings.LANGFUSE_HOST
+    ):
         return LangfuseBackend(settings)
     return NullBackend()
 
@@ -146,5 +152,7 @@ async def post_observability_score(
 
     except Exception:
         logger.error(
-            "Failed to post score to observability backend (trace_id=%s)", trace_id, exc_info=True
+            "Failed to post score to observability backend (trace_id=%s)",
+            trace_id,
+            exc_info=True,
         )

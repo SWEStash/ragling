@@ -1,11 +1,9 @@
-import hashlib
 import hmac
 
 import jwt as _jwt
 from fastapi import HTTPException, status
 
 from rag_api.config import Settings
-
 
 # ---------------------------------------------------------------------------
 # Internal JWT authentication - User authentication (HS256)
@@ -53,14 +51,3 @@ def validate_internal_jwt(token: str, settings: Settings) -> dict:
 def validate_api_key(key: str, valid_keys: list[str]) -> bool:
     """Constant-time check of a submitted key against a list of valid keys."""
     return any(hmac.compare_digest(key, vk) for vk in valid_keys)
-
-
-# ---------------------------------------------------------------------------
-# Webhook signature verification (HMAC-SHA256)
-# ---------------------------------------------------------------------------
-
-
-def validate_webhook_signature(raw_body: bytes, signature: str, secret: str) -> bool:
-    """Constant-time check that hex(HMAC-SHA256(secret, raw_body)) == signature."""
-    expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)

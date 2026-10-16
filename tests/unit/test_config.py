@@ -111,7 +111,6 @@ _PROD_SECRETS = {
     "POSTGRES_PASSWORD": "x" * 32,
     "ASSISTANT_JWT_SECRET": "x" * 32,
     "M2M_API_KEYS": "x" * 32,
-    "CMS_WEBHOOK_SECRET": "x" * 32,
     "BACKEND_CORS_ORIGINS": "https://example.com",
 }
 
@@ -198,7 +197,6 @@ class TestProductionSecretValidation:
             POSTGRES_PASSWORD=self._strong,
             ASSISTANT_JWT_SECRET=self._strong,
             M2M_API_KEYS=self._strong,
-            CMS_WEBHOOK_SECRET=self._strong,
             BACKEND_CORS_ORIGINS="https://example.com",
         )
 
@@ -314,24 +312,6 @@ class TestCORSHardening:
         assert s.cors_origins == ["http://localhost:3000"]
 
 
-class TestCmsWebhookSecretValidation:
-    """CMS_WEBHOOK_SECRET required and strong in production."""
-
-    def test_production_rejects_missing_secret(self):
-        kwargs = dict(_PROD_SECRETS)
-        kwargs["CMS_WEBHOOK_SECRET"] = None
-        with pytest.raises(ValueError, match="CMS_WEBHOOK_SECRET"):
-            fake_settings(ENV="production", **kwargs)
-
-    def test_production_rejects_weak_secret(self):
-        kwargs = dict(_PROD_SECRETS)
-        kwargs["CMS_WEBHOOK_SECRET"] = "secret"
-        with pytest.raises(ValueError, match="weak/default|chars in production"):
-            fake_settings(ENV="production", **kwargs)
-
-    def test_dev_allows_missing_secret(self):
-        s = fake_settings(ENV="development", CMS_WEBHOOK_SECRET=None)
-        assert s.CMS_WEBHOOK_SECRET is None
 
 
 class TestGetSettingsCache:

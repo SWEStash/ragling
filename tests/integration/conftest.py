@@ -57,9 +57,9 @@ def _disable_langfuse_tracing_for_integration():
 def _mock_generate_summary_with_language():
     """Patch generate_summary_with_language for all integration tests.
 
-    Integration tests mock all external I/O (LLM, CMS, Docling). This fixture
+    Integration tests mock all external I/O (LLM, Docling). This fixture
     prevents the language detection call from reaching the real chat_model_nano.
-    Default language 'es' matches the CMS locale used in most test jobs.
+    Default language 'es' matches the language of most test documents.
     Tests that exercise English FTS can add an inner patch override returning
     language='en' inside their own with-patch block.
     """

@@ -18,7 +18,7 @@ logging.basicConfig(
 )
 
 _SENSITIVE_HEADER_RE = re.compile(
-    r"(authorization|x-api-key|x-service-key|x-cms-signature|x-user-id)"
+    r"(authorization|x-api-key|x-service-key|x-user-id)"
     r"\s*[=:]\s*\S+",
     re.IGNORECASE,
 )
@@ -30,7 +30,9 @@ class _SensitiveHeaderFilter(logging.Filter):
             record.msg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", record.msg)
         if record.args:
             redacted = []
-            for arg in (record.args if isinstance(record.args, tuple) else (record.args,)):
+            for arg in (
+                record.args if isinstance(record.args, tuple) else (record.args,)
+            ):
                 if isinstance(arg, str):
                     arg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", arg)
                 redacted.append(arg)
@@ -55,18 +57,13 @@ docs_url = "/docs" if not settings.IS_PRODUCTION else None
 
 root_router = APIRouter()
 app = FastAPI(
-    title="RAG API",
-    description="RAG service API backend",
+    title="Ragling",
+    description="Cost-conscious, self-hosted RAG service",
     openapi_url=openapi_url,
     redoc_url=redoc_url,
     docs_url=docs_url,
     version=settings.API_VERSION,
     lifespan=lifespan,
-    contact={
-        "name": "Mariano Aprea",
-        "url": "https://github.com/maprea",
-        "email": "26773917+maprea@users.noreply.github.com",
-    },
     license_info={"name": "MIT"},
 )
 
@@ -96,7 +93,9 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Content-Security-Policy"] = "default-src 'self'"
     if settings.IS_PRODUCTION:
-        response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=63072000; includeSubDomains"
+        )
     return response
 
 

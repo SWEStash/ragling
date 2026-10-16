@@ -9,7 +9,7 @@ class MemoryItem(BaseModel):
     key: str = Field(
         ...,
         max_length=100,
-        description="Unique key for this memory (e.g. 'nombre', 'campo')",
+        description="Unique key for this memory (e.g. 'name', 'location')",
     )
     content: str = Field(
         ..., max_length=4000, description="The memory content in natural language"

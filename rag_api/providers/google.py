@@ -34,7 +34,9 @@ SPEC = ProviderSpec(
     build_chat=build_chat,
     build_embeddings=build_embeddings,
     stop_reason_keys=("finish_reason", "finishReason"),
-    content_filter_stop_reasons=frozenset({"safety", "prohibited_content", "blocklist"}),
+    content_filter_stop_reasons=frozenset(
+        {"safety", "prohibited_content", "blocklist"}
+    ),
     content_filter_error_markers=(
         "prohibited_content",
         "blockedreason",

@@ -19,8 +19,12 @@ settings = get_settings()
 class SummaryWithLanguage(BaseModel):
     """Structured output for generate_summary_with_language."""
 
-    summary: str = Field(description="Brief summary in the content's original language.")
-    language: str = Field(description="ISO 639-1 code of the content language (e.g. 'es', 'en').")
+    summary: str = Field(
+        description="Brief summary in the content's original language."
+    )
+    language: str = Field(
+        description="ISO 639-1 code of the content language (e.g. 'es', 'en')."
+    )
 
 
 # ---------------------------------------------------------------------------

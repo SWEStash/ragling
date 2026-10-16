@@ -30,7 +30,7 @@ def _addrinfo(ip: str):
 def _make_settings(**overrides):
     from rag_api.config import Settings
 
-    return Settings(CMS_API_TOKEN="test-token", **overrides)
+    return Settings(**overrides)
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +79,7 @@ class TestValidateUrl:
             with patch("socket.getaddrinfo", return_value=_addrinfo(private_ip)):
                 with pytest.raises(ValueError, match="private/reserved"):
                     self.validate(
-                        f"http://internal.corp/", ["http", "https"]
+                        "http://internal.corp/", ["http", "https"]
                     )
 
     def test_rejects_link_local_metadata_ip(self):
@@ -192,7 +192,6 @@ class TestLoadSourcePropagatesResolvedIp:
         from rag_api.services.indexing import _load_source
 
         settings = _make_settings(
-            CMS_URL="https://cms.example.com",
             INDEXING_ALLOWED_URL_SCHEMES=["http", "https"],
         )
 
@@ -213,28 +212,25 @@ class TestLoadSourcePropagatesResolvedIp:
         assert call_kwargs.kwargs.get("resolved_ip") == "1.2.3.4"
 
     @pytest.mark.asyncio
-    async def test_compressed_receives_resolved_ip(self):
+    async def test_archive_receives_resolved_ip(self, tmp_path):
         from rag_api.services.indexing import _load_source
 
-        settings = _make_settings(
-            CMS_URL="https://cms.example.com",
-            INDEXING_ALLOWED_URL_SCHEMES=["http", "https"],
-        )
+        settings = _make_settings(INDEXING_ALLOWED_URL_SCHEMES=["http", "https"])
+        download = tmp_path / "download"
+        download.mkdir()
 
         with (
             patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4"),
             patch(
-                "rag_api.services.indexing._load_compressed",
-                new=AsyncMock(
-                    return_value=[MagicMock(page_content="archive", metadata={})]
-                ),
-            ) as mock_compressed,
+                "rag_api.services.indexing._download_to_temp",
+                new=AsyncMock(return_value=(str(download), download / "a.zip")),
+            ) as mock_download,
+            patch("rag_api.services.indexing._load_archive", new=AsyncMock()),
         ):
             await _load_source("https://external.example.com/archive.zip", settings)
 
-        call_kwargs = mock_compressed.call_args
-        assert call_kwargs.kwargs.get("hostname") == "external.example.com"
-        assert call_kwargs.kwargs.get("resolved_ip") == "1.2.3.4"
+        assert mock_download.await_args.args[1:3] == ("external.example.com", "1.2.3.4")
+        assert not download.exists()
 
     @pytest.mark.asyncio
     async def test_validate_url_receives_allow_loopback_false_in_production(self):
@@ -244,7 +240,6 @@ class TestLoadSourcePropagatesResolvedIp:
         # config — we only care about the ENV value here.
         settings = MagicMock()
         settings.ENV = "production"
-        settings.CMS_URL = "https://cms.example.com"
         settings.INDEXING_ALLOWED_URL_SCHEMES = ["http", "https"]
 
         with (
@@ -267,7 +262,6 @@ class TestLoadSourcePropagatesResolvedIp:
 
         settings = _make_settings(
             ENV="development",
-            CMS_URL="https://cms.example.com",
             INDEXING_ALLOWED_URL_SCHEMES=["http", "https"],
         )
 
@@ -285,26 +279,3 @@ class TestLoadSourcePropagatesResolvedIp:
         _call = mock_val.call_args
         assert _call.kwargs.get("allow_loopback") is True
 
-    @pytest.mark.asyncio
-    async def test_cms_url_skips_validation(self):
-        from rag_api.services.indexing import _load_source
-
-        settings = _make_settings(
-            CMS_URL="https://cms.example.com",
-            INDEXING_ALLOWED_URL_SCHEMES=["http", "https"],
-        )
-
-        with (
-            patch("rag_api.services.indexing._validate_url") as mock_val,
-            patch(
-                "rag_api.services.indexing._load_cms_file",
-                new=AsyncMock(
-                    return_value=[MagicMock(page_content="cms", metadata={})]
-                ),
-            ),
-        ):
-            await _load_source(
-                "https://cms.example.com/uploads/file.pdf", settings
-            )
-
-        mock_val.assert_not_called()

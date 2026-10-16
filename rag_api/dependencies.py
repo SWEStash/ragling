@@ -4,10 +4,8 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Generator
-from urllib.parse import quote
 from uuid import UUID
 
-import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_postgres import PGVectorStore
@@ -34,9 +32,9 @@ from rag_api.services.ai import (
 from rag_api.services.auth import (
     validate_api_key,
     validate_internal_jwt,
-    validate_webhook_signature,
 )
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
+from rag_api.services.documents import DocumentService
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 from rag_api.services.rate_limit import RateLimiterService
 
@@ -262,7 +260,7 @@ async def get_current_user(
     2. Trusted service: X-Service-Key header with a valid service key, plus X-User-Id
        header for user identification.
     3. frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
-       containing the CMS user ID (external_id) in the "sub" claim.
+       with the user ID in the "sub" claim and, optionally, their "name".
     """
     if settings.AUTH_DISABLED:
         external_id = "dev-user"
@@ -286,15 +284,10 @@ async def get_current_user(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Missing X-User-Id header",
                 )
-            if not user_id.isdigit():
+            if len(user_id) > 255:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="X-User-Id must be a numeric CMS user ID",
-                )
-            if not (1 <= int(user_id) <= 2**63 - 1):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="X-User-Id out of valid range",
+                    detail="X-User-Id is too long",
                 )
             external_id = user_id
         else:
@@ -309,6 +302,7 @@ async def get_current_user(
             token = authorization[len("Bearer ") :].strip()
             payload = validate_internal_jwt(token, settings)
             external_id = str(payload["sub"])
+            request.state.claims = payload
 
     result = await db.execute(select(User).where(User.external_id == external_id))
     user = result.scalar_one_or_none()
@@ -356,95 +350,32 @@ async def require_api_key(
 
 
 # ---------------------------------------------------------------------------
-# CMS webhook signature verification
-# ---------------------------------------------------------------------------
-
-_webhook_sig_logger = logging.getLogger(__name__)
-
-
-async def require_cms_signature(
-    request: Request,
-    settings: Settings = Depends(get_settings),
-) -> None:
-    """Verify the X-CMS-Signature HMAC over the raw request body.
-
-    In production: the header is required and CMS_WEBHOOK_SECRET must be set.
-    Outside production: enforced only if CMS_WEBHOOK_SECRET is set; otherwise
-    a no-op (with a warning) so existing dev workflows still function.
-    Bypassed entirely when AUTH_DISABLED=True.
-    """
-    if settings.AUTH_DISABLED:
-        return
-
-    secret = settings.CMS_WEBHOOK_SECRET
-    if not secret:
-        if settings.IS_PRODUCTION:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="CMS webhook secret not configured",
-            )
-        _webhook_sig_logger.warning(
-            "CMS_WEBHOOK_SECRET not set — webhook signature check skipped"
-        )
-        return
-
-    signature = request.headers.get("X-CMS-Signature", "").strip()
-    if not signature:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing X-CMS-Signature header",
-        )
-    raw_body = await request.body()
-    if not validate_webhook_signature(raw_body, signature, secret):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid webhook signature",
-        )
-
-
-# ---------------------------------------------------------------------------
 # User profile bootstrapping
 # ---------------------------------------------------------------------------
 
 _MEMORY_NS_PREFIX = "memory"
+_MAX_NAME_CHARS = 100
 
-logger = logging.getLogger(__name__)
 
+async def _remember_user_name(store, user: User, claims: dict) -> None:
+    """Keep the name from the token's optional ``name`` claim, once per user.
 
-async def _ensure_user_name_in_store(store, user: User, settings: Settings) -> None:
-    """Fetch user's name from CMS and save it to the memory store (once per user).
-
-    Non-fatal: logs a warning and returns silently on any failure.
+    Non-fatal: the assistant works without it.
     """
-    ns = (_MEMORY_NS_PREFIX, str(user.id))
+    name = claims.get("name")
+    if store is None or not isinstance(name, str) or not name.strip():
+        return
+    # One line, bounded: this text ends up in the prompt.
+    name = " ".join(name.split())[:_MAX_NAME_CHARS]
+    namespace = (_MEMORY_NS_PREFIX, str(user.id))
     try:
-        existing = await store.aget(ns, "user_name")
-        if existing is not None:
-            return
-
-        url = f"{settings.CMS_URL.rstrip('/')}/api/users/{quote(str(user.external_id), safe='')}"
-        headers = {"Authorization": f"Bearer {settings.CMS_API_TOKEN}"}
-
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(url, headers=headers)
-            r.raise_for_status()
-            if not r.content:
-                return
-            cms_user = r.json()
-
-        nombre = cms_user.get("Nombre", "").strip()
-        apellido = cms_user.get("Apellido", "").strip()
-        full_name = f"{nombre} {apellido}".strip()
-
-        if full_name:
+        if await store.aget(namespace, "user_name") is None:
             await store.aput(
-                ns, "user_name", {"content": f"El nombre del usuario es {full_name}"}
+                namespace, "user_name", {"content": f"The user's name is {name}"}
             )
     except Exception:
-        logger.warning(
-            "Failed to bootstrap user name from CMS for user %s",
-            user.id,
-            exc_info=True,
+        logging.getLogger(__name__).warning(
+            "Could not store the name of user %s", user.id, exc_info=True
         )
 
 
@@ -458,14 +389,15 @@ def get_assistant(request: Request) -> RAGAssistant:
 
 
 async def get_chat_session(
+    request: Request,
     body: CreateResponseRequest,
     assistant: RAGAssistant = Depends(get_assistant),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
 ) -> ChatSession:
-    if assistant.store is not None and current_user.external_id != "dev-user":
-        await _ensure_user_name_in_store(assistant.store, current_user, settings)
+    await _remember_user_name(
+        assistant.store, current_user, getattr(request.state, "claims", {})
+    )
 
     if body.previous_response_id and not body.conversation_id:
         raise HTTPException(
@@ -489,6 +421,11 @@ async def get_chat_session(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Conversation {body.conversation_id} not found",
+            )
+        if conv.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"You have no access to conversation {body.conversation_id}",
             )
         conv.last_message_at = datetime.now(timezone.utc)
         await db.commit()
@@ -517,11 +454,7 @@ async def get_chat_session_by_id(
     assistant: RAGAssistant = Depends(get_assistant),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
 ) -> ChatSession:
-    if assistant.store is not None and current_user.external_id != "dev-user":
-        await _ensure_user_name_in_store(assistant.store, current_user, settings)
-
     try:
         conv_id = UUID(thread_id)
     except ValueError:
@@ -575,6 +508,14 @@ def get_indexing_service(
         vector_store=vector_store,
         settings=get_settings(),
     )
+
+
+def get_document_service(
+    db: AsyncSession = Depends(get_async_db),
+    indexing: IndexingService = Depends(get_indexing_service),
+    settings: Settings = Depends(get_settings),
+) -> DocumentService:
+    return DocumentService(db=db, indexing=indexing, settings=settings)
 
 
 # ---------------------------------------------------------------------------

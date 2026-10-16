@@ -44,7 +44,7 @@ async def http_integration_client(
     the LLM (mock_chat_model), vector store (mock_vector_store), and database
     session factory (mock_db_session_factory).
 
-    get_chat_session is overridden to bypass CMS/DB title generation and
+    get_chat_session is overridden to bypass DB title generation and
     conversation persistence — the test focuses on graph execution.
     """
     from langgraph.checkpoint.memory import MemorySaver

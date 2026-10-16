@@ -1010,21 +1010,21 @@ class TestBM25LanguageAwareness:
         params = mock_session.execute.call_args[0][1]
         assert params["pg_fts_config"] == "english"
 
-    async def test_default_lang_is_spanish(self, rag_hybrid, mock_db_session_factory):
-        """Omitting lang= defaults to Spanish FTS config."""
+    async def test_default_lang_is_default(self, rag_hybrid, mock_db_session_factory):
+        """Omitting lang= defaults to the default FTS config."""
         await rag_hybrid._bm25_search("query", k=5)
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         params = mock_session.execute.call_args[0][1]
-        assert params["pg_fts_config"] == "spanish"
+        assert params["pg_fts_config"] == "english"
 
-    async def test_unknown_lang_falls_back_to_spanish(
+    async def test_unknown_lang_falls_back_to_default(
         self, rag_hybrid, mock_db_session_factory
     ):
-        """An unregistered language code falls back to 'spanish' FTS config."""
+        """An unregistered language code falls back to the default FTS config."""
         await rag_hybrid._bm25_search("query", k=5, lang="fr")
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         params = mock_session.execute.call_args[0][1]
-        assert params["pg_fts_config"] == "spanish"
+        assert params["pg_fts_config"] == "english"
 
     async def test_sql_includes_metadata_tsv_branch_with_unaccent(
         self, rag_hybrid, mock_db_session_factory
@@ -1083,14 +1083,14 @@ class TestBM25LanguageAwareness:
         params = mock_session.execute.call_args[0][1]
         assert params["pg_fts_config"] == "english"
 
-    async def test_detected_language_defaults_to_spanish(
+    async def test_detected_language_defaults_to_default(
         self,
         mock_vector_store,
         mock_chat_model,
         mock_router_model,
         mock_db_session_factory,
     ):
-        """detected_language defaults to 'es' when RouterOutput doesn't set it."""
+        """detected_language stays unset when RouterOutput doesn't set it."""
         from uuid import uuid4 as _uuid4
 
         from langchain_core.messages import AIMessage
@@ -1098,7 +1098,7 @@ class TestBM25LanguageAwareness:
         from rag_api.models.chat import RouteDecision, RouterOutput
         from rag_api.services.chat import RAGAssistant
 
-        # RouterOutput with no detected_language set — uses default "es"
+        # RouterOutput with no detected_language set
         router_output = RouterOutput(
             decision=RouteDecision.RETRIEVE,
             reasoning="needs retrieval",
@@ -1121,14 +1121,14 @@ class TestBM25LanguageAwareness:
         config = {"configurable": {"thread_id": "lang-default-es-1"}}
         result = await assistant.invoke("What networks are there?", config=config)
 
-        assert result.get("detected_language") == "es"
+        assert result.get("detected_language") is None
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         params = mock_session.execute.call_args[0][1]
-        assert params["pg_fts_config"] == "spanish"
+        assert params["pg_fts_config"] == "english"
 
 
 # ---------------------------------------------------------------------------
-# Availability filtering (CMS `available`)
+# Availability filtering (`available`)
 # ---------------------------------------------------------------------------
 
 
@@ -1193,8 +1193,8 @@ class TestUnavailableKeys:
 
         hidden = await a._unavailable_keys(
             [
-                {"source_type": "content", "documentId": "doc-1"},
-                {"source_type": "content", "documentId": "doc-2"},
+                {"source_type": "content", "document_id": "doc-1"},
+                {"source_type": "content", "document_id": "doc-2"},
             ]
         )
 
@@ -1208,7 +1208,7 @@ class TestUnavailableKeys:
             mock_vector_store, mock_chat_model, mock_router_model, factory
         )
 
-        assert await a._unavailable_keys([{}, {"titulo": "sin id"}]) == set()
+        assert await a._unavailable_keys([{}, {"title": "sin id"}]) == set()
         factory.session.execute.assert_not_called()
 
     async def test_database_error_fails_open(
@@ -1222,7 +1222,7 @@ class TestUnavailableKeys:
         )
 
         hidden = await a._unavailable_keys(
-            [{"source_type": "content", "documentId": "doc-1"}]
+            [{"source_type": "content", "document_id": "doc-1"}]
         )
 
         assert hidden == set()
@@ -1241,13 +1241,13 @@ class TestUnavailableKeys:
         hidden = {("content", "doc-1")}
         assert (
             RAGAssistant._is_visible(
-                {"source_type": "other", "documentId": "doc-1"}, hidden
+                {"source_type": "other", "document_id": "doc-1"}, hidden
             )
             is True
         )
         assert (
             RAGAssistant._is_visible(
-                {"source_type": "content", "documentId": "doc-1"}, hidden
+                {"source_type": "content", "document_id": "doc-1"}, hidden
             )
             is False
         )
@@ -1261,7 +1261,7 @@ class TestDenseAvailabilityFilter:
             (
                 Document(
                     page_content=f"content {i}",
-                    metadata={"source_type": "content", "documentId": f"doc-{i}"},
+                    metadata={"source_type": "content", "document_id": f"doc-{i}"},
                     id=f"chunk-{i}",
                 ),
                 1.0 - i / 100,
@@ -1285,7 +1285,7 @@ class TestDenseAvailabilityFilter:
             {"retrieval_query": "q"}
         )
 
-        ids = [d.metadata["documentId"] for d, _ in out["_dense_results"]]
+        ids = [d.metadata["document_id"] for d, _ in out["_dense_results"]]
         assert "doc-1" not in ids
         assert ids == ["doc-0", "doc-2", "doc-3"]
 
@@ -1359,7 +1359,7 @@ class TestContextPruning:
         return ContextDoc(
             doc_id=f"chunk-{doc_id}",
             page_content=f"text {doc_id}",
-            metadata={"source_type": "content", "documentId": doc_id},
+            metadata={"source_type": "content", "document_id": doc_id},
             rrf_score=0.5,
             turn=0,
         )
@@ -1404,7 +1404,7 @@ class TestContextPruning:
         )
 
         remaining = await a.get_active_context(config)
-        assert [cd.metadata["documentId"] for cd in remaining] == ["doc-keep"]
+        assert [cd.metadata["document_id"] for cd in remaining] == ["doc-keep"]
 
     async def test_router_never_sees_hidden_documents(
         self, mock_vector_store, mock_chat_model, mock_router_model
@@ -1459,7 +1459,7 @@ class TestContextPruning:
             {"active_context": [self._ctx("doc-old"), self._ctx("doc-keep")]}
         )
 
-        ids = [cd.metadata["documentId"] for cd in out["active_context"]]
+        ids = [cd.metadata["document_id"] for cd in out["active_context"]]
         assert ids == ["doc-keep"]
 
     async def test_prune_context_empty_pool_is_noop(
@@ -1521,7 +1521,7 @@ class TestContextPruning:
         )
 
         remaining = await a.get_active_context(config)
-        assert [cd.metadata["documentId"] for cd in remaining] == ["doc-keep"]
+        assert [cd.metadata["document_id"] for cd in remaining] == ["doc-keep"]
         # The vector store was never consulted on this route.
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
 
@@ -1539,15 +1539,15 @@ class TestGetSourcesAvailability:
         a.get_sources_index = AsyncMock(
             return_value={
                 "msg-1": [
-                    {"source_type": "content", "documentId": "doc-hidden"},
-                    {"source_type": "content", "documentId": "doc-live"},
+                    {"source_type": "content", "document_id": "doc-hidden"},
+                    {"source_type": "content", "document_id": "doc-live"},
                 ]
             }
         )
 
         sources = await a.get_sources({"configurable": {"thread_id": "t"}})
 
-        assert [m["documentId"] for m in sources] == ["doc-live"]
+        assert [m["document_id"] for m in sources] == ["doc-live"]
 
     async def test_get_sources_by_message_id_is_filtered(
         self, mock_vector_store, mock_chat_model, mock_router_model
@@ -1558,7 +1558,7 @@ class TestGetSourcesAvailability:
         )
         a.get_sources_index = AsyncMock(
             return_value={
-                "msg-1": [{"source_type": "content", "documentId": "doc-hidden"}]
+                "msg-1": [{"source_type": "content", "document_id": "doc-hidden"}]
             }
         )
 
