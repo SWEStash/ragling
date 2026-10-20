@@ -1,0 +1,30 @@
+Aprendizaje por transferencia: reutilizar modelos preentrenados
+===============================================================
+
+El aprendizaje por transferencia aprovecha lo que un modelo aprendió en una tarea para resolver otra. En lugar de empezar con pesos al azar, se parte de una red ya entrenada con muchos datos y se la adapta con pocos. Es la razón por la que un equipo pequeño puede construir un clasificador útil con unos cientos de ejemplos propios.
+
+## Por qué funciona
+
+Las primeras capas de una red de imágenes detectan bordes, texturas y manchas de color. Esos patrones sirven igual para reconocer hojas enfermas que para clasificar piezas de una fábrica. Las últimas capas, en cambio, están atadas a las clases originales y se reemplazan. En texto ocurre algo parecido: un modelo que leyó millones de frases ya distingue sujeto y verbo, sinónimos y tono, aunque nunca haya visto los reclamos de una empresa concreta.
+
+La tarea de partida se llama origen y la nueva se llama destino. Cuanto más se parecen, más se aprovecha lo aprendido.
+
+## Dos maneras de adaptar
+
+La primera es la extracción de características. Se deja fija toda la red y se entrena solo una capa nueva encima. Si la red entrega 2.048 valores por imagen y hay 5 clases, la capa final tiene 2.048 × 5 + 5 = 10.245 parámetros. Con tan pocos pesos, el riesgo de sobreajuste es bajo y el entrenamiento puede hacerse sin una tarjeta gráfica, sobre todo si las características se calculan una vez y se guardan.
+
+La segunda es el ajuste fino. Se actualizan también los pesos originales, con una tasa de aprendizaje pequeña para no borrar lo que ya saben. En modelos de texto son frecuentes valores cercanos a 0,00002, muy por debajo de los que se usan al entrenar desde cero.
+
+Una combinación habitual es la congelación de capas: las primeras quedan fijas y las últimas se ajustan. Primero se entrena la capa nueva y, cuando se estabiliza, se liberan de a poco las anteriores. Si se liberara todo desde el inicio, los errores grandes de la capa nueva, todavía aleatoria, dañarían los pesos preentrenados.
+
+## Cuál conviene
+
+Dos preguntas orientan la decisión: cuántos datos propios hay y cuánto se parecen al origen.
+
+Con pocos datos y tareas parecidas, suele bastar la extracción de características. Con muchos datos y tareas parecidas, el ajuste fino completo da los mejores resultados. Con pocos datos y tareas distintas, es preferible usar capas intermedias, que son menos específicas. Con muchos datos y tareas distintas, vale la pena ajustar toda la red y compararla con una entrenada desde cero.
+
+## Un detalle que se olvida
+
+Los datos nuevos deben prepararse igual que los del origen. Si el modelo recibió imágenes de 224 × 224 con cierta normalización de color, hay que repetir esa normalización. Si recibió texto dividido por un tokenizador concreto, hay que usar el mismo. Un error aquí no produce ningún aviso: el sistema funciona, pero rinde peor de lo que debería.
+
+Antes de invertir en un ajuste costoso, conviene medir una referencia simple, como palabras contadas con un clasificador lineal.

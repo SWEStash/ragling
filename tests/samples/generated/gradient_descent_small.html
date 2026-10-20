@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Descenso de gradiente y optimización de modelos</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2933; }
+    h1 { color: #12507b; }
+    h2 { color: #1d6f9f; margin-top: 1.6rem; }
+  </style>
+</head>
+<body>
+  <h1>Descenso de gradiente y optimización de modelos</h1>
+  <p>Entrenar un modelo consiste en buscar los parámetros que hacen pequeño el error. El descenso de gradiente es el método más usado para esa búsqueda: calcula en qué dirección crece la función de pérdida y da un paso en sentido contrario. Repetido miles de veces, ese gesto simple alcanza para ajustar desde una recta hasta una red con millones de pesos.</p>
+  <h2>La regla básica</h2>
+  <p>La actualización se escribe w ← w − η · g, donde w es el parámetro, g es la derivada de la pérdida respecto de w y η es la tasa de aprendizaje. Tomemos un ejemplo ilustrativo: la pérdida (w − 3)², con valor inicial w = 0 y η = 0,1. La derivada es 2(w − 3), que en el inicio vale −6. El primer paso lleva w a 0,6; el segundo, a 1,08; el tercero, a 1,464. Cada paso reduce la distancia al óptimo en un 20 %, por lo que el avance es rápido al principio y lento al final.</p>
+  <h2>El tamaño del paso</h2>
+  <p>La tasa de aprendizaje es el ajuste más delicado. En el mismo ejemplo, con η = 1 el parámetro salta de 0 a 6 y vuelve a 0, sin acercarse nunca a 3. Con η = 1,1 cada salto es un 20 % más largo que el anterior y el proceso diverge. Con η = 0,001 no hay peligro, pero hacen falta miles de pasos para recorrer lo que antes tomaba unas decenas.</p>
+  <p>Una curva de pérdida que sube o que se llena de valores no numéricos suele indicar pasos demasiado grandes. Una curva que baja casi en línea recta y muy despacio sugiere pasos demasiado cortos. Conviene probar valores separados por factores de 3 o de 10, por ejemplo 0,1, 0,03, 0,01 y 0,003.</p>
+  <h2>Lote completo, un ejemplo o algo intermedio</h2>
+  <p>La versión por lote completo recorre todos los datos antes de cada actualización: la dirección es exacta, pero cada paso sale caro. La versión estocástica pura usa un solo ejemplo, con pasos baratos y muy ruidosos. En la práctica se trabaja con minilotes aleatorios de entre 32 y 512 ejemplos, que aprovechan bien el hardware y dan una dirección razonable.</p>
+  <p>Una época es una pasada por todo el conjunto de entrenamiento. Con 10.000 ejemplos y lotes de 100, cada época tiene 100 actualizaciones, y 20 épocas suman 2.000. Es importante mezclar los datos antes de cada época: si los ejemplos llegan ordenados por clase, el modelo oscila entre una clase y otra.</p>
+  <p>El ruido de los lotes no es solo un defecto. También puede ayudar a salir de zonas planas en las que la derivada exacta es casi nula.</p>
+  <h2>Preparar los datos</h2>
+  <p>Si una columna va de 0 a 1 y otra de 0 a 100.000, la superficie de pérdida se vuelve un valle largo y estrecho, y el método avanza en zigzag. Estandarizar las columnas redondea ese valle y permite usar pasos mayores. Es una mejora casi gratuita, y debe calcularse solo con los datos de entrenamiento.</p>
+</body>
+</html>

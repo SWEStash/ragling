@@ -1,0 +1,899 @@
+{
+  "schema_version": "1.0",
+  "per_topic_questions": [
+    {
+      "topic": "embeddings",
+      "format": "pdf",
+      "files": {
+        "small": "generated/embeddings_small.pdf",
+        "medium": "generated/embeddings_medium.pdf",
+        "large": "generated/embeddings_large.pdf"
+      },
+      "bm25_questions": [
+        {
+          "id": "embeddings_bm25_1",
+          "question": "What does the distributional hypothesis claim, and how does it let a model learn word meaning without a dictionary?",
+          "anchor_phrase": "distributional hypothesis",
+          "expected_source_file": "embeddings_medium.pdf",
+          "expected_retrieval": "Section on where meaning comes from: the distributional hypothesis, shared neighbors of 'tea' and 'coffee', and the extension to shopping sessions.",
+          "expected_answer_outline": "The answer should say that words appearing in similar contexts tend to have related meanings, so a model that reads enough text moves words with shared neighbors (tea and coffee with cup, hot, drink) close together. It may add that the idea extends to products bought in the same session."
+        },
+        {
+          "id": "embeddings_bm25_2",
+          "question": "How is cosine similarity calculated, and what value does it give for the vectors (3, 4) and (4, 3)?",
+          "anchor_phrase": "cosine similarity",
+          "expected_source_file": "embeddings_medium.pdf",
+          "expected_retrieval": "Section on measuring closeness, with the formula, the range from -1 to 1 and the worked example.",
+          "expected_answer_outline": "The answer should define it as the dot product divided by the product of the lengths, note that it depends only on direction, and give 24 / 25 = 0.96 for the example."
+        },
+        {
+          "id": "embeddings_bm25_3",
+          "question": "Why does word2vec use negative sampling, and how many random words did the original work suggest?",
+          "anchor_phrase": "negative sampling",
+          "expected_source_file": "embeddings_medium.pdf",
+          "expected_retrieval": "Section on training with contrast: cost of the full vocabulary, binary classification of true and invented pairs, and suggested sample counts.",
+          "expected_answer_outline": "The answer should explain that touching every output vector at each step is expensive, so a few random words are drawn and a binary classifier separates true from invented pairs. It should mention 5 to 20 random words for small corpora and 2 to 5 for very large ones."
+        },
+        {
+          "id": "embeddings_bm25_4",
+          "question": "How does a Gaussian kernel convert a distance into a score, and how quickly does the score fall when sigma is 1?",
+          "anchor_phrase": "Gaussian kernel",
+          "expected_source_file": "embeddings_medium.pdf",
+          "expected_retrieval": "Section on turning distance into affinity: formula exp(-d² / (2σ²)), values at distances 1, 2 and 3, and use in t-SNE.",
+          "expected_answer_outline": "The answer should give exp(-d² / (2σ²)) and the values 0.607, 0.135 and 0.011 for distances 1, 2 and 3 with σ = 1, showing that influence fades quickly. It may mention t-SNE."
+        },
+        {
+          "id": "embeddings_bm25_5",
+          "question": "What does approximate nearest neighbor search give up, and which two index families are most common?",
+          "anchor_phrase": "approximate nearest neighbor",
+          "expected_source_file": "embeddings_medium.pdf",
+          "expected_retrieval": "Section on searching millions of vectors: the recall and latency trade-off, inverted file indexes and HNSW graphs.",
+          "expected_answer_outline": "The answer should say that it gives up a small amount of recall for much lower latency, and that the main families are inverted file indexes, which scan only the closest lists, and graph indexes such as HNSW, which walk links between neighbors and need more memory."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "embeddings_rag_1",
+          "question": "Why can one word with two senses confuse older embedding models but not newer ones?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on static and contextual vectors, with the example of 'bank'.",
+          "expected_answer_outline": "The answer should contrast static models (word2vec, GloVe), which give one fixed vector per word and blend the senses, with contextual models (ELMo, BERT), which compute a vector for each occurrence according to the sentence."
+        },
+        {
+          "id": "embeddings_rag_2",
+          "question": "How much memory would a million vectors need, and what is the simplest way to cut that?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on practical size limits: one million vectors of 768 dimensions with 4-byte floats, and halving the dimension.",
+          "expected_answer_outline": "The answer should state about 3.07 GB for one million 768-dimensional vectors of 4-byte floats before index overhead, and that halving the dimension halves the memory, with quality to be measured on one's own queries."
+        },
+        {
+          "id": "embeddings_rag_3",
+          "question": "If my vectors are all scaled to length one, does it matter which distance measure I pick for ranking?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on measuring closeness: agreement of measures for unit vectors and the relation between squared distance and cosine.",
+          "expected_answer_outline": "The answer should say the ranking is the same, because for unit vectors the squared Euclidean distance equals 2 minus twice the cosine (0.8 corresponds to 0.4), so systems normalize once and use the cheaper dot product."
+        },
+        {
+          "id": "embeddings_rag_4",
+          "question": "How can I tell whether a fast vector index is silently missing good results?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Paragraph on recall at k compared with exact search, tracked together with latency.",
+          "expected_answer_outline": "The answer should recommend measuring recall at k against exact search, for example 9 of 10 items found gives 0.9, and tracking it next to latency because an index can look fast by missing results."
+        },
+        {
+          "id": "embeddings_rag_5",
+          "question": "What makes a good set of wrong answers when training a sentence encoder?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on training with contrast: in-batch negatives, temperature and hard negatives.",
+          "expected_answer_outline": "The answer should explain that answers to other questions in the batch act as negatives (63 wrong ones in a batch of 64) and that hard negatives, which look relevant but do not answer the question, usually teach more than random ones."
+        }
+      ]
+    },
+    {
+      "topic": "model_evaluation",
+      "format": "docx",
+      "files": {
+        "small": "generated/model_evaluation_small.docx",
+        "medium": "generated/model_evaluation_medium.docx",
+        "large": "generated/model_evaluation_large.docx"
+      },
+      "bm25_questions": [
+        {
+          "id": "model_evaluation_bm25_1",
+          "question": "What four outcomes does a confusion matrix count, and what precision and recall result in the fraud example?",
+          "anchor_phrase": "confusion matrix",
+          "expected_source_file": "model_evaluation_medium.docx",
+          "expected_retrieval": "Section on counting right and wrong answers, with the 1,000-transaction fraud example.",
+          "expected_answer_outline": "The answer should list true positives, false positives, false negatives and true negatives, and give a precision of 40 / 60 = 0.67 and a recall of 40 / 50 = 0.80 for the example."
+        },
+        {
+          "id": "model_evaluation_bm25_2",
+          "question": "When is a precision-recall curve more informative than a ROC curve?",
+          "anchor_phrase": "precision-recall curve",
+          "expected_source_file": "model_evaluation_medium.docx",
+          "expected_retrieval": "Section on curves instead of single points: scarce positives, ignoring true negatives, and the 2.1 percent false positive rate.",
+          "expected_answer_outline": "The answer should say that it is preferable when positives are scarce because it ignores true negatives. In the example, a false positive rate of only 2.1 percent hides the fact that a third of the alerts are wrong."
+        },
+        {
+          "id": "model_evaluation_bm25_3",
+          "question": "How does nested cross-validation avoid an inflated score, and how many fits does the example require?",
+          "anchor_phrase": "nested cross-validation",
+          "expected_source_file": "model_evaluation_medium.docx",
+          "expected_retrieval": "Section on selecting a model: inner and outer loops and the count of 305 fits.",
+          "expected_answer_outline": "The answer should explain that an inner loop chooses settings while an outer loop evaluates the whole procedure on data the inner loop never touched. With 5 outer folds, 3 inner folds and 20 settings, it takes 300 fits plus 5 refits, 305 in total."
+        },
+        {
+          "id": "model_evaluation_bm25_4",
+          "question": "How do you build a confidence interval for a metric with bootstrap resampling?",
+          "anchor_phrase": "bootstrap resampling",
+          "expected_source_file": "model_evaluation_medium.docx",
+          "expected_retrieval": "Section on uncertainty: drawing test rows with replacement about 2,000 times and using percentiles.",
+          "expected_answer_outline": "The answer should describe drawing test rows with replacement up to the original size, computing the metric, repeating about 2,000 times and taking the 2.5th and 97.5th percentiles as an approximate 95 percent interval."
+        },
+        {
+          "id": "model_evaluation_bm25_5",
+          "question": "What does a calibration curve compare, and what do points under the diagonal mean?",
+          "anchor_phrase": "calibration curve",
+          "expected_source_file": "model_evaluation_medium.docx",
+          "expected_retrieval": "Section on honest probabilities: binned predictions against observed frequency.",
+          "expected_answer_outline": "The answer should say that it compares the average predicted probability in each bin with the observed frequency of positives, and that points under the diagonal reveal overconfidence."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "model_evaluation_rag_1",
+          "question": "My classifier is right 97 percent of the time. Why might that be nothing to celebrate?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Fraud example in which a model that never raises an alert reaches 95 percent accuracy.",
+          "expected_answer_outline": "The answer should explain that with 5 percent positives a model that never raises an alert already reaches 95 percent, so accuracy is misleading for rare classes, and precision, recall or F1 describe the model better."
+        },
+        {
+          "id": "model_evaluation_rag_2",
+          "question": "How should I split the data if several rows belong to the same person or are ordered in time?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on splitting the data: grouped folds and training on the past.",
+          "expected_answer_outline": "The answer should recommend grouped folds so that rows of one person stay together, and training on the past while validating on the future for temporal data, because random shuffling leaks information."
+        },
+        {
+          "id": "model_evaluation_rag_3",
+          "question": "If missing a case costs nine times more than a false alarm, at what probability should we act?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on choosing a threshold with costs 1 and 9.",
+          "expected_answer_outline": "The answer should give a threshold of 1 / (1 + 9) = 0.10, assuming that the scores are reliable probabilities, and may add that the threshold belongs to the validation set."
+        },
+        {
+          "id": "model_evaluation_rag_4",
+          "question": "One model scores 0.90 and another 0.91 on the same 400 cases. Can I say the second is better?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Paragraph on the standard error of accuracy with 400 cases.",
+          "expected_answer_outline": "The answer should say no: the standard error is near 0.015 and the 95 percent interval spans about 0.87 to 0.93, so the difference is within the uncertainty."
+        },
+        {
+          "id": "model_evaluation_rag_5",
+          "question": "What can be done when a neural network ranks cases well but is far too sure of itself?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Paragraph on expected calibration error and temperature scaling.",
+          "expected_answer_outline": "The answer should mention temperature scaling, which divides the logits by one fitted constant and often repairs overconfidence without altering the chosen class. It may mention expected calibration error as the measurement."
+        }
+      ]
+    },
+    {
+      "topic": "neural_architectures",
+      "format": "pptx",
+      "files": {
+        "small": "generated/neural_architectures_small.pptx",
+        "medium": "generated/neural_architectures_medium.pptx",
+        "large": "generated/neural_architectures_large.pptx"
+      },
+      "bm25_questions": [
+        {
+          "id": "neural_architectures_bm25_1",
+          "question": "Why does scaled dot-product attention divide by the square root of the key dimension?",
+          "anchor_phrase": "scaled dot-product attention",
+          "expected_source_file": "neural_architectures_medium.pptx",
+          "expected_retrieval": "Section on attention: the formula, and dot products near 8 for a key dimension of 64.",
+          "expected_answer_outline": "The answer should explain that raw dot products grow with the dimension (typical size near 8 for 64 dimensions), which makes the softmax put nearly all its weight on one token, so dividing by the square root keeps scores moderate."
+        },
+        {
+          "id": "neural_architectures_bm25_2",
+          "question": "What is a residual connection and what problem does it solve in deep networks?",
+          "anchor_phrase": "residual connection",
+          "expected_source_file": "neural_architectures_medium.pptx",
+          "expected_retrieval": "Section on going deep safely: y = F(x) + x and networks with 152 layers.",
+          "expected_answer_outline": "The answer should define it as adding the input of a block to its output, y = F(x) + x, so a block can easily do nothing by pushing F toward zero. It solves the rise in training error of very deep stacks and made 152-layer networks practical in 2015."
+        },
+        {
+          "id": "neural_architectures_bm25_3",
+          "question": "How does the receptive field grow when 3 × 3 convolutions are stacked?",
+          "anchor_phrase": "receptive field",
+          "expected_source_file": "neural_architectures_medium.pptx",
+          "expected_retrieval": "Section on convolutional layers: 5 × 5 with two layers, 7 × 7 with three, and 27 against 49 weights.",
+          "expected_answer_outline": "The answer should define it as the input region that can influence one output unit, and state that two layers see 5 × 5 and three see 7 × 7, using 27 weights per channel pair instead of 49."
+        },
+        {
+          "id": "neural_architectures_bm25_4",
+          "question": "When does double descent appear in large networks?",
+          "anchor_phrase": "double descent",
+          "expected_source_file": "neural_architectures_medium.pptx",
+          "expected_retrieval": "Section on size and generalization: error peak near the capacity that barely fits the data.",
+          "expected_answer_outline": "The answer should say that error rises near the point where the model can barely fit the training set and then falls again as the model becomes much larger, and that the effect is strongest with noisy labels and little regularization."
+        },
+        {
+          "id": "neural_architectures_bm25_5",
+          "question": "What does a learning rate warmup do, and how long was it in the original transformer?",
+          "anchor_phrase": "learning rate warmup",
+          "expected_source_file": "neural_architectures_medium.pptx",
+          "expected_retrieval": "Section on training stability: gradual increase over 4,000 steps, then decay.",
+          "expected_answer_outline": "The answer should say that it starts with tiny steps and raises the rate gradually so that normalization layers and adaptive optimizers collect sensible statistics. The original transformer raised it linearly for 4,000 steps and then decreased it with the inverse square root of the step."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "neural_architectures_rag_1",
+          "question": "Why did networks with many sigmoid layers have trouble learning in their first layers?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on dense layers: maximum sigmoid slope of 0.25 and vanishing gradients.",
+          "expected_answer_outline": "The answer should explain that the sigmoid slope is at most 0.25, so after ten layers the gradient can be multiplied by less than one millionth. This is the vanishing gradient problem, which ReLU eases for positive inputs."
+        },
+        {
+          "id": "neural_architectures_rag_2",
+          "question": "Why are recurrent networks slow on modern hardware?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on recurrent layers: sequential dependence between steps.",
+          "expected_answer_outline": "The answer should say that each step depends on the previous one, so step 100 cannot start before step 99 is finished and long sequences make poor use of parallel hardware."
+        },
+        {
+          "id": "neural_architectures_rag_3",
+          "question": "What happens to the cost of a transformer when the text becomes twice as long?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Paragraph on quadratic attention cost: 1,000 and 2,000 tokens.",
+          "expected_answer_outline": "The answer should say that the attention cost grows with the square of the length: 1,000 tokens need one million scores per head and 2,000 need four million, that is, four times more."
+        },
+        {
+          "id": "neural_architectures_rag_4",
+          "question": "Which type of transformer fits search, which fits writing text, and which fits translation?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on the transformer block: encoder, decoder and encoder-decoder models.",
+          "expected_answer_outline": "The answer should match encoders, which read in both directions, with classification and search; decoders, which hide future tokens, with text generation; and encoder-decoder models with translation."
+        },
+        {
+          "id": "neural_architectures_rag_5",
+          "question": "Why might someone choose layer normalization when batches are tiny?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Paragraph comparing batch and layer normalization.",
+          "expected_answer_outline": "The answer should explain that batch normalization computes statistics over the examples in the batch and struggles with very small batches, while layer normalization computes them within each example, so batch size is irrelevant."
+        }
+      ]
+    },
+    {
+      "topic": "feature_engineering",
+      "format": "xlsx",
+      "files": {
+        "small": "generated/feature_engineering_small.xlsx",
+        "medium": "generated/feature_engineering_medium.xlsx",
+        "large": "generated/feature_engineering_large.xlsx"
+      },
+      "bm25_questions": [
+        {
+          "id": "feature_engineering_bm25_1",
+          "question": "What does one-hot encoding do to a category, and why should linear models drop one level?",
+          "anchor_phrase": "one-hot encoding",
+          "expected_source_file": "feature_engineering_medium.xlsx",
+          "expected_retrieval": "Notes sheet, categorical columns section; technique table row for one-hot encoding.",
+          "expected_answer_outline": "The answer should say that it creates a binary column per level with exactly one set to 1, and that linear models with an intercept drop one level because the full set always adds up to 1 and the coefficients would not be unique."
+        },
+        {
+          "id": "feature_engineering_bm25_2",
+          "question": "How does target encoding treat rare levels, and what result does the example with four rows give?",
+          "anchor_phrase": "target encoding",
+          "expected_source_file": "feature_engineering_medium.xlsx",
+          "expected_retrieval": "Notes sheet, section on categories with many levels; worked examples row for target encoding.",
+          "expected_answer_outline": "The answer should explain that the level average is pulled toward the global mean with (n × level mean + m × global mean) / (n + m), giving 0.31 for n = 4, level mean 0.75, global mean 0.20 and m = 16."
+        },
+        {
+          "id": "feature_engineering_bm25_3",
+          "question": "What are the advantages and drawbacks of feature hashing?",
+          "anchor_phrase": "feature hashing",
+          "expected_source_file": "feature_engineering_medium.xlsx",
+          "expected_retrieval": "Notes sheet, paragraph on feature hashing; technique table row.",
+          "expected_answer_outline": "The answer should mention a fixed number of columns, no stored dictionary and tolerance of unseen levels as advantages, and collisions plus the difficulty of tracing a coefficient back to a level as drawbacks."
+        },
+        {
+          "id": "feature_engineering_bm25_4",
+          "question": "How can a Gaussian kernel give a linear model nonlinear features?",
+          "anchor_phrase": "Gaussian kernel",
+          "expected_source_file": "feature_engineering_medium.xlsx",
+          "expected_retrieval": "Notes sheet, section on nonlinear features with landmarks and exp(-γ d²).",
+          "expected_answer_outline": "The answer should explain that each landmark yields a feature exp(-γ d²) based on the distance to it (0.135 for γ = 0.5 and distance 2), which lets a linear model describe bumps and valleys. Landmarks often come from k-means and columns must be scaled."
+        },
+        {
+          "id": "feature_engineering_bm25_5",
+          "question": "What causes training-serving skew in features, and which habits reduce it?",
+          "anchor_phrase": "training-serving skew",
+          "expected_source_file": "feature_engineering_medium.xlsx",
+          "expected_retrieval": "Notes sheet, section on consistency between training and production.",
+          "expected_answer_outline": "The answer should define it as the gap that appears when features are computed differently in training and in production, and list sharing one implementation, saving fitted values with the model, and logging live features to compare them with batch values."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "feature_engineering_rag_1",
+          "question": "Why is 11 pm so far from midnight in my dataset, and how do I fix it?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Notes sheet, dates and cycles section with the sine and cosine pair.",
+          "expected_answer_outline": "The answer should explain that the raw hour puts them 23 units apart and that the pair sin(2πh / 24), cos(2πh / 24) makes them neighbors, about 0.26 apart."
+        },
+        {
+          "id": "feature_engineering_rag_2",
+          "question": "Should I just fill empty cells with a typical value and move on?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Notes sheet, missing values section.",
+          "expected_answer_outline": "The answer should say that a gap can carry information, so one should fill with the training median and add a binary column recording the absence, computing the median from training rows only."
+        },
+        {
+          "id": "feature_engineering_rag_3",
+          "question": "Which models do not care about the scale of the columns, and why?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Notes sheet, numeric columns section on decision trees.",
+          "expected_answer_outline": "The answer should name decision trees, because they only ask whether a value is above or below a cut and transformations that preserve order leave the splits essentially unchanged. Models based on distances or gradients are sensitive to scale."
+        },
+        {
+          "id": "feature_engineering_rag_4",
+          "question": "How do I make sure very common words do not dominate the representation of a short text?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Notes sheet, text columns section on TF-IDF.",
+          "expected_answer_outline": "The answer should describe TF-IDF, which weights counts by rarity with ln(N / df): 4.61 for a word in 10 of 1,000 documents and 0 for a word in all of them."
+        },
+        {
+          "id": "feature_engineering_rag_5",
+          "question": "Before I add a new column to a model, what should I ask myself?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Notes sheet, first checklist section.",
+          "expected_answer_outline": "The answer should list the three questions: whether it will be available at prediction time, whether it means the same in every source, and whether someone can explain why it should help. A feature that fails the first must be removed."
+        }
+      ]
+    },
+    {
+      "topic": "gradient_descent",
+      "format": "html",
+      "files": {
+        "small": "generated/gradient_descent_small.html",
+        "medium": "generated/gradient_descent_medium.html",
+        "large": "generated/gradient_descent_large.html"
+      },
+      "bm25_questions": [
+        {
+          "id": "gradient_descent_bm25_1",
+          "question": "¿Cuál es la regla de actualización del descenso de gradiente y qué valores toma w en el ejemplo de la pérdida (w − 3)²?",
+          "anchor_phrase": "descenso de gradiente",
+          "expected_source_file": "gradient_descent_medium.html",
+          "expected_retrieval": "Sección sobre la regla básica, con la fórmula w ← w − η · g y los tres primeros pasos del ejemplo.",
+          "expected_answer_outline": "La respuesta debe dar la regla w ← w − η · g y explicar que, con w = 0 y η = 0,1, los pasos llevan w a 0,6, 1,08 y 1,464, reduciendo un 20 % la distancia al óptimo en cada uno."
+        },
+        {
+          "id": "gradient_descent_bm25_2",
+          "question": "¿Por qué se entrena con minilotes aleatorios y de qué tamaño suelen ser?",
+          "anchor_phrase": "minilotes aleatorios",
+          "expected_source_file": "gradient_descent_medium.html",
+          "expected_retrieval": "Sección que compara el lote completo, un solo ejemplo y los minilotes de 32 a 512 ejemplos.",
+          "expected_answer_outline": "La respuesta debe explicar que son un punto intermedio entre el lote completo, exacto pero caro, y un solo ejemplo, barato pero ruidoso; que suelen tener entre 32 y 512 ejemplos, y que aprovechan bien el hardware."
+        },
+        {
+          "id": "gradient_descent_bm25_3",
+          "question": "¿Qué corrección introduce el momento de Nesterov?",
+          "anchor_phrase": "momento de Nesterov",
+          "expected_source_file": "gradient_descent_medium.html",
+          "expected_retrieval": "Sección sobre la memoria de los pasos anteriores, con el gradiente medido en el punto anticipado.",
+          "expected_answer_outline": "La respuesta debe indicar que primero se adelanta en la dirección de la velocidad y mide el gradiente en ese punto anticipado, lo que permite frenar antes de pasarse del mínimo; en redes profundas la ventaja suele ser moderada."
+        },
+        {
+          "id": "gradient_descent_bm25_4",
+          "question": "¿Cómo funciona el recorte de gradiente y en qué se convierte el vector (3, 4) con un límite de 1?",
+          "anchor_phrase": "recorte de gradiente",
+          "expected_source_file": "gradient_descent_medium.html",
+          "expected_retrieval": "Sección sobre gradientes explosivos, con la norma máxima y el ejemplo del vector (3, 4).",
+          "expected_answer_outline": "La respuesta debe explicar que, si la norma supera un máximo, el vector se reduce sin cambiar su dirección; (3, 4) tiene norma 5 y se convierte en (0,6, 0,8)."
+        },
+        {
+          "id": "gradient_descent_bm25_5",
+          "question": "¿Qué es el learning rate warmup y cuánto vale la tasa en el paso 250 del ejemplo?",
+          "anchor_phrase": "learning rate warmup",
+          "expected_source_file": "gradient_descent_medium.html",
+          "expected_retrieval": "Sección sobre cambiar la tasa durante el entrenamiento, con el calentamiento lineal de 1.000 pasos.",
+          "expected_answer_outline": "La respuesta debe describir una subida gradual de la tasa desde casi cero hasta su máximo, que evita movimientos bruscos mientras las estadísticas del optimizador son poco confiables; en el ejemplo la tasa vale 0,00025 en el paso 250."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "gradient_descent_rag_1",
+          "question": "Mi pérdida sube y aparecen valores no numéricos. ¿Qué debería cambiar primero?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre el tamaño del paso: curvas que suben indican pasos demasiado grandes.",
+          "expected_answer_outline": "La respuesta debe señalar que la tasa de aprendizaje probablemente es demasiado grande y sugerir valores menores, separados por factores de 3 o de 10."
+        },
+        {
+          "id": "gradient_descent_rag_2",
+          "question": "¿Por qué conviene poner todas las columnas en la misma escala antes de entrenar?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre preparar los datos: valle largo y estrecho y avance en zigzag.",
+          "expected_answer_outline": "La respuesta debe explicar que escalas muy distintas crean un valle largo y estrecho en el que el método avanza en zigzag; estandarizar lo redondea y permite pasos mayores, usando solo los datos de entrenamiento."
+        },
+        {
+          "id": "gradient_descent_rag_3",
+          "question": "¿Cuántas veces se actualizan los pesos si entreno 20 épocas con 10.000 ejemplos y lotes de 100?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Párrafo sobre la definición de época y el cálculo de actualizaciones.",
+          "expected_answer_outline": "La respuesta debe calcular 100 actualizaciones por época y 2.000 en total."
+        },
+        {
+          "id": "gradient_descent_rag_4",
+          "question": "¿Qué optimizador es un buen punto de partida si no quiero ajustar muchas cosas?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre pasos distintos para cada parámetro: Adam y sus valores habituales.",
+          "expected_answer_outline": "La respuesta debe recomendar Adam, que combina la adaptación por parámetro con el momento y funciona con pocos ajustes (0,9, 0,999 y 10⁻⁸), y puede aclarar que el método estocástico con momento puede generalizar igual o mejor en visión."
+        },
+        {
+          "id": "gradient_descent_rag_5",
+          "question": "¿Cómo obtiene una red con muchas capas todas sus derivadas sin que el costo se dispare?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Párrafo sobre retropropagación y regla de la cadena.",
+          "expected_answer_outline": "La respuesta debe mencionar la retropropagación, que aplica la regla de la cadena desde la salida hacia la entrada con un costo comparable a unas pocas pasadas hacia adelante, sin importar cuántos parámetros haya."
+        }
+      ]
+    },
+    {
+      "topic": "transfer_learning",
+      "format": "txt",
+      "files": {
+        "small": "generated/transfer_learning_small.txt",
+        "medium": "generated/transfer_learning_medium.txt",
+        "large": "generated/transfer_learning_large.txt"
+      },
+      "bm25_questions": [
+        {
+          "id": "transfer_learning_bm25_1",
+          "question": "¿Qué es el aprendizaje por transferencia y por qué permite trabajar con pocos ejemplos?",
+          "anchor_phrase": "aprendizaje por transferencia",
+          "expected_source_file": "transfer_learning_medium.txt",
+          "expected_retrieval": "Introducción y sección sobre por qué funciona: pesos preentrenados y patrones generales.",
+          "expected_answer_outline": "La respuesta debe explicar que se parte de una red ya entrenada con muchos datos y se adapta a otra tarea con pocos, porque las primeras capas aprenden patrones generales reutilizables."
+        },
+        {
+          "id": "transfer_learning_bm25_2",
+          "question": "¿En qué consiste la congelación de capas y por qué no se liberan todas desde el inicio?",
+          "anchor_phrase": "congelación de capas",
+          "expected_source_file": "transfer_learning_medium.txt",
+          "expected_retrieval": "Sección sobre dos maneras de adaptar: primeras capas fijas y liberación gradual.",
+          "expected_answer_outline": "La respuesta debe decir que las primeras capas quedan fijas y se ajustan las últimas, liberando las anteriores de a poco; si se liberara todo al inicio, los errores grandes de la capa nueva y aleatoria dañarían los pesos preentrenados."
+        },
+        {
+          "id": "transfer_learning_bm25_3",
+          "question": "¿Qué es el olvido catastrófico y qué defensas existen?",
+          "anchor_phrase": "olvido catastrófico",
+          "expected_source_file": "transfer_learning_medium.txt",
+          "expected_retrieval": "Sección sobre riesgos conocidos: pérdida de habilidades, modelo bilingüe y EWC.",
+          "expected_answer_outline": "La respuesta debe definirlo como la pérdida de habilidades previas al ajustar con datos nuevos y mencionar defensas como usar una tasa pequeña, mezclar ejemplos de la tarea anterior o penalizar cambios en los pesos importantes, como EWC."
+        },
+        {
+          "id": "transfer_learning_bm25_4",
+          "question": "¿Cuántos parámetros entrenan los adaptadores de bajo rango en una matriz de 768 × 768 con rango 8?",
+          "anchor_phrase": "adaptadores de bajo rango",
+          "expected_source_file": "transfer_learning_medium.txt",
+          "expected_retrieval": "Sección sobre ajustar pocos parámetros: cálculo de 12.288 frente a 589.824 pesos.",
+          "expected_answer_outline": "La respuesta debe dar 2 × 768 × 8 = 12.288 parámetros, cerca del 2,1 % de los 589.824 originales, y explicar que la matriz original queda fija mientras se aprende una corrección con dos matrices delgadas."
+        },
+        {
+          "id": "transfer_learning_bm25_5",
+          "question": "¿Cuándo aparece la transferencia negativa y cómo se detecta?",
+          "anchor_phrase": "transferencia negativa",
+          "expected_source_file": "transfer_learning_medium.txt",
+          "expected_retrieval": "Sección sobre riesgos conocidos: origen y destino con poco en común.",
+          "expected_answer_outline": "La respuesta debe explicar que el modelo adaptado rinde peor que uno entrenado desde cero cuando origen y destino comparten poco, y que se detecta entrenando también la referencia sin transferencia y comparando."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "transfer_learning_rag_1",
+          "question": "Tengo pocas imágenes propias, parecidas a las del modelo original. ¿Qué estrategia me conviene?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre cuál conviene según cantidad de datos y parecido entre tareas.",
+          "expected_answer_outline": "La respuesta debe recomendar la extracción de características, es decir, dejar fija la red y entrenar solo una capa nueva, con bajo riesgo de sobreajuste."
+        },
+        {
+          "id": "transfer_learning_rag_2",
+          "question": "El modelo adaptado no da errores, pero rinde peor de lo esperado. ¿Qué detalle de los datos debería revisar?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre preparar los datos nuevos igual que los del origen.",
+          "expected_answer_outline": "La respuesta debe señalar que hay que repetir la preparación original: tamaño y normalización de las imágenes o el mismo tokenizador, ya que un error ahí no produce ningún aviso."
+        },
+        {
+          "id": "transfer_learning_rag_3",
+          "question": "¿Cómo aprende un modelo de texto antes de que alguien le dé etiquetas?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre el preentrenamiento: BERT y modelos generativos.",
+          "expected_answer_outline": "La respuesta debe explicar que se usan señales de los propios datos: BERT selecciona el 15 % de las piezas y las predice, y los modelos generativos predicen la pieza que sigue."
+        },
+        {
+          "id": "transfer_learning_rag_4",
+          "question": "¿Todas las partes de la red deberían aprender a la misma velocidad durante el ajuste?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre tasas distintas según la profundidad.",
+          "expected_answer_outline": "La respuesta debe decir que no: las primeras capas son más generales y necesitan menos cambios, por lo que se asignan tasas decrecientes hacia la entrada (0,001, 0,0001 y 0,00001 en el ejemplo) y la más alta a la capa nueva."
+        },
+        {
+          "id": "transfer_learning_rag_5",
+          "question": "¿Cómo puedo comprobar que reutilizar un modelo realmente valió la pena?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sección sobre evaluar la transferencia con tres alternativas y distintas cantidades de datos.",
+          "expected_answer_outline": "La respuesta debe proponer comparar una referencia simple, el modelo con capas fijas y el de ajuste fino en la misma partición, y repetir con distintas cantidades de ejemplos, como 100, 300 y 1.000."
+        }
+      ]
+    },
+    {
+      "topic": "mlops_lifecycle",
+      "format": "md",
+      "files": {
+        "small": "generated/mlops_lifecycle_small.md",
+        "medium": "generated/mlops_lifecycle_medium.md",
+        "large": "generated/mlops_lifecycle_large.md"
+      },
+      "bm25_questions": [
+        {
+          "id": "mlops_lifecycle_bm25_1",
+          "question": "What information does a model registry store, and how does it simplify a rollback?",
+          "anchor_phrase": "model registry",
+          "expected_source_file": "mlops_lifecycle_medium.md",
+          "expected_retrieval": "Section on one place for approved models.",
+          "expected_answer_outline": "The answer should list version, metrics, data reference, owner and stage, and explain that rolling back means pointing to the previous version, which takes minutes and not a new training run."
+        },
+        {
+          "id": "mlops_lifecycle_bm25_2",
+          "question": "How can a team test directly for training-serving skew?",
+          "anchor_phrase": "training-serving skew",
+          "expected_source_file": "mlops_lifecycle_medium.md",
+          "expected_retrieval": "Section on the gap between two code paths: logging and recomputing live features.",
+          "expected_answer_outline": "The answer should describe logging the features of a few hundred live requests, recomputing them with the training pipeline and counting mismatches. It may add that skew shows as weak live results from the first day."
+        },
+        {
+          "id": "mlops_lifecycle_bm25_3",
+          "question": "What is data drift, and why are input checks the earliest warning?",
+          "anchor_phrase": "data drift",
+          "expected_source_file": "mlops_lifecycle_medium.md",
+          "expected_retrieval": "Section on watching the inputs: change against a reference period and late labels.",
+          "expected_answer_outline": "The answer should define it as a change in the input distribution compared with a reference period and explain that labels often arrive weeks late, so inputs give the earliest signal. An alert is a reason to investigate, not an automatic order to retrain."
+        },
+        {
+          "id": "mlops_lifecycle_bm25_4",
+          "question": "How is cosine similarity used to monitor text or image inputs over time?",
+          "anchor_phrase": "cosine similarity",
+          "expected_source_file": "mlops_lifecycle_medium.md",
+          "expected_retrieval": "Section on measuring drift: weekly average embeddings compared with a reference average.",
+          "expected_answer_outline": "The answer should say that the embeddings of each week are averaged and compared with the reference average. In the example, a fall from 0.98 to 0.91 showed that users had begun to ask about something new, and the threshold should come from normal weekly variation."
+        },
+        {
+          "id": "mlops_lifecycle_bm25_5",
+          "question": "How does a canary release limit the risk of a new model?",
+          "anchor_phrase": "canary release",
+          "expected_source_file": "mlops_lifecycle_medium.md",
+          "expected_retrieval": "Section on releasing with care: 5 percent of 20,000 daily requests and automatic return.",
+          "expected_answer_outline": "The answer should explain that only a small share of users gets the new version, such as 5 percent of 20,000 requests or about 1,000 a day, and that traffic returns to the old version automatically if error rate or latency crosses a limit."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "mlops_lifecycle_rag_1",
+          "question": "What do I need to write down today so that someone can rebuild this model next year?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on reproducible training: four things to record.",
+          "expected_answer_outline": "The answer should list the code version, data version, configuration and software environment. It may mention the random seed and that parallel hardware can still introduce tiny differences."
+        },
+        {
+          "id": "mlops_lifecycle_rag_2",
+          "question": "Is a two-person team obliged to buy a full MLOps platform?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on starting small.",
+          "expected_answer_outline": "The answer should say no: a repository, a scheduled job, a table of model versions, a dashboard with five charts and a written rollback procedure are enough for the first system, and a platform makes sense when several models share the same pain."
+        },
+        {
+          "id": "mlops_lifecycle_rag_3",
+          "question": "How do we decide the right moment to train the model again?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on deciding when to retrain: calendar, quality and data triggers.",
+          "expected_answer_outline": "The answer should compare the three triggers: a calendar (simple, may retrain without need), a quality drop (most relevant, depends on labels) and a data change (early, with false alarms), and mention validating data and comparing the candidate first."
+        },
+        {
+          "id": "mlops_lifecycle_rag_4",
+          "question": "Our average response time looks fine but users complain. What are we missing?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on service objectives: percentiles against averages.",
+          "expected_answer_outline": "The answer should explain that averages hide slow requests: an average of 80 ms can coexist with a 95th percentile of 900 ms, which one request in twenty experiences or exceeds, so latency should be described with percentiles."
+        },
+        {
+          "id": "mlops_lifecycle_rag_5",
+          "question": "How can we try a new model on real traffic without users seeing its answers?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on releasing with care: shadow mode.",
+          "expected_answer_outline": "The answer should describe shadow mode, in which the new model receives real traffic but its answers are only logged."
+        }
+      ]
+    },
+    {
+      "topic": "bias_variance",
+      "format": "png",
+      "files": {
+        "small": "generated/bias_variance_small.png",
+        "medium": "generated/bias_variance_medium.png",
+        "large": "generated/bias_variance_large.png"
+      },
+      "bm25_questions": [
+        {
+          "id": "bias_variance_bm25_1",
+          "question": "What is irreducible noise, and why can no model remove it?",
+          "anchor_phrase": "irreducible noise",
+          "expected_source_file": "bias_variance_medium.png",
+          "expected_retrieval": "Section on the three parts of the error, with the example of two identical houses.",
+          "expected_answer_outline": "The answer should say that it is the part of the expected error that comes from the world and not from the model. If two identical houses sell for different prices, no function of the recorded features predicts both exactly."
+        },
+        {
+          "id": "bias_variance_bm25_2",
+          "question": "How do you read a learning curve to decide whether more data will help?",
+          "anchor_phrase": "learning curve",
+          "expected_source_file": "bias_variance_medium.png",
+          "expected_retrieval": "Section on reading a learning curve: wide gap against early flattening.",
+          "expected_answer_outline": "The answer should explain that a wide gap that narrows as data is added means high variance, so more data helps, while two lines that flatten early at a similar high error mean high bias, so more data changes almost nothing."
+        },
+        {
+          "id": "bias_variance_bm25_3",
+          "question": "What happens at the two extremes of the regularization strength?",
+          "anchor_phrase": "regularization strength",
+          "expected_source_file": "bias_variance_medium.png",
+          "expected_retrieval": "Section on constraining the model: zero penalty and very large penalty.",
+          "expected_answer_outline": "The answer should say that at zero the original model is recovered and at a very large value all coefficients approach zero and the model predicts little more than the mean, and that training error cannot identify the optimum."
+        },
+        {
+          "id": "bias_variance_bm25_4",
+          "question": "Why is nested cross-validation needed after picking the best setting?",
+          "anchor_phrase": "nested cross-validation",
+          "expected_source_file": "bias_variance_medium.png",
+          "expected_retrieval": "Section on choosing the setting: optimistic winning score.",
+          "expected_answer_outline": "The answer should explain that the winning score is slightly optimistic because it was selected for being the lowest. The nested version repeats the choice inside each outer training part and judges it on the outer part."
+        },
+        {
+          "id": "bias_variance_bm25_5",
+          "question": "Where does the error peak in double descent, and what can flatten it?",
+          "anchor_phrase": "double descent",
+          "expected_source_file": "bias_variance_medium.png",
+          "expected_retrieval": "Section on a modern complication: peak near exact fit and effect of a penalty.",
+          "expected_answer_outline": "The answer should say that the error peaks near the capacity at which the training data is fitted exactly (number of columns close to number of rows in unpenalized linear regression), then falls again, and that a suitable penalty can flatten the peak."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "bias_variance_rag_1",
+          "question": "My model gets 2 percent error in training and 12 percent in validation. What is wrong and what can I try?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Sections on two ways to fail and what to change.",
+          "expected_answer_outline": "The answer should diagnose high variance (overfitting) and suggest more data, a simpler model, more constraints or averaging several models."
+        },
+        {
+          "id": "bias_variance_rag_2",
+          "question": "In the example with predictions 7, 8, 9 and 8 for a true value of 10, where does most of the error come from?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Worked example of the decomposition: 4 + 0.5 + 1 = 5.5.",
+          "expected_answer_outline": "The answer should show a squared bias of 4, a variance of 0.5 and noise of 1, for a total of 5.5, so most of the error is bias and a more flexible model might help."
+        },
+        {
+          "id": "bias_variance_rag_3",
+          "question": "What do I gain and lose by averaging more neighbors in a nearest-neighbor model?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on a dial for flexibility: variance 4 / k.",
+          "expected_answer_outline": "The answer should say that variance falls in proportion to 1 / k (from 4 with k = 1 to 0.25 with k = 16), while bias goes up because farther points with different true values are included."
+        },
+        {
+          "id": "bias_variance_rag_4",
+          "question": "Why does combining ten similar models stop helping after a while?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on averaging as a remedy: correlation formula and floor.",
+          "expected_answer_outline": "The answer should explain that adding models only removes the uncorrelated part. With variance 1 and correlation 0.3, ten models give 0.37 and the floor is 0.3, so lower correlation is more valuable than a larger count."
+        },
+        {
+          "id": "bias_variance_rag_5",
+          "question": "How does ridge regression make estimates more stable?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on constraining the model: shrinkage factor of 0.8.",
+          "expected_answer_outline": "The answer should explain that it penalizes the squared size of the coefficients and pulls them toward zero, as in the example with a factor of 100 / 125 = 0.8, so estimates move less between samples at the cost of some bias."
+        }
+      ]
+    },
+    {
+      "topic": "ensemble_methods",
+      "format": "zip",
+      "files": {
+        "small": "generated/ensemble_methods_small.zip",
+        "medium": "generated/ensemble_methods_medium.zip",
+        "large": "generated/ensemble_methods_large.zip"
+      },
+      "bm25_questions": [
+        {
+          "id": "ensemble_methods_bm25_1",
+          "question": "What makes a random forest different from plain bagging of trees?",
+          "anchor_phrase": "random forest",
+          "expected_source_file": "ensemble_methods_medium.zip",
+          "expected_retrieval": "Section on random forests: random subset of columns at every split.",
+          "expected_answer_outline": "The answer should explain that each split may consider only a random subset of the columns, frequently the square root of the total (5 of 25), which prevents one dominant column from making all trees alike."
+        },
+        {
+          "id": "ensemble_methods_bm25_2",
+          "question": "How does gradient boosting update its predictions in the example with targets 10, 20 and 30?",
+          "anchor_phrase": "gradient boosting",
+          "expected_source_file": "ensemble_methods_medium.zip",
+          "expected_retrieval": "Section on boosting on residuals, with the initial mean of 20 and a learning rate of 0.1.",
+          "expected_answer_outline": "The answer should say that it starts at the mean, 20, fits a tree to the residuals -10, 0 and 10, and with a learning rate of 0.1 obtains the predictions 19, 20 and 21, leaving residuals of -9, 0 and 9."
+        },
+        {
+          "id": "ensemble_methods_bm25_3",
+          "question": "What is the out-of-bag error and when does it become too optimistic?",
+          "anchor_phrase": "out-of-bag error",
+          "expected_source_file": "ensemble_methods_medium.zip",
+          "expected_retrieval": "Section on a free validation estimate: rows not seen by each tree and grouped rows.",
+          "expected_answer_outline": "The answer should say that it predicts each row using only the trees that never saw it (each tree misses roughly 37 percent of rows), and that it becomes optimistic when rows are related, such as several visits by one patient."
+        },
+        {
+          "id": "ensemble_methods_bm25_4",
+          "question": "Why does stacked generalization need out-of-fold predictions?",
+          "anchor_phrase": "stacked generalization",
+          "expected_source_file": "ensemble_methods_medium.zip",
+          "expected_retrieval": "Section on learning how to combine: second-level model and overfitted base models.",
+          "expected_answer_outline": "The answer should explain that a second model learns how much to trust each base model. If base models predicted rows they were trained on, the most overfitted one would look the best and receive most of the trust."
+        },
+        {
+          "id": "ensemble_methods_bm25_5",
+          "question": "How does bootstrap resampling create diversity in bagging, and what share of rows does each sample contain?",
+          "anchor_phrase": "bootstrap resampling",
+          "expected_source_file": "ensemble_methods_medium.zip",
+          "expected_retrieval": "Section on bagging: drawing n rows with replacement and the 63 percent figure.",
+          "expected_answer_outline": "The answer should describe drawing n rows with replacement for each model and averaging or voting. Each sample contains about 63 percent of the distinct rows, as the chance of never being drawn approaches 0.368."
+        }
+      ],
+      "rag_questions": [
+        {
+          "id": "ensemble_methods_rag_1",
+          "question": "Why can three mediocre classifiers together beat each one alone?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on why a group can win: probability of 0.784.",
+          "expected_answer_outline": "The answer should say that with independent errors and 70 percent accuracy, a majority vote is right with probability 0.784. It should note that real models share mistakes, so gains are smaller."
+        },
+        {
+          "id": "ensemble_methods_rag_2",
+          "question": "When should I average probabilities instead of counting votes?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on hard and soft votes with 0.90, 0.40 and 0.40.",
+          "expected_answer_outline": "The answer should explain that averaging uses confidence and helps when probabilities are well calibrated. In the example the hard vote is negative, while the average of 0.57 is positive."
+        },
+        {
+          "id": "ensemble_methods_rag_3",
+          "question": "Can I trust the ranking of important columns that my forest prints?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on reading importances.",
+          "expected_answer_outline": "The answer should warn that impurity-based importance is computed on training data and favors columns with many distinct values, even a random identifier, and recommend permuting columns on held-out data."
+        },
+        {
+          "id": "ensemble_methods_rag_4",
+          "question": "What are the differences between training trees in parallel and training them one after another?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on boosting: comparison with bagging.",
+          "expected_answer_outline": "The answer should contrast bagging, which trains strong, unstable models in parallel and mainly reduces variance, with boosting, which trains weak models in sequence, mainly reduces bias and can overfit if it runs too long."
+        },
+        {
+          "id": "ensemble_methods_rag_5",
+          "question": "In what situations is it better not to use a group of models at all?",
+          "retrieval_strategy": "semantic",
+          "expected_retrieval": "Section on when a single model is better.",
+          "expected_answer_outline": "The answer should say that an ensemble costs more to store, run and explain, so a single tree or linear model within the tolerance of the project is preferable."
+        }
+      ]
+    }
+  ],
+  "cross_topic_questions": [
+    {
+      "id": "cross_01",
+      "question": "¿Sobre qué parámetros actúa el descenso de gradiente cuando se entrena desde cero y cuando se usan adaptadores?",
+      "expected_sources": [
+        "gradient_descent",
+        "transfer_learning"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "La respuesta debe explicar que el descenso de gradiente actualiza los parámetros en sentido contrario a la derivada de la pérdida, y que con adaptadores de bajo rango la regla es la misma pero solo se aplica a las matrices delgadas, mientras la matriz original queda fija."
+    },
+    {
+      "id": "cross_02",
+      "question": "How is learning rate warmup described for transformers and for optimizers in general, and why is it needed?",
+      "expected_sources": [
+        "gradient_descent",
+        "neural_architectures"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should combine both sources: the rate rises gradually from almost zero, linearly for 4,000 steps in the original transformer or 1,000 steps up to 0.001 in the general example, because optimizer statistics and normalization layers are not reliable at the start."
+    },
+    {
+      "id": "cross_03",
+      "question": "What are the different uses of the Gaussian kernel in similarity analysis and in building features for linear models?",
+      "expected_sources": [
+        "embeddings",
+        "feature_engineering"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should explain that with embeddings it converts distances into affinities between 0 and 1, as in t-SNE, while in feature engineering it measures closeness to landmarks to give a linear model nonlinear inputs. In both cases the value fades as distance grows."
+    },
+    {
+      "id": "cross_04",
+      "question": "How does cosine similarity serve both to compare embeddings and to watch a system in production?",
+      "expected_sources": [
+        "embeddings",
+        "mlops_lifecycle"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should define it as the dot product divided by the product of the lengths, used to compare individual embeddings, and explain that in production it compares the weekly average embedding with a reference average, with a fall such as 0.98 to 0.91 signaling a change in the inputs."
+    },
+    {
+      "id": "cross_05",
+      "question": "Why do both model selection and regularization tuning call for nested cross-validation?",
+      "expected_sources": [
+        "model_evaluation",
+        "bias_variance"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should say that the best score among many settings is optimistic because it was selected, whether the settings are models or penalty values, and that repeating the choice inside each outer fold gives an honest estimate of the entire procedure, at the cost of many fits (305 in the example)."
+    },
+    {
+      "id": "cross_06",
+      "question": "How do feature pipelines and boosting libraries prevent target encoding from leaking the answer?",
+      "expected_sources": [
+        "feature_engineering",
+        "ensemble_methods"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should mention encoding each row with folds that exclude it and smoothing toward the global mean in feature engineering, and the ordered form in CatBoost, in which each row uses only the rows that come before it in a random order."
+    },
+    {
+      "id": "cross_07",
+      "question": "What is bootstrap resampling used for when evaluating a model and when building an ensemble?",
+      "expected_sources": [
+        "model_evaluation",
+        "ensemble_methods"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should explain that drawing rows with replacement from the test set gives an approximate confidence interval for a metric, while drawing them from the training set gives different samples for training the models of a bagged ensemble."
+    },
+    {
+      "id": "cross_08",
+      "question": "How should data and operations teams work together to detect and prevent training-serving skew?",
+      "expected_sources": [
+        "feature_engineering",
+        "mlops_lifecycle"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should combine prevention (one shared implementation, saved fitted values) with detection (logging live features, recomputing them with the training pipeline and counting mismatches), and distinguish the skew, visible from the first day, from drift, which grows over time."
+    },
+    {
+      "id": "cross_09",
+      "question": "Does double descent mean that classical ideas about model size and variance are wrong?",
+      "expected_sources": [
+        "neural_architectures",
+        "bias_variance"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should say that error peaks near the point where the training data is just fitted and falls again for larger models, but the decomposition into bias, variance and noise remains valid. Regularization can flatten the peak, and bigger models are not always better because of cost and because the second decline may not beat a smaller regularized network."
+    },
+    {
+      "id": "cross_10",
+      "question": "What does the out-of-bag error measure and why is it available in forests that average many trees?",
+      "expected_sources": [
+        "ensemble_methods",
+        "bias_variance"
+      ],
+      "retrieval_strategy": "hybrid",
+      "expected_answer_outline": "The answer should say that averaging many randomized trees reduces variance, and that each tree leaves out roughly 37 percent of the rows, so those rows provide a validation estimate without extra training, close to cross-validation unless rows are related."
+    }
+  ]
+}
