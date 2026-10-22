@@ -153,7 +153,8 @@ class Settings(BaseSettings):
     RAG_CONTEXT_PROMPT_NAME: str = Field("rag-generate")
     # Minimum BM25 score for sparse results to participate in RRF.
     # BM25 scores are unnormalized; 0.0 means no filtering (conservative default).
-    RAG_BM25_MIN_SCORE: float = Field(0.1)
+    # Scores depend on how many chunks matched, so no fixed floor fits every query.
+    RAG_BM25_MIN_SCORE: float = Field(0.0)
     # Max documents passed to LLM after RRF fusion. Prevents context bloat.
     RAG_FINAL_K: int = Field(12)
     # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.

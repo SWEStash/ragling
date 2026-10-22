@@ -482,7 +482,7 @@ class TestBM25Search:
         # The availability predicate comes first and the two match branches are
         # grouped together after it.
         assert where.index("ds.available") < where.index("content_tsv")
-        grouped = where[where.index("AND (") : where.index(") LIMIT")]
+        grouped = where[where.index("AND (") : where.index(") ORDER BY")]
         assert "content_tsv" in grouped and "metadata_tsv" in grouped
         assert " OR " in grouped
 

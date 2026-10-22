@@ -7,7 +7,7 @@ import asyncio
 import io
 import zipfile
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -453,6 +453,46 @@ class TestLanguage:
         api.summarize.assert_not_awaited()
         [chunk, *_] = await api.chunks(accepted["document"]["id"])
         assert "[Summary:" not in chunk["content"]
+
+
+class TestKeywordSearch:
+    """The keyword channel over documents indexed through the API."""
+
+    async def _search(self, api, query, k=5, lang="en"):
+        from rag_api.services.chat import RAGAssistant
+
+        assistant = RAGAssistant(
+            chat_model=MagicMock(),
+            vector_store=api.vector_store,
+            db_session_factory=api.factory,
+        )
+        found = await assistant._bm25_search(query, k=k, lang=lang)
+        return [
+            (doc.metadata["document_id"].removeprefix(api.prefix), score)
+            for doc, score in found
+            if doc.metadata["document_id"].startswith(api.prefix)
+        ]
+
+    async def test_term_found_in_a_single_document(self, api):
+        await api.submit("only", text="The zyxglorp constant equals four.")
+        await api.work()
+        [(name, score)] = await self._search(api, "zyxglorp")
+        assert name == "only" and score > 0
+
+    async def test_query_without_accents_scores_accented_text(self, api):
+        await api.submit("es", text="El ñandúzyx corre.", language="es")
+        await api.work()
+        [(_, score)] = await self._search(api, "nanduzyx", lang="es")
+        assert score > 0
+
+    async def test_best_match_survives_the_candidate_cut(self, api):
+        api.settings.INDEXING_SUMMARIES_ENABLED = False
+        for i in range(12):
+            await api.submit(f"weak{i}", text=f"Filler {i} mentions qwxcommon once.")
+        await api.submit("best", text="qwxrare qwxcommon qwxrare qwxcommon together.")
+        await api.work()
+        found = await self._search(api, "qwxcommon qwxrare", k=1)
+        assert found[0][0] == "best"
 
 
 class TestEmbeddingModelChange:

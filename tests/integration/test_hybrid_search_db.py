@@ -177,7 +177,7 @@ class TestBM25SearchRealDB:
 
     async def test_bm25_search_returns_documents(self, bm25_assistant, hybrid_seeded):
         """BM25 query over real data returns at least one result."""
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
 
         assert len(results) > 0
         for doc, score in results:
@@ -188,7 +188,7 @@ class TestBM25SearchRealDB:
         self, bm25_assistant, hybrid_seeded
     ):
         """BM25 results contain page_content and metadata."""
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
 
         for doc, score in results:
             assert isinstance(doc.page_content, str)
@@ -202,7 +202,7 @@ class TestBM25SearchRealDB:
         'kernel' appears in two documents (kernel gaussiano, kernel lineal).
         BM25 with the Spanish stemmer finds both because 'kernel' stems correctly.
         """
-        results = await bm25_assistant._bm25_search("kernel", k=10)
+        results = await bm25_assistant._bm25_search("kernel", k=10, lang="es")
 
         sources = [doc.metadata.get("source_url", "") for doc, _ in results]
         kernel_hits = [s for s in sources if "kernel" in s]
@@ -214,7 +214,7 @@ class TestBM25SearchRealDB:
         self, bm25_assistant, hybrid_seeded
     ):
         """Query for 'gradiente' retrieves the gradient documents."""
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_GRADIENT, k=10)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_GRADIENT, k=10, lang="es")
 
         sources = [doc.metadata.get("source_url", "") for doc, _ in results]
         gradient_hits = [
@@ -227,7 +227,7 @@ class TestBM25SearchRealDB:
     async def test_bm25_search_k_limits_results(self, bm25_assistant, hybrid_seeded):
         """BM25 returns at most k results."""
         k = 3
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=k)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=k, lang="es")
 
         assert len(results) <= k
 
@@ -349,13 +349,13 @@ class TestHybridSearchRealDB:
         End-to-end: _bm25_search → SQL → real document_chunks JOIN rag_int_test →
         BM25 reranking in Python → returns scored (Document, float) pairs.
         """
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_OPTIMIZADOR, k=5)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_OPTIMIZADOR, k=5, lang="es")
 
         # The optimizador document should surface (category: optimizadores)
         assert len(results) > 0
         top_doc, top_score = results[0]
         assert isinstance(top_score, float)
-        # BM25 scores can be negative (term appears in many docs) — just verify it's a number
+        assert top_score > 0
         assert "optimizador" in top_doc.page_content.lower() or any(
             "optimizadores" in r[0].metadata.get("source_url", "") for r in results
         ), f"Expected optimizadores document, got: {[r[0].page_content[:50] for r in results]}"
@@ -851,7 +851,7 @@ class TestBM25AvailabilityFilter:
         and silently hide legitimately indexed content whose pipeline state is
         anything other than 'indexed'.
         """
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        results = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
         assert len(results) > 0
 
     async def test_disabled_source_is_excluded_via_content_branch(
@@ -867,12 +867,12 @@ class TestBM25AvailabilityFilter:
         engine = hybrid_seeded["pg_async_engine"]
         doc_source_id = hybrid_seeded["doc_source_id"]
 
-        before = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+        before = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
         assert len(before) > 0
 
         await _set_available(engine, doc_source_id, False)
         try:
-            after = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)
+            after = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
             assert after == []
         finally:
             await _set_available(engine, doc_source_id, True)
@@ -884,7 +884,7 @@ class TestBM25AvailabilityFilter:
         doc_source_id = hybrid_seeded["doc_source_id"]
 
         await _set_available(engine, doc_source_id, False)
-        assert await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5) == []
+        assert await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es") == []
 
         await _set_available(engine, doc_source_id, True)
-        assert len(await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5)) > 0
+        assert len(await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")) > 0

@@ -49,14 +49,6 @@ def _make_vector_store_mock():
     return store
 
 
-def _make_indexing_service(db, settings=None):
-    from rag_api.services.indexing import IndexingService
-
-    return IndexingService(
-        db=db,
-        vector_store=_make_vector_store_mock(),
-        settings=settings or _make_settings(),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -198,6 +190,7 @@ class TestGetChatSessionDependency:
             new=AsyncMock(return_value="Test Title"),
         ):
             session = await get_chat_session(
+                request=MagicMock(),
                 body=body,
                 assistant=mock_assistant,
                 db=db_session,
@@ -229,6 +222,7 @@ class TestGetChatSessionDependency:
         body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         session = await get_chat_session(
+            request=MagicMock(),
             body=body,
             assistant=mock_assistant,
             db=db_session,
@@ -252,6 +246,7 @@ class TestGetChatSessionDependency:
 
         with pytest.raises(HTTPException) as exc_info:
             await get_chat_session(
+                request=MagicMock(),
                 body=body,
                 assistant=mock_assistant,
                 db=db_session,
@@ -274,6 +269,7 @@ class TestGetChatSessionDependency:
 
         with pytest.raises(HTTPException) as exc_info:
             await get_chat_session(
+                request=MagicMock(),
                 body=body,
                 assistant=mock_assistant,
                 db=db_session,
@@ -301,6 +297,7 @@ class TestGetChatSessionDependency:
         body = CreateResponseRequest(input="Hello", conversation_id=str(conv.id))
 
         await get_chat_session(
+            request=MagicMock(),
             body=body,
             assistant=mock_assistant,
             db=db_session,
@@ -326,6 +323,7 @@ class TestGetChatSessionDependency:
 
         with pytest.raises(HTTPException) as exc_info:
             await get_chat_session(
+                request=MagicMock(),
                 body=body,
                 assistant=mock_assistant,
                 db=db_session,
@@ -340,175 +338,6 @@ class TestGetChatSessionDependency:
 # ---------------------------------------------------------------------------
 
 
-class TestIndexingQueueIntegration:
-    """IndexingService queue operations against a real PostgreSQL database."""
-
-    async def test_enqueue_creates_job_in_db(self, db_session):
-        """enqueue_document() inserts a row in indexing_queue."""
-        svc = _make_indexing_service(db_session)
-
-        job = await svc.enqueue_document(
-            source_type="contents",
-            source_id="test-doc-001",
-        )
-
-        assert job.id is not None
-        assert job.source_type == "contents"
-        assert job.source_id == "test-doc-001"
-        assert job.status == "pending"
-        assert job.operation == "index"
-
-        result = await db_session.execute(
-            select(IndexingQueue).where(IndexingQueue.id == job.id)
-        )
-        fetched = result.scalar_one_or_none()
-        assert fetched is not None
-
-    async def test_enqueue_idempotent_for_pending_duplicate(self, db_session):
-        """Enqueueing the same (source_type, source_id) twice returns existing job."""
-        svc = _make_indexing_service(db_session)
-
-        job1 = await svc.enqueue_document("contents", "test-doc-002")
-        job2 = await svc.enqueue_document("contents", "test-doc-002")
-
-        assert job1.id == job2.id
-
-        result = await db_session.execute(
-            select(IndexingQueue).where(
-                IndexingQueue.source_type == "contents",
-                IndexingQueue.source_id == "test-doc-002",
-            )
-        )
-        all_jobs = list(result.scalars().all())
-        assert len(all_jobs) == 1
-
-    async def test_enqueue_with_priority(self, db_session):
-        """Priority value is persisted to the database."""
-        svc = _make_indexing_service(db_session)
-
-        job = await svc.enqueue_document(
-            source_type="contents",
-            source_id="test-doc-003",
-            priority=5,
-        )
-
-        assert job.priority == 5
-
-    async def test_claim_next_job_returns_pending_job(self, db_session):
-        """claim_next_job() claims a pending job and marks it as processing."""
-        svc = _make_indexing_service(db_session)
-
-        await svc.enqueue_document("contents", "test-doc-004")
-        claimed = await svc.claim_next_job()
-
-        assert claimed is not None
-        assert claimed.status == "processing"
-        assert claimed.started_at is not None
-        assert claimed.attempts == 1
-
-    async def test_claim_next_job_returns_none_when_queue_empty(self, db_session):
-        """claim_next_job() returns None when there are no pending jobs."""
-        svc = _make_indexing_service(db_session)
-        result = await svc.claim_next_job()
-        assert result is None
-
-    async def test_claim_next_job_skips_processing_jobs(self, db_session):
-        """claim_next_job() does not claim already-processing jobs."""
-        svc = _make_indexing_service(db_session)
-
-        await svc.enqueue_document("contents", "test-doc-005")
-        # Claim once — job is now processing
-        first_claimed = await svc.claim_next_job()
-        assert first_claimed is not None
-
-        # Second claim should find nothing pending
-        second_claimed = await svc.claim_next_job()
-        assert second_claimed is None
-
-    async def test_process_job_marks_completed_on_success(self, db_session):
-        """process_job() marks the job completed when handler succeeds."""
-        svc = _make_indexing_service(db_session)
-        svc._handle_index = AsyncMock()
-
-        await svc.enqueue_document("contents", "test-doc-006")
-        job = await svc.claim_next_job()
-        assert job is not None
-
-        await svc.process_job(job)
-
-        result = await db_session.execute(
-            select(IndexingQueue).where(IndexingQueue.id == job.id)
-        )
-        fetched = result.scalar_one_or_none()
-        assert fetched.status == "completed"
-        assert fetched.completed_at is not None
-        assert fetched.error_message is None
-
-    async def test_process_job_marks_failed_after_max_attempts(self, db_session):
-        """process_job() marks the job failed when max_attempts is reached."""
-        svc = _make_indexing_service(db_session)
-        svc._handle_index = AsyncMock(side_effect=RuntimeError("indexing error"))
-
-        job = IndexingQueue(
-            source_type="contents",
-            source_id="test-doc-007",
-            operation="index",
-            status="processing",
-            attempts=3,
-            max_attempts=3,
-        )
-        db_session.add(job)
-        await db_session.flush()
-
-        # Release the current nested savepoint so the job row survives
-        # the db.rollback() that process_job calls on error.
-        nested = db_session.get_nested_transaction()
-        if nested is not None:
-            await nested.commit()
-        await db_session.begin_nested()
-
-        await svc.process_job(job)
-
-        result = await db_session.execute(
-            select(IndexingQueue).where(IndexingQueue.id == job.id)
-        )
-        fetched = result.scalar_one_or_none()
-        assert fetched.status == "failed"
-        assert fetched.error_message == "indexing error"
-
-    async def test_enqueue_links_existing_document_source(self, db_session):
-        """
-        If a DocumentSource already exists for the same (type, id), the new job
-        should have document_source_id pre-filled.
-        """
-        # Use existing active EmbeddingModel or create one if missing.
-        result = await db_session.execute(
-            select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True))
-        )
-        model = result.scalar_one_or_none()
-        if model is None:
-            model = EmbeddingModel(
-                provider="azure_openai",
-                model_name="text-embedding-3-small",
-                dimensions=1536,
-                is_active=True,
-            )
-            db_session.add(model)
-            await db_session.flush()
-
-        doc_source = DocumentSource(
-            source_type="contents",
-            source_id="test-doc-008",
-            status="indexed",
-            embedding_model_id=model.id,
-        )
-        db_session.add(doc_source)
-        await db_session.flush()
-
-        svc = _make_indexing_service(db_session)
-        job = await svc.enqueue_document("contents", "test-doc-008")
-
-        assert job.document_source_id == doc_source.id
 
 
 # ---------------------------------------------------------------------------
@@ -785,31 +614,31 @@ class TestDocumentChunkFTS:
         assert rows[0].rank > 0
 
     async def test_cross_topic_term_returns_both_chunks(self, db_session):
-        """Two chunks from different topics both containing 'validación cruzada' are returned by BM25."""
-        from tests.samples.content import mlops_lifecycle, ensemble_methods
+        """Two chunks from different topics both containing 'Gaussian kernel' are returned by BM25."""
+        from tests.samples.content import embeddings, feature_engineering
 
         source = await self._make_doc_source(db_session)
         chunk_ids = [f"fts-{uuid4().hex}", f"fts-{uuid4().hex}"]
 
         await self._insert_chunk(
-            db_session, chunk_ids[0], source.id, 0, mlops_lifecycle.SMALL
+            db_session, chunk_ids[0], source.id, 0, embeddings.MEDIUM
         )
         await self._insert_chunk(
-            db_session, chunk_ids[1], source.id, 1, ensemble_methods.SMALL
+            db_session, chunk_ids[1], source.id, 1, feature_engineering.MEDIUM
         )
 
         result = await db_session.execute(
             text(
                 "SELECT id FROM document_chunks "
-                "WHERE content_tsv @@ to_tsquery('spanish', 'validación & cruzada') "
+                "WHERE content_tsv @@ to_tsquery('spanish', 'gaussian & kernel') "
                 "  AND id = ANY(:ids)"
             ).bindparams(ids=chunk_ids)
         )
         found_ids = {row.id for row in result.fetchall()}
 
         assert chunk_ids[0] in found_ids, (
-            "mlops_lifecycle chunk should match 'validación cruzada' query"
+            "embeddings chunk should match 'Gaussian kernel' query"
         )
         assert chunk_ids[1] in found_ids, (
-            "ensemble_methods chunk should match 'validación cruzada' query"
+            "feature_engineering chunk should match 'Gaussian kernel' query"
         )

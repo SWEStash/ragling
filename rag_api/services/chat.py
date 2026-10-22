@@ -1,6 +1,7 @@
 import logging
 import operator
 import re
+import unicodedata
 from typing import Annotated, Optional, TypeVar
 from uuid import uuid4
 
@@ -22,13 +23,13 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Send
 from nltk.stem import SnowballStemmer
 from pydantic import AnyUrl
-from rank_bm25 import BM25Okapi
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from rag_api.config import get_settings
 from rag_api.models.chat import ContextDoc, RouterOutput
 from rag_api.providers import available_providers
+from rag_api.services.bm25 import PositiveBM25
 from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
     CHUNK_SUMMARY_PREFIX_RE,
@@ -76,7 +77,7 @@ def _tokenize_for_language(text: str, lang: str) -> list[str]:
     Tokenize raw text for BM25 scoring (Stage 2 of _bm25_search).
 
     Applies the same preprocessing as PostgreSQL's FTS config for *lang*:
-    lowercase, word-boundary split, Snowball stem. Falls back to
+    lowercase, no diacritics, word-boundary split, Snowball stem. Falls back to
     DEFAULT_LANGUAGE when *lang* is not in _LANG_TO_PG_FTS.
 
     Stopword removal is intentionally skipped — stopwords appear in nearly all
@@ -84,7 +85,10 @@ def _tokenize_for_language(text: str, lang: str) -> list[str]:
     """
     pg_config = _localized(_LANG_TO_PG_FTS, lang)
     stemmer = _LANG_STEMMERS[pg_config]
-    tokens = re.findall(r"\b\w+\b", text.lower())
+    # Same as unaccent() in the SQL of Stage 1
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    tokens = re.findall(r"\b\w+\b", plain)
     return [stemmer.stem(t) for t in tokens]
 
 
@@ -1198,6 +1202,12 @@ class RAGAssistant:
                     dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
                     OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
                 )
+            ORDER BY
+                ts_rank(
+                    dc.content_tsv,
+                    websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
+                ) DESC,
+                d.langchain_id
             LIMIT :candidates
         """)
 
@@ -1222,7 +1232,7 @@ class RAGAssistant:
         tokenized_corpus = [
             _tokenize_for_language(row.page_content, lang) for row in rows
         ]
-        bm25 = BM25Okapi(tokenized_corpus)
+        bm25 = PositiveBM25(tokenized_corpus)
         scores = bm25.get_scores(_tokenize_for_language(query, lang))
 
         scored = sorted(zip(rows, scores), key=lambda x: x[1], reverse=True)
