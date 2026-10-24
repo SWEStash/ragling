@@ -1,9 +1,9 @@
 """
 E2E test fixtures — real services, no mocks.
 
-All fixtures connect to real OpenAI, PostgreSQL with pgvector,
+All fixtures connect to a real AI provider, PostgreSQL with pgvector,
 and Langfuse.  Documents are seeded into a dedicated "rag_e2e" collection
-(via scripts/seed_e2e_database.py) so they never interfere with production
+(via scripts/seed_database.py) so they never interfere with production
 data or integration test data.
 
 Prerequisites:
@@ -26,7 +26,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from langchain_postgres import PGEngine, PGVectorStore
 from langfuse.langchain import CallbackHandler
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
@@ -143,12 +142,6 @@ def e2e_async_engine():
 
 
 @pytest.fixture(scope="session")
-def e2e_pg_engine(e2e_async_engine):
-    """PGEngine wrapping the e2e async engine (v2 API)."""
-    return PGEngine.from_engine(e2e_async_engine)
-
-
-@pytest.fixture(scope="session")
 def e2e_db_session_factory(e2e_async_engine):
     """Async session factory for BM25 queries in the e2e RAGAssistant."""
     return async_sessionmaker(e2e_async_engine, expire_on_commit=False)
@@ -177,16 +170,22 @@ async def e2e_store(e2e_pg_pool):
 
 
 @pytest_asyncio.fixture(loop_scope="session", scope="session")
-async def e2e_vector_store(e2e_pg_engine, e2e_manifest):
+async def e2e_vector_store(e2e_async_engine, e2e_settings, e2e_manifest):
     """Real PGVectorStore connected to the dedicated rag_e2e collection.
 
     Uses the prod embedding_model singleton — only the collection name
     differs from prod.
     """
     from rag_api.services.ai import embedding_model
+    from rag_api.services.vector_store import open_vector_store
 
     collection = e2e_manifest.get("collection", "rag_e2e")
-    return await PGVectorStore.create(e2e_pg_engine, embedding_model, collection)
+    return await open_vector_store(
+        e2e_async_engine,
+        embedding_model,
+        collection,
+        e2e_settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
+    )
 
 
 def _e2e_has_real_langfuse() -> bool:

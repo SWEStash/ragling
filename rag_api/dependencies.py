@@ -9,18 +9,17 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_postgres import PGVectorStore
-from langchain_postgres.v2.indexes import IVFFlatIndex
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from rag_api.config import Settings, get_settings
-from rag_api.database import AsyncSessionDB, SessionDB, engine_async, pg_engine
+from rag_api.database import AsyncSessionDB, SessionDB, engine_async
 from rag_api.models.chat import CreateResponseRequest
 from rag_api.models.db import Conversation, User
 from rag_api.services.ai import (
@@ -37,6 +36,7 @@ from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.documents import DocumentService
 from rag_api.services.indexing import IndexingService, seed_active_embedding_model
 from rag_api.services.rate_limit import RateLimiterService
+from rag_api.services.vector_store import open_vector_store
 
 # ---------------------------------------------------------------------------
 # RAGAssistant construction helper
@@ -102,34 +102,12 @@ async def lifespan(app: FastAPI):
     """
     settings = get_settings()
 
-    # Create the vector store table on first run (idempotent — skipped if already exists).
-    async with engine_async.connect() as _conn:
-        _exists = await _conn.execute(
-            text(
-                f"SELECT 1 FROM information_schema.tables"
-                f" WHERE table_schema = 'public' AND table_name = '{settings.VECTORSTORE_COLLECTION_NAME}'"
-            )
-        )
-        if not _exists.scalar():
-            await pg_engine.ainit_vectorstore_table(
-                settings.VECTORSTORE_COLLECTION_NAME,
-                settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
-            )
-
-    vector_store = await PGVectorStore.create(
-        pg_engine, embedding_model, settings.VECTORSTORE_COLLECTION_NAME
+    vector_store = await open_vector_store(
+        engine_async,
+        embedding_model,
+        settings.VECTORSTORE_COLLECTION_NAME,
+        settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
     )
-
-    # Apply IVFFlat index if not already present.
-    # On a fresh empty table the creation may be skipped by pgvector — areindex()
-    # in the indexing worker will rebuild it once data is loaded.
-    if not await vector_store.ais_valid_index():
-        try:
-            await vector_store.aapply_vector_index(IVFFlatIndex(lists=100))
-        except Exception as exc:
-            logging.getLogger(__name__).warning(
-                "IVFFlat index creation deferred (table may be empty): %s", exc
-            )
 
     pool = AsyncConnectionPool(
         conninfo=settings.PG_CONNINFO,

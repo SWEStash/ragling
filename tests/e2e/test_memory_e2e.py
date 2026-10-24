@@ -149,28 +149,28 @@ class TestMemoryInfluencesResponse:
             f"Expected 'Sam' in greeting response, got: {resp.json()['output_text'][:200]}"
         )
 
-    async def test_field_aware_response(
+    async def test_field_of_work_aware_response(
         self, e2e_client, e2e_settings, e2e_memory_cleanup
     ):
-        """Seed the field of work → ask for an example → the answer should mention it."""
+        """Seed the field of work → ask for an example → the answer should use it."""
         prefix = _chat_prefix(e2e_settings)
 
         await e2e_client.put(
             f"{prefix}/memory/field",
             json={
                 "key": "field",
-                "content": "The user works with sensor data",
+                "content": "The user works with data from industrial sensors",
                 "category": "identity",
             },
         )
 
         resp = await e2e_client.post(
             f"{prefix}/responses/",
-            json={"input": "Which models suit my kind of data?"},
+            json={"input": "Can you give me an example of data leakage in my line of work?"},
         )
         assert resp.status_code == 200
         answer = resp.json()["output_text"].lower()
-        field_keywords = ["machine learning", "entren", "modelo"]
+        field_keywords = ["sensor", "industrial", "machine"]
         assert any(kw in answer for kw in field_keywords), (
             f"Expected a reference to the field of work in answer, got: {resp.json()['output_text'][:300]}"
         )

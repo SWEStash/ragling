@@ -14,7 +14,7 @@ Tables/Indexes created automatically by langchain_postgres (not in this migratio
   - Langchain collection table: <collection_name> (e.g. "rag_documents")
     based on VECTORSTORE_COLLECTION_NAME setting, with columns:
         langchain_id (PK), content (text), embedding (VECTOR), langchain_metadata (JSONB)
-  - IVFFlat index: Applied at app startup via apply_vector_index(IVFFlatIndex()) on the live
+  - Vector index: Applied at app startup via apply_vector_index(IVFFlatIndex()) on the live
   PGVectorStore instance (see rag_api/main.py lifespan).  Equivalent SQL:
     CREATE INDEX IF NOT EXISTS ix_<collection_name>_ivfflat
         ON <collection_name>

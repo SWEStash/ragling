@@ -2,7 +2,7 @@
 Evaluation test fixtures.
 
 The evaluation suite is STATELESS with respect to the database — it reads from
-the stable "rag_eval" collection seeded by scripts/seed_eval_database.py.
+the stable "rag_eval" collection seeded by scripts/seed_database.py.
 No seeding or teardown happens here.
 
 Prerequisites:
@@ -31,7 +31,6 @@ from langchain_core.callbacks import (
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from langchain_postgres import PGEngine, PGVectorStore
 from pydantic import ConfigDict
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -109,10 +108,8 @@ class SanitizingChatModel(BaseChatModel):
         return ChatResult(generations=cleaned, llm_output=result.llm_output)
 
 
-_MANIFEST_PATH = (
-    Path(__file__).parents[2] / "tests" / "fixtures" / "eval_db_manifest.json"
-)
 _FIXTURES_DIR = Path(__file__).parents[2] / "tests" / "fixtures"
+_MANIFEST_PATH = _FIXTURES_DIR / os.getenv("EVAL_MANIFEST_FILE", "eval_db_manifest.json")
 _SILVER_PATH = _FIXTURES_DIR / os.getenv("EVAL_DATASET_FILE", "eval_dataset_silver.json")
 _MULTITURN_PATH = _FIXTURES_DIR / os.getenv(
     "EVAL_MT_DATASET_FILE", "eval_multiturn_dataset.json"
@@ -519,11 +516,6 @@ def eval_async_engine():
 
 
 @pytest.fixture(scope="session")
-def eval_pg_engine(eval_async_engine):
-    return PGEngine.from_engine(eval_async_engine)
-
-
-@pytest.fixture(scope="session")
 def eval_db_session_factory(eval_async_engine):
     return async_sessionmaker(eval_async_engine, expire_on_commit=False)
 
@@ -647,12 +639,18 @@ def aggregate_score(result, metric_name: str) -> float:
 
 
 @pytest.fixture(scope="session")
-async def eval_vector_store(eval_pg_engine, eval_manifest):
+async def eval_vector_store(eval_async_engine, eval_settings, eval_manifest):
     """Eval vector store — uses prod embedding_model, only collection differs."""
     from rag_api.services.ai import embedding_model
+    from rag_api.services.vector_store import open_vector_store
 
     collection = eval_manifest.get("collection", "rag_eval")
-    return await PGVectorStore.create(eval_pg_engine, embedding_model, collection)
+    return await open_vector_store(
+        eval_async_engine,
+        embedding_model,
+        collection,
+        eval_settings.AI_SERVICE_EMBEDDING_DIMENSIONS,
+    )
 
 
 # ---------------------------------------------------------------------------

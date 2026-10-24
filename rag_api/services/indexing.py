@@ -1257,14 +1257,10 @@ class IndexingService:
         Continuous worker loop. Polls the queue, processes one job at a time.
         Each job runs inside its own database session to avoid long-lived
         transactions. Designed to run as a background asyncio task.
-
-        After a batch of jobs drains the queue, areindex() is called to
-        retrain the IVFFlat centroids so that new embeddings are well-clustered.
         """
         from rag_api.database import AsyncSessionDB
 
         logger.info("Indexing worker started (poll_interval=%.1fs)", poll_interval)
-        reindex_needed = False
         while True:
             try:
                 job_found = False
@@ -1286,18 +1282,8 @@ class IndexingService:
                             job.attempts,
                         )
                         await svc.process_job(job)
-                        reindex_needed = True
 
                 if not job_found:
-                    if reindex_needed:
-                        logger.info("Queue drained — rebuilding vector index")
-                        try:
-                            await self.vector_store.areindex()
-                        except Exception:
-                            logger.error(
-                                "areindex() failed — continuing", exc_info=True
-                            )
-                        reindex_needed = False
                     await asyncio.sleep(poll_interval)
 
             except asyncio.CancelledError:
