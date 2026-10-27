@@ -139,7 +139,7 @@ class TestRetryJob:
         mock_db = AsyncMock()
         mock_db.get = AsyncMock(return_value=job)
 
-        result = await retry_job(job_id=job.id, db=mock_db, _=None)
+        await retry_job(job_id=job.id, db=mock_db, _=None)
         assert job.status == "pending"
         assert job.attempts == 0
         assert job.error_message is None

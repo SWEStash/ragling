@@ -255,8 +255,9 @@ class TestFeedbackHTTPEndpoint:
         thread_id = f"thread-{uuid4().hex[:8]}"
 
         # Prepare mock DB response (async_client uses a mock DB)
-        from rag_api.models.db import Feedback as FeedbackModel
         from datetime import datetime, timezone
+
+        from rag_api.models.db import Feedback as FeedbackModel
 
         mock_feedback = FeedbackModel(
             message_id=msg_id,

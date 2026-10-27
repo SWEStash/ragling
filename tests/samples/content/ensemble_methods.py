@@ -2,6 +2,7 @@
 
 TOPIC = "ensemble_methods"
 TITLE = "Ensemble Methods: Combining Many Models"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Twelve", "Example Author Thirteen"],

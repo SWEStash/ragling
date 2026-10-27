@@ -187,7 +187,11 @@ class DocumentService:
 
     async def get(self, document_id: UUID) -> Optional[DocumentSource]:
         doc = await self.db.get(DocumentSource, document_id)
-        if doc is None or doc.status == DocumentSourceStatus.ARCHIVED:
+        if (
+            doc is None
+            or doc.source_type != SOURCE_TYPE
+            or doc.status == DocumentSourceStatus.ARCHIVED
+        ):
             return None
         return doc
 
@@ -199,8 +203,10 @@ class DocumentService:
         limit: int,
         offset: int,
     ) -> list[DocumentSource]:
-        query = select(DocumentSource).order_by(
-            DocumentSource.created_at.desc(), DocumentSource.id
+        query = (
+            select(DocumentSource)
+            .where(DocumentSource.source_type == SOURCE_TYPE)
+            .order_by(DocumentSource.created_at.desc(), DocumentSource.id)
         )
         if external_id is not None:
             query = query.where(DocumentSource.source_id == external_id)

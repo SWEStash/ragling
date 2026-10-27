@@ -17,7 +17,6 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from tests.helpers import (
-    _make_direct_response,
     _setup_casual_path,
     _setup_retrieval_path,
     _setup_sequenced_responses,
@@ -239,7 +238,7 @@ class TestQueryTypeRouting:
         _setup_casual_path(mock_router_model, "Hello! How can I help you?")
         config = {"configurable": {"thread_id": "qtype-greet-1"}}
 
-        result = await integration_assistant.invoke(
+        await integration_assistant.invoke(
             "Hello, good afternoon", config=config
         )
 
@@ -633,7 +632,6 @@ class TestActiveContextIntegration:
         mock_vector_store,
     ):
         """Docs retrieved in turn 1 remain in active_context after a sufficient turn."""
-        from rag_api.models.chat import ContextDoc
 
         config = {"configurable": {"thread_id": "act-persist-1"}}
         _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="T1.")

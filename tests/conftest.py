@@ -734,8 +734,8 @@ def evaluation_qa_pairs() -> list[dict]:
     """
     return [
         {
-            "question": "What neural networks are there in machine learning?",
-            "ground_truth": "Machine learning uses layers such as attention and softmax.",
+            "question": "What are neural networks made of?",
+            "ground_truth": "They combine layers with activation functions such as softmax.",
             "context_keywords": ["layers", "softmax", "neural"],
         },
         {
@@ -744,8 +744,8 @@ def evaluation_qa_pairs() -> list[dict]:
             "context_keywords": ["gradient", "direction", "loss"],
         },
         {
-            "question": "What makes classical methods useful?",
+            "question": "What is the advantage of classical methods?",
             "ground_truth": "Classical methods, such as linear regression, are easy to interpret.",
-            "context_keywords": ["conceptos", "interpret", "datos"],
+            "context_keywords": ["regression", "interpret", "classical"],
         },
     ]

@@ -2,6 +2,7 @@
 
 TOPIC = "bias_variance"
 TITLE = "Bias, Variance and Generalization"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Eleven"],

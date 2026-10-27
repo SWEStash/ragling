@@ -17,7 +17,10 @@ pytestmark = pytest.mark.unit
 class TestGenerateSummaryWithLanguage:
     async def test_returns_summary_with_language_instance(self):
         """generate_summary_with_language returns a SummaryWithLanguage object."""
-        from rag_api.services.ai import SummaryWithLanguage, generate_summary_with_language
+        from rag_api.services.ai import (
+            SummaryWithLanguage,
+            generate_summary_with_language,
+        )
 
         expected = SummaryWithLanguage(summary="A summary.", language="es")
         structured_model = MagicMock()
@@ -39,7 +42,11 @@ class TestGenerateSummaryWithLanguage:
     async def test_includes_title_in_human_message(self):
         """When title is provided, the HumanMessage content includes the title."""
         from langchain_core.messages import HumanMessage
-        from rag_api.services.ai import SummaryWithLanguage, generate_summary_with_language
+
+        from rag_api.services.ai import (
+            SummaryWithLanguage,
+            generate_summary_with_language,
+        )
 
         captured_messages = []
 
@@ -63,7 +70,11 @@ class TestGenerateSummaryWithLanguage:
     async def test_omits_title_when_not_provided(self):
         """When title is None, HumanMessage does not include a quoted title."""
         from langchain_core.messages import HumanMessage
-        from rag_api.services.ai import SummaryWithLanguage, generate_summary_with_language
+
+        from rag_api.services.ai import (
+            SummaryWithLanguage,
+            generate_summary_with_language,
+        )
 
         captured_messages = []
 

@@ -24,7 +24,6 @@ from rag_api.models.db import (
     DocumentSource,
     EmbeddingModel,
     Feedback,
-    IndexingQueue,
     User,
 )
 

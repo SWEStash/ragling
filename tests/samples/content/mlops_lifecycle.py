@@ -2,6 +2,7 @@
 
 TOPIC = "mlops_lifecycle"
 TITLE = "The MLOps Lifecycle: Running Models in Production"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Nine", "Example Author Ten"],

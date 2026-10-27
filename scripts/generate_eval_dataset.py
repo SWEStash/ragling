@@ -1,37 +1,38 @@
 """
 Generate a synthetic evaluation dataset using Ragas TestsetGenerator.
 
-One-time script that produces Q&A pairs from the sample corpus for RAG quality measurement.
+One-time script that produces Q&A pairs from the indexed documents.
 
 Usage:
     make generate-eval-data
     # or directly:
-    uv run python scripts/generate_eval_dataset.py
+    uv run python scripts/generate_eval_dataset.py --target eval --language english
 
 Prerequisites:
     - Real AI credentials configured in .env (AI_SERVICE_API_KEY must not be "test-key")
 
 Output:
-    tests/fixtures/eval_dataset_silver.json — commit this file to version-control
+    tests/fixtures/eval_dataset_silver.json (sample corpus)
+    tests/fixtures/eval_dataset_own.json (your own documents, git-ignored)
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
-import importlib
 import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-# Target language for generated questions/answers. Must match the source corpus
-# language so the eval set realistically mirrors production traffic.
-TARGET_LANGUAGE = "spanish"
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-_MANIFEST_PATH = REPO_ROOT / "tests" / "fixtures" / "eval_db_manifest.json"
+_FIXTURES = REPO_ROOT / "tests" / "fixtures"
+_TARGETS = {
+    "eval": ("eval_db_manifest.json", "eval_dataset_silver.json"),
+    "own": ("own_db_manifest.json", "eval_dataset_own.json"),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -39,67 +40,38 @@ _MANIFEST_PATH = REPO_ROOT / "tests" / "fixtures" / "eval_db_manifest.json"
 # ---------------------------------------------------------------------------
 
 
-def _load_manifest() -> dict:
+def _load_manifest(path: Path) -> dict:
     """Load the eval DB seed manifest or fail fast with a clear message."""
-    if not _MANIFEST_PATH.exists():
-        print(f"ERROR: Eval DB manifest not found at {_MANIFEST_PATH}")
-        print("       Seed the eval DB first: make seed-eval-db")
+    if not path.exists():
+        print(f"ERROR: Eval DB manifest not found at {path}")
+        print("       Seed it first: make seed-eval-db")
         sys.exit(1)
-    return json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _parse_size_from_filename(filename: str) -> str | None:
-    """Extract the size suffix (small|medium|large) from '<topic>_<size>.<ext>'."""
-    stem = Path(filename).stem  # strip extension
-    _, _, size = stem.rpartition("_")
-    if size in {"small", "medium", "large"}:
-        return size
-    return None
+async def _load_corpus(collection: str) -> list:
+    """Read the indexed documents again, exactly as the indexer read them."""
+    from sqlalchemy import select
 
-
-def _load_corpus(manifest: dict):
-    """
-    Load the eval corpus from content modules, driven entirely by the seed manifest.
-
-    For each source indexed into the eval DB, pick the content module text
-    constant (SMALL/MEDIUM/LARGE) that matches the size suffix of the seeded
-    filename. This guarantees the silver dataset is generated from the same
-    size of content that the vector DB actually holds, eliminating drift.
-    """
-    from langchain_core.documents import Document
+    from rag_api.config import get_settings
+    from rag_api.database import AsyncSessionDB, engine_async
+    from rag_api.models.db import DocumentSource
+    from rag_api.services.indexing import IndexingService
 
     docs = []
-    for entry in manifest.get("sources", []):
-        topic = entry.get("topic")
-        filename = entry.get("file", "")
-        size = _parse_size_from_filename(filename)
-        if not topic or not size:
-            print(f"  Skipping manifest entry (cannot parse size): {entry}")
-            continue
-
-        try:
-            mod = importlib.import_module(f"tests.samples.content.{topic}")
-        except ImportError as exc:
-            print(f"  Skipping {topic}: content module not found ({exc})")
-            continue
-
-        text = getattr(mod, size.upper(), None)
-        if not text or not isinstance(text, str):
-            print(f"  Skipping {topic}: no {size.upper()} text on content module")
-            continue
-
-        docs.append(
-            Document(
-                page_content=text,
-                metadata={
-                    "topic": topic,
-                    "title": getattr(mod, "TITLE", topic),
-                    "source_url": f"tests/samples/content/{topic}.py",
-                    "size": size,
-                    "seeded_file": filename,
-                },
-            )
+    async with AsyncSessionDB() as session:
+        svc = IndexingService(session, vector_store=None, settings=get_settings())
+        sources = await session.scalars(
+            select(DocumentSource)
+            .where(DocumentSource.pgvector_table_name == collection)
+            .order_by(DocumentSource.source_id)
         )
+        for source in sources.all():
+            loaded, _ = await svc._load_inputs(source)
+            for doc in loaded:
+                doc.metadata = {"title": source.title, "source_id": source.source_id}
+            docs.extend(loaded)
+    await engine_async.dispose()
     return docs
 
 
@@ -108,7 +80,8 @@ def _load_corpus(manifest: dict):
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
+def main(target: str, language: str, testset_size: int) -> None:
+    manifest_name, output_name = _TARGETS[target]
     from rag_api.config import Settings
 
     settings = Settings()
@@ -138,15 +111,15 @@ def main() -> None:
     ragas_llm = chat_model_eval
     ragas_embeddings = get_ragas_eval_embeddings()
 
-    print(f"Loading eval DB manifest from {_MANIFEST_PATH}...")
-    manifest = _load_manifest()
+    print(f"Loading eval DB manifest from {manifest_name}...")
+    manifest = _load_manifest(_FIXTURES / manifest_name)
     print(
         f"  Manifest seeded_at={manifest.get('seeded_at')} "
         f"sources={len(manifest.get('sources', []))}"
     )
 
-    print("Loading corpus from sample content modules (driven by manifest)...")
-    docs = _load_corpus(manifest)
+    print("Reading the indexed documents...")
+    docs = asyncio.run(_load_corpus(manifest["collection"]))
     if not docs:
         print("ERROR: No documents loaded from manifest — cannot generate dataset.")
         sys.exit(1)
@@ -185,22 +158,22 @@ def main() -> None:
     async def _adapt_prompts() -> None:
         for tr in transforms:
             if hasattr(tr, "adapt_prompts"):
-                adapted = await tr.adapt_prompts(TARGET_LANGUAGE, llm=ragas_llm)
+                adapted = await tr.adapt_prompts(language, llm=ragas_llm)
                 tr.set_prompts(**adapted)
         for synthesizer, _ in query_distribution:
             if hasattr(synthesizer, "adapt_prompts"):
                 adapted = await synthesizer.adapt_prompts(
-                    TARGET_LANGUAGE, llm=ragas_llm
+                    language, llm=ragas_llm
                 )
                 synthesizer.set_prompts(**adapted)
 
-    print(f"Adapting transform + synthesizer prompts to '{TARGET_LANGUAGE}'...")
+    print(f"Adapting transform + synthesizer prompts to '{language}'...")
     asyncio.run(_adapt_prompts())
 
     print("Applying transforms (building knowledge graph)...")
     apply_transforms(kg, transforms, run_config=RunConfig())
 
-    # Generate Spanish personas from the (now Spanish) KG summaries.
+    # Personas come from the summaries in the graph.
     print("Generating personas from knowledge graph...")
     persona_list = generate_personas_from_kg(kg=kg, llm=ragas_llm, num_personas=3)
 
@@ -211,7 +184,6 @@ def main() -> None:
     )
     generator.persona_list = persona_list
 
-    testset_size = 60
     print(f"Generating {testset_size} Q&A pairs (this may take a few minutes)...")
     testset = generator.generate(
         testset_size=testset_size, query_distribution=query_distribution
@@ -251,23 +223,28 @@ def main() -> None:
             "seeded_at": manifest.get("seeded_at"),
             "collection": manifest.get("collection"),
             "sources": [
-                {"topic": s.get("topic"), "file": s.get("file")}
+                {"id": s.get("id"), "file": s.get("file")}
                 for s in manifest.get("sources", [])
             ],
         },
         "pairs": pairs,
     }
 
-    out_path = REPO_ROOT / "tests" / "fixtures" / "eval_dataset_silver.json"
+    out_path = _FIXTURES / output_name
     out_path.write_text(
         json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     print(f"\nSaved {len(pairs)} pairs → {out_path}")
     print("Next steps:")
     print("  1. Review and curate the pairs (edit reference answers if needed)")
-    print("  2. Commit tests/fixtures/eval_dataset_silver.json")
-    print("  3. Run: make seed-eval-db && make run-eval")
+    print("  2. Commit the file, unless it was made from private documents")
+    print("  3. Run: make run-eval (or make run-own-eval)")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--target", choices=_TARGETS, default="eval")
+    parser.add_argument("--language", default="english", help="Language to ask in")
+    parser.add_argument("--size", type=int, default=60, help="Questions to generate")
+    args = parser.parse_args()
+    main(args.target, args.language, args.size)

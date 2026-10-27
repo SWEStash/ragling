@@ -2,6 +2,7 @@
 
 TOPIC = "neural_architectures"
 TITLE = "Neural Network Architectures: From Dense Layers to Transformers"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Four", "Example Author Five"],

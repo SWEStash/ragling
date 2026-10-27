@@ -319,7 +319,7 @@ class TestUpsertFeedback:
         mock_session = self._make_session(existing_feedback=None)
 
         with patch("rag_api.services.feedback.select"):
-            result = await upsert_feedback(mock_session, body)
+            await upsert_feedback(mock_session, body)
 
         mock_session.add.assert_called_once()
         added_feedback = mock_session.add.call_args[0][0]

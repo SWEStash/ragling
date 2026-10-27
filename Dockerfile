@@ -8,15 +8,18 @@ WORKDIR /app
 ENV UV_LINK_MODE=copy
 ENV UV_COMPILE_BYTECODE=1
 
-COPY pyproject.toml uv.lock ./
+# Provider packages to include, e.g. --build-arg EXTRAS="anthropic ollama"
+ARG EXTRAS=""
+
+COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev
+    uv sync --frozen --no-dev $(for e in $EXTRAS; do printf -- "--extra %s " "$e"; done)
 
 # ── Stage 2: runtime ──────────────────────────────────────────────────────
 FROM python:3.12-slim@sha256:bf73779de6dbd030f3d189eeeb246286965832761ace318c1518300f76c0840d AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    tesseract-ocr tesseract-ocr-spa libpq5 \
+    tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa libpq5 \
     libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r app && useradd -r -g app app
@@ -30,7 +33,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 # home dir, so that cache is unwritable. Instead of relying on a writable runtime
 # cache, we bake the models into a fixed image path and point docling at it via
 # DOCLING_ARTIFACTS_PATH — the runtime then loads models straight from disk with no
-# HuggingFace download at all (see docs/indexing.md §11.2).
+# HuggingFace download at all (see docs/indexing.md).
 ENV DOCLING_ARTIFACTS_PATH=/app/.cache/docling/models
 ENV HF_HOME=/app/.cache/huggingface
 
@@ -46,7 +49,7 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # Cache root must be owned by the app user so the build-time download (run as `app`)
 # can populate it.
-RUN mkdir -p /app/.cache && chown -R app:app /app/.cache
+RUN mkdir -p /app/.cache /app/data/uploads && chown -R app:app /app/.cache /app/data
 
 USER app
 
@@ -56,7 +59,7 @@ USER app
 # This layer only re-runs when the venv changes (i.e. a dependency bump), NOT on every
 # source edit — it sits before the COPY rag_api/ layers below.
 # CAVEAT: this step requires network access to huggingface.co AT BUILD TIME, so the
-# CI/build host must be able to reach it. See docs/indexing.md §11.2.
+# CI/build host must be able to reach it. See docs/indexing.md.
 RUN python -c "from pathlib import Path; from docling.utils.model_downloader import download_models; download_models(output_dir=Path('/app/.cache/docling/models'), with_layout=True, with_tableformer=True, with_code_formula=False, with_picture_classifier=False, with_rapidocr=False)"
 
 # Application source — copied LAST so day-to-day code edits only re-run these cheap
@@ -64,6 +67,9 @@ RUN python -c "from pathlib import Path; from docling.utils.model_downloader imp
 COPY --chown=app:app rag_api/ ./rag_api/
 COPY --chown=app:app alembic/ ./alembic/
 COPY --chown=app:app alembic.ini ./
+COPY --chown=app:app LICENSE ./
+
+VOLUME /app/data
 
 EXPOSE 8000
 

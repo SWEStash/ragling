@@ -2,6 +2,7 @@
 
 TOPIC = "transfer_learning"
 TITLE = "Aprendizaje por transferencia: reutilizar modelos preentrenados"
+LANGUAGE = "Spanish"
 
 METADATA = {
     "authors": ["José Núñez Example"],

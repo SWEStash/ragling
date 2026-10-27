@@ -143,6 +143,7 @@ def _load_corpus() -> dict[str, dict[str, str]]:
         corpus[mod.TOPIC] = {
             "topic": mod.TOPIC,
             "title": mod.TITLE,
+            "language": mod.LANGUAGE,
             "text": text,
         }
     return corpus
@@ -232,7 +233,7 @@ _PATTERN_CONFIGS: list[dict[str, Any]] = [
         ),
         "arc_guidance": (
             "Turn 1: ambiguous question that could relate to either the "
-            "primary or secondary topic (e.g. asking about 'ensemble "
+            "primary or secondary topic (e.g. asking about 'training "
             "techniques' when both topics involve techniques).\n"
             "Turn 2: the user clarifies which topic they meant, or corrects "
             "the interpretation (e.g. 'No, I meant the techniques used in [topic B], "
@@ -266,14 +267,13 @@ _PATTERN_CONFIGS: list[dict[str, Any]] = [
 
 _ARC_SYSTEM_PROMPT = """\
 You are a conversation architect that designs realistic multi-turn dialogue \
-plans for a Spanish-language assistant that answers from documents \
-of machine learning.
+plans for an assistant that answers questions from a document collection.
 
 Given a conversation pattern, topic excerpts, and optional shared terms, \
 produce a structured JSON plan for the conversation arc.
 
 RULES:
-- All user_intent descriptions must be in Spanish.
+- All user_intent descriptions must be in {language}.
 - Each turn must specify which topics the system should retrieve from.
 - expected_retrieval should be false only when the user asks something \
 that can be fully answered from prior conversation context alone.
@@ -294,7 +294,7 @@ Respond with ONLY valid JSON matching this schema:
     "turns": [
         {{
             "turn_number": <int>,
-            "user_intent": "<description in Spanish>",
+            "user_intent": "<description in {language}>",
             "expected_topics": ["<topic_name>"],
             "requires_context_from": [<int>] or null,
             "coreference_targets": ["<reference> -> <resolved entity>"] or null,
@@ -383,6 +383,7 @@ async def _plan_conversation(
         shared_terms_section = f"SHARED TERMS (appear in both topics): {terms_list}"
 
     system_msg = _ARC_SYSTEM_PROMPT.format(
+        language=primary_data["language"],
         pattern_type=pattern_config["name"],
         primary_topic=primary_topic,
         secondary_topic=secondary_topic or "null",
@@ -426,16 +427,15 @@ async def _plan_conversation(
 # ---------------------------------------------------------------------------
 
 _TURN_SYSTEM_PROMPT = """\
-You are a dialogue writer creating realistic Spanish-language conversations \
-between a user and an assistant that answers from documents about \
-machine learning.
+You are a dialogue writer creating realistic conversations in {language} \
+between a user and an assistant that answers from a document collection.
 
 Given a conversation plan, corpus excerpts, and prior dialogue turns, \
 generate the next user message and its reference answer.
 
 RULES:
-- The user_message must be in natural, colloquial Spanish.
-- The reference_answer must be factually grounded in the provided corpus \
+- The user_message must be in natural, colloquial {language}.
+- The reference_answer must be in {language} and factually grounded in the provided corpus \
 excerpts — do not invent information not present in the texts.
 - reference_contexts must contain EXACT substrings (verbatim quotes) from \
 the corpus texts that support the reference answer. Copy a contiguous span \
@@ -456,7 +456,7 @@ information from those turns.
 
 Respond with ONLY valid JSON:
 {{
-    "user_message": "<natural Spanish question>",
+    "user_message": "<natural question in {language}>",
     "reference_answer": "<factual answer grounded in corpus>",
     "reference_contexts": ["<exact verbatim quote from corpus>", ...],
     "conversation_goal": "<one-line summary of the conversation's information goal so far>"
@@ -520,7 +520,11 @@ async def _generate_turn(
     )
 
     messages = [
-        SystemMessage(content=_TURN_SYSTEM_PROMPT),
+        SystemMessage(
+            content=_TURN_SYSTEM_PROMPT.format(
+                language=corpus[plan.primary_topic]["language"]
+            )
+        ),
         HumanMessage(content=user_msg),
     ]
     response = await chat_model.ainvoke(messages)

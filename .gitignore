@@ -181,3 +181,11 @@ cython_debug/
 
 # Eval reports
 reports/
+
+# Uploaded documents
+data/
+
+# Evaluation on private documents, and per-database state
+tests/fixtures/*_db_manifest.json
+tests/fixtures/eval_dataset_own.json
+tests/fixtures/eval_cache/

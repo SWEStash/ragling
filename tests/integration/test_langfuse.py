@@ -422,7 +422,7 @@ class TestCrossComponentTraceContinuity:
         )
 
         # All child nodes should share the same root parent
-        root_run_id = chain_starts[0].kwargs["run_id"]
+        chain_starts[0].kwargs["run_id"]
         for c in chain_starts[1:]:
             parent = c.kwargs.get("parent_run_id")
             # Parent could be root or an intermediate node; just ensure it's not None

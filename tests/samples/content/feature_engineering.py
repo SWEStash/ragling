@@ -7,6 +7,7 @@ same questions as the plain-text variants.
 
 TOPIC = "feature_engineering"
 TITLE = "Feature Engineering for Tabular Data"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Six"],

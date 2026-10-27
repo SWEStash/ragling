@@ -5,7 +5,7 @@ These helper functions set up LangGraph mock responses using the new
 router-based architecture (route_query → respond_casual / generate / retrieve).
 """
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage

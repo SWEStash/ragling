@@ -372,8 +372,8 @@ _ENGLISH_DOC_CONTENT = (
 )
 _ENGLISH_DOC_ID = "00000000-0000-0000-0000-e09b25000001"
 _ENGLISH_SEARCH_QUERY = "forests averaging variance"
-# "averaging" → English Snowball: "averaging"; Spanish Snowball: "averaging".
-# This stem mismatch guarantees the Spanish tsquery won't match the English-indexed tsvector.
+# The two stemmers cut this word differently, so a Spanish query cannot match
+# text that was indexed as English.
 _ENGLISH_SPANISH_MISMATCH_QUERY = "averaging"
 
 
@@ -552,7 +552,7 @@ class TestBM25EnglishLanguage:
     ):
         """lang='es' BM25 query does not find English-indexed content (no token overlap).
 
-        Uses "averaging" as the query term: English Snowball keeps it as "averaging" at
+        Uses "averaging" as the query term: English Snowball keeps it as "averag" at
         index time, but the Spanish Snowball reduces it to "averaging", so the @@ operator
         returns no rows — the stems don't match.
         """

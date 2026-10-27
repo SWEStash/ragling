@@ -2,6 +2,7 @@
 
 TOPIC = "gradient_descent"
 TITLE = "Descenso de gradiente y optimización de modelos"
+LANGUAGE = "Spanish"
 
 METADATA = {
     "authors": ["Example Author Seven", "Example Author Eight"],

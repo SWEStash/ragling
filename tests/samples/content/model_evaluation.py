@@ -2,6 +2,7 @@
 
 TOPIC = "model_evaluation"
 TITLE = "Evaluating Predictive Models: Metrics and Validation"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author Three"],

@@ -2,6 +2,7 @@
 
 TOPIC = "embeddings"
 TITLE = "Embeddings and Vector Similarity Search"
+LANGUAGE = "English"
 
 METADATA = {
     "authors": ["Example Author One", "Example Author Two"],

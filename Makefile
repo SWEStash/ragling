@@ -1,111 +1,83 @@
-.PHONY: run-eval-adversarial generate-samples seed-eval-db seed-eval-db-clean generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv run-eval-langfuse run-eval-csv-langfuse run-eval-cached run-eval-csv-cached upload-eval-langfuse seed-e2e-db seed-e2e-db-clean run-e2e seed-user-content-eval-db seed-user-content-eval-db-clean generate-user-content-eval-data generate-user-content-eval-data-rebuild run-user-content-eval run-user-content-eval-csv run-user-content-eval-langfuse run-user-content-eval-mt run-user-content-eval-mt-csv run-user-content-eval-full reindex-all reindex-all-dry-run reconcile-availability reconcile-availability-apply
+.PHONY: help setup dev test test-unit test-integration lint generate-samples \
+	reindex-all reindex-all-dry-run seed-e2e-db run-e2e seed-eval-db \
+	generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv \
+	run-eval-cached run-eval-langfuse run-eval-adversarial upload-eval-langfuse \
+	seed-own-eval-db generate-own-eval-data run-own-eval
 
-generate-samples:
+help: ## Show this list
+	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-26s %s\n", $$1, $$2}'
+
+setup: ## Install dependencies
+	uv sync --group dev
+
+dev: ## Run the API with auto-reload
+	uv run uvicorn rag_api.main:app --reload --port 8000
+
+lint: ## Check style and common errors
+	uv run ruff check .
+
+test-unit: ## Tests that need nothing running
+	uv run pytest -m unit --no-cov
+
+test-integration: ## Tests that need PostgreSQL with pgvector
+	uv run pytest -m integration --no-cov
+
+test: test-unit test-integration ## Both of the above
+
+generate-samples: ## Rebuild the sample documents from tests/samples/content
 	uv run python tests/samples/generate.py
 
-# Re-index every DocumentSource: clears content_hash and enqueues a fresh
-# index job per source. Use after deploying changes that alter embedded
-# chunk text or the indexed metadata signal (e.g. migration 0007).
-reindex-all:
+reindex-all: ## Queue every document again, e.g. after changing the embedding model
 	uv run python scripts/reindex_all.py
 
-reindex-all-dry-run:
+reindex-all-dry-run: ## Count what reindex-all would queue
 	uv run python scripts/reindex_all.py --dry-run
 
-# Compare CMS `available` against the vector store and hide anything the CMS
-# has deactivated. Closes the gap left by a lost indexing webhook, which no
-# retrieval-side filter can detect. Safe to run repeatedly.
-reconcile-availability:
-	uv run python scripts/reconcile_availability.py
+# --- Everything below calls the configured AI provider and costs money ---
 
-reconcile-availability-apply:
-	uv run python scripts/reconcile_availability.py --apply
+seed-e2e-db: ## Index the samples for the end-to-end tests
+	uv run python scripts/seed_database.py e2e --clean
 
-seed-eval-db:
-	uv run python scripts/seed_eval_database.py
+run-e2e: ## End-to-end tests
+	uv run pytest -m e2e -v --no-cov
 
-seed-eval-db-clean:
-	uv run python scripts/seed_eval_database.py --clean
+seed-eval-db: ## Index the samples for evaluation
+	uv run python scripts/seed_database.py eval --clean
 
-generate-eval-data:
+generate-eval-data: ## Write single-turn questions with Ragas
 	uv run python scripts/generate_eval_dataset.py
 
-generate-multiturn-data:
+generate-multiturn-data: ## Write multi-turn conversations
 	uv run python scripts/generate_multiturn_dataset.py
 
-eval-prepare: generate-samples seed-eval-db generate-eval-data generate-multiturn-data
+eval-prepare: seed-eval-db generate-eval-data generate-multiturn-data ## All three steps above
 
-run-eval-adversarial:
-	uv run pytest tests/evaluation/test_adversarial_routing.py -m evaluation -v -p no:randomly
+run-eval: ## Score answers against the evaluation datasets
+	uv run pytest -m evaluation -v --no-cov --log-cli-level=INFO
 
-run-eval:
-	uv run pytest -m evaluation -v --log-cli-level=INFO
+run-eval-csv: ## Same, and write the scores to reports/
+	EVAL_EXPORT_CSV=1 $(MAKE) run-eval
 
-run-eval-csv:
-	EVAL_EXPORT_CSV=1 uv run pytest -m evaluation -v --log-cli-level=INFO
+run-eval-cached: ## Same, reusing the answers of the previous run
+	EVAL_USE_CACHE=1 $(MAKE) run-eval
 
-run-eval-langfuse:
-	EVAL_LANGFUSE=1 uv run pytest -m evaluation -v --log-cli-level=INFO
+run-eval-langfuse: ## Same, and send the scores to Langfuse
+	EVAL_LANGFUSE=1 $(MAKE) run-eval
 
-run-eval-csv-langfuse:
-	EVAL_EXPORT_CSV=1 EVAL_LANGFUSE=1 uv run pytest -m evaluation -v --log-cli-level=INFO
+run-eval-adversarial: ## Only the prompt-injection and refusal cases
+	uv run pytest tests/evaluation/test_adversarial_routing.py -m evaluation -v --no-cov
 
-run-eval-cached:
-	EVAL_USE_CACHE=1 uv run pytest -m evaluation -v --log-cli-level=INFO
-
-upload-eval-langfuse:
+upload-eval-langfuse: ## Upload the questions to Langfuse for review
 	uv run python scripts/upload_eval_dataset_to_langfuse.py
 
-seed-e2e-db:
-	uv run python scripts/seed_e2e_database.py
+# Evaluate on your own documents: make seed-own-eval-db FILES=~/my-documents
+seed-own-eval-db: ## Index your own folder: FILES=path
+	uv run python scripts/seed_database.py own --clean --files $(FILES)
 
-seed-e2e-db-clean:
-	uv run python scripts/seed_e2e_database.py --clean
+generate-own-eval-data: ## Write questions about your own documents
+	uv run python scripts/generate_eval_dataset.py --target own --language $(or $(LANGUAGE),english)
 
-run-e2e:
-	uv run pytest -m e2e -v
-
-# User content eval - your own documents (requires tests/fixtures/user_content/*.pdf)
-seed-user-content-eval-db:
-	uv run python scripts/seed_user_content_eval.py
-
-seed-user-content-eval-db-clean:
-	uv run python scripts/seed_user_content_eval.py --clean
-
-generate-user-content-eval-data:
-	uv run python scripts/generate_user_content_dataset.py
-
-generate-user-content-eval-data-rebuild:
-	uv run python scripts/generate_user_content_dataset.py --rebuild-kg
-
-run-user-content-eval:
-	EVAL_DATASET_FILE=eval_dataset_user_content.json \
-	EVAL_CACHE_FILE=user_content_responses.json \
-	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
-	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
-	uv run pytest -m evaluation -v --log-cli-level=INFO
-
-run-user-content-eval-csv:
-	EVAL_DATASET_FILE=eval_dataset_user_content.json \
-	EVAL_CACHE_FILE=user_content_responses.json \
-	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
-	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
-	EVAL_EXPORT_CSV=1 \
-	uv run pytest -m evaluation -v --log-cli-level=INFO
-
-run-user-content-eval-langfuse:
-	EVAL_DATASET_FILE=eval_dataset_user_content.json \
-	EVAL_CACHE_FILE=user_content_responses.json \
-	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
-	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
-	EVAL_LANGFUSE=1 \
-	uv run pytest -m evaluation -v --log-cli-level=INFO
-
-run-user-content-eval-csv-langfuse:
-	EVAL_DATASET_FILE=eval_dataset_user_content.json \
-	EVAL_CACHE_FILE=user_content_responses.json \
-	EVAL_MT_DATASET_FILE=eval_dataset_user_content_mt.json \
-	EVAL_MT_CACHE_FILE=mt_responses_user_content.json \
-	EVAL_EXPORT_CSV=1 \
-	EVAL_LANGFUSE=1 \
-	uv run pytest -m evaluation -v --log-cli-level=INFO
+run-own-eval: ## Score answers about your own documents
+	EVAL_MANIFEST_FILE=own_db_manifest.json EVAL_DATASET_FILE=eval_dataset_own.json \
+	EVAL_CACHE_FILE=own_responses.json \
+	uv run pytest tests/evaluation/test_ragas_metrics.py -m evaluation -v --no-cov --log-cli-level=INFO
