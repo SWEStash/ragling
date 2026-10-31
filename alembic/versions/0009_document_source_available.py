@@ -1,10 +1,10 @@
-"""Add available flag on document_sources (CMS `available` mirror)
+"""Add available flag on document_sources
 
 Revision ID: 0009
 Revises: 0008
 Create Date: 2026-09-09
 
-Content deactivated in the CMS (`content.available = false`) must stop being
+A document marked as not available must stop being
 retrieved by the assistant while its chunks and vectors stay in place, so that
 re-activating it is a plain re-index rather than a re-ingest from scratch.
 

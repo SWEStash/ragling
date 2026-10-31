@@ -712,13 +712,13 @@ def eval_dataset() -> list[dict]:
     """Load Q&A pairs from the configured dataset file (default: eval_dataset_silver.json).
 
     Override with EVAL_DATASET_FILE env var, e.g.:
-        EVAL_DATASET_FILE=eval_dataset_user_content.json make run-eval
+        EVAL_DATASET_FILE=eval_dataset_own.json make run-eval
     """
     dataset_name = _SILVER_PATH.name
     if not _SILVER_PATH.exists():
         pytest.skip(
             f"Dataset not found: {dataset_name}. "
-            "Run: make generate-eval-data (or make generate-user-content-eval-data)\n"
+            "Run: make generate-eval-data (or make generate-own-eval-data)\n"
             "  (requires real AI credentials)"
         )
     data = json.loads(_SILVER_PATH.read_text(encoding="utf-8"))

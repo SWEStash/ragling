@@ -3,7 +3,7 @@ Ragas quality gate tests for the RAG pipeline.
 
 These tests measure faithfulness, answer relevancy, context recall, context
 precision, and answer correctness against the silver eval dataset, using the
-"rag_eval" database collection seeded by scripts/seed_eval_database.py.
+"rag_eval" database collection seeded by scripts/seed_database.py.
 
 Run:
     make run-eval

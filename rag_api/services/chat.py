@@ -1204,7 +1204,7 @@ class RAGAssistant:
                 )
             ORDER BY
                 ts_rank(
-                    dc.content_tsv,
+                    dc.content_tsv || coalesce(ds.metadata_tsv, ''::tsvector),
                     websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
                 ) DESC,
                 d.langchain_id

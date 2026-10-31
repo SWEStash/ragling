@@ -4,7 +4,7 @@ Multi-turn conversation quality gate tests for the RAG pipeline.
 These tests measure conversation-level quality (topic adherence, conversation
 quality) and per-turn decomposed quality (faithfulness, relevancy, retrieval
 degradation) against the multi-turn eval dataset, using the "rag_eval"
-database collection seeded by scripts/seed_eval_database.py.
+database collection seeded by scripts/seed_database.py.
 
 Run (as part of the unified evaluation suite):
     make run-eval

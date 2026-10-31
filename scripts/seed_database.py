@@ -15,6 +15,7 @@ folder is copied into the repository.
 
 import argparse
 import asyncio
+import importlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -38,6 +39,16 @@ TARGETS = {
 def _sample_files(size: str) -> list[Path]:
     # Sizes are nested (medium contains small), so only one per topic is indexed.
     return sorted(SAMPLES.glob(f"*_{size}.*"))
+
+
+def _describe(path: Path) -> tuple[str, dict]:
+    """Title and metadata: from the content module for samples, else the name."""
+    if path.parent != SAMPLES:
+        return path.stem, {}
+    module = importlib.import_module(
+        f"tests.samples.content.{path.stem.rpartition('_')[0]}"
+    )
+    return module.TITLE, dict(module.METADATA)
 
 
 async def _clean(session, collection: str) -> None:
@@ -90,7 +101,7 @@ async def _index(path: Path, collection: str, vector_store, settings) -> dict:
                 path.suffix.lower(),
                 settings.INDEXING_MAX_DOWNLOAD_BYTES,
             )
-        doc.title = external_id.rpartition("_")[0].replace("_", " ") or external_id
+        doc.title, doc.metadata_ = _describe(path)
         doc.inputs = [{"kind": "file", "name": path.name, "path": stored, "size": size}]
         await session.commit()
         store.prune(doc.id, keep=[stored])

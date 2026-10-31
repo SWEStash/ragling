@@ -11,30 +11,6 @@ pytestmark = pytest.mark.unit
 
 
 # ---------------------------------------------------------------------------
-# Webhook helper
-# ---------------------------------------------------------------------------
-
-
-def _make_svc(job=MagicMock()):
-    svc = AsyncMock()
-    svc.enqueue_document = AsyncMock(return_value=job)
-    return svc
-
-
-def _make_payload(
-    event="entry.publish",
-    model="content",
-    entry=None,
-    uid=None,
-):
-    from rag_api.models.indexing import CmsWebhookPayload
-
-    if entry is None:
-        entry = {"document_id": "doc-001", "locale": "es"}
-    return CmsWebhookPayload(event=event, model=model, entry=entry, uid=uid)
-
-
-# ---------------------------------------------------------------------------
 # Helpers for enqueue / list_queue / retry_job tests
 # ---------------------------------------------------------------------------
 

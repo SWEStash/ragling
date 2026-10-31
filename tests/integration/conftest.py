@@ -1,8 +1,7 @@
 """
 Shared fixtures for integration tests.
 
-Extracted from test_indexing_db.py so they can be reused across integration
-test files (webhook, queue, pipeline tests).
+Shared by the document, queue and search tests.
 """
 
 from unittest.mock import AsyncMock

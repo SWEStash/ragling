@@ -6,21 +6,15 @@ Create Date: 2026-02-19
 
 Tables created:
   embedding_models   — catalog of embedding models (provider/dimensions/active flag)
-  document_sources   — one row per source document from CMS or file
+  document_sources   — one row per source document
   document_chunks    — shadow table for hybrid BM25+vector search (tsvector)
-  indexing_queue     — async job queue for CMS ingestion pipeline
+  indexing_queue     — async job queue for indexing
 
 Tables/Indexes created automatically by langchain_postgres (not in this migration):
   - Langchain collection table: <collection_name> (e.g. "rag_documents")
     based on VECTORSTORE_COLLECTION_NAME setting, with columns:
         langchain_id (PK), content (text), embedding (VECTOR), langchain_metadata (JSONB)
-  - Vector index: Applied at app startup via apply_vector_index(IVFFlatIndex()) on the live
-  PGVectorStore instance (see rag_api/main.py lifespan).  Equivalent SQL:
-    CREATE INDEX IF NOT EXISTS ix_<collection_name>_ivfflat
-        ON <collection_name>
-        USING ivfflat (embedding vector_cosine_ops)
-        WITH (lists = 100);
-    lists=100 is appropriate for up to ~1 M vectors; rebuild after bulk loads.
+  - Vector index: created with the table, see rag_api/services/vector_store.py
 
 Notes:
   - document_sources.collection_id has NO FK to langchain collection table because
