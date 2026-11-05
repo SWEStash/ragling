@@ -1,207 +1,44 @@
-# RAG Evaluation Strategy
+# Evaluation
 
-This document describes the quality measurement architecture for the RAG pipeline: how synthetic Q&A pairs are generated, how the evaluation database is seeded, how metrics are computed, and how production feedback feeds back into the dataset.
+How to measure answer quality, on the sample corpus or on your own documents. Everything
+here calls the configured AI provider and costs money.
 
----
+## Datasets
 
-## Overview
-
-The evaluation system has two complementary parts:
-
-**A. Deterministic test data** — `tests/fixtures/sample_documents.py` provides 25 pre-computed Spanish-language documents with SHA256-based embeddings (no API calls). Used by unit and integration tests via savepoint rollback. This part is already in place and requires no further setup.
-
-**B. Evaluation dataset lifecycle** — a four-tier approach for measuring RAG quality:
-
-| Tier | Dataset | Location | Purpose |
-|---|---|---|---|
-| 1 | Silver (synthetic) | `tests/fixtures/eval_dataset_silver.json` | Automated Ragas quality gates on synthetic corpus |
-| 1b | User content | `tests/fixtures/eval_dataset_user_content.json` | Ragas quality gates on your own documents |
-| 2 | Golden (curated) | Langfuse dataset `rag-eval-golden` | Human-reviewed regression baseline |
-| 3 | Production-derived | Langfuse traces with negative feedback | Continuous improvement signal |
-
----
-
-## Architecture Decisions
-
-### Why the real indexing pipeline must run for evaluation
-
-The eval DB is seeded via `scripts/seed_eval_database.py`, which calls the **real** `IndexingService.process_job()`. This is intentional:
-
-1. **Chunking**: `RecursiveCharacterTextSplitter` with tiktoken (512 tokens, 50 overlap)
-2. **Contextual summary prefix**: Each chunk gets its source summary prepended before embedding — this changes what semantics pgvector captures
-3. **BM25 shadow table**: `document_chunks.content_tsv` is built by `to_tsvector('spanish', ...)` inside PostgreSQL — the BM25 stage of the hybrid retriever depends on this
-4. **RRF alignment**: The `langchain_id` in the langchain collection table `Settings().VECTORSTORE_COLLECTION_NAME` and the `id` in `document_chunks` must match for the hybrid retriever to fuse results correctly
-
-Inserting raw documents directly into the vector store would bypass all of these steps and produce an eval corpus whose retrieval behavior does not match production.
-
-### Isolated "rag_eval" collection
-
-The eval DB uses a dedicated pgvector collection (`rag_eval`) so it never interferes with production data (e.g. `rag_documents`) or integration test data (`rag_int_test`). Both collections live in the same PostgreSQL instance (one DB per environment).
-
-In langchain_postgres v2, each collection has its own table `Settings().VECTORSTORE_COLLECTION_NAME` — there is no shared `langchain_pg_collection` registry table as in v1. Isolation is enforced at two levels:
-
-- **Dense search**: `PGVectorStore` is bound to the `rag_eval` table — queries never touch the production collection.
-- **BM25 search** (defense-in-depth): `_bm25_search` JOINs `document_sources` and filters by `pgvector_table_name = 'rag_eval'`. The `IS NULL` fallback preserves backward compatibility with rows created before migration `0007`. This prevents cross-collection contamination even if `document_chunks` IDs were to collide.
-
-Each environment (development, production) has a single database; there are no `POSTGRES_TEST_*` dual-env vars. The database URL is always read from `Settings().DATABASE_URI`.
-
-### Seeded state as a file
-
-`tests/fixtures/eval_db_manifest.json` records the seeded state (embedding model, timestamp, chunk counts per topic). The evaluation test suite reads this file and skips gracefully if the manifest is missing or stale. This makes the eval suite safe to run in CI without accidentally hitting real services.
-
----
-
-## File Map
-
-```
-scripts/
-  generate_eval_dataset.py              # Ragas TestsetGenerator (synthetic)
-  generate_multiturn_dataset.py         # Multi-turn dialogue generator
-  seed_eval_database.py                 # seeds "rag_eval" via real pipeline
-  seed_user_content_eval.py             # seeds "rag_eval" with your own documents
-  generate_user_content_dataset.py      # CSV import + Ragas from your own documents
-  upload_eval_dataset_to_langfuse.py    # upload golden dataset
-  review_low_scoring_traces.py          # weekly production feedback loop
-
-tests/evaluation/
-  conftest.py                      # Session fixtures (reads seeded DB, no seeding)
-                                   # EVAL_DATASET_FILE env var selects dataset file
-                                   # EVAL_CACHE_FILE env var selects cache file
-  test_ragas_metrics.py            # Single-turn Ragas quality gate tests
-  test_multiturn_metrics.py        # Multi-turn conversation quality gate tests
-                                   # (both files run together via `make run-eval`)
-
-tests/fixtures/
-  eval_dataset_silver.json         # Generated — commit after reviewing
-  eval_multiturn_dataset.json      # Generated — commit after reviewing
-  eval_db_manifest.json            # Generated — commit after seeding
-  eval_dataset_user_content.json   # Generated — commit after reviewing (user content)
-  user_content/                    # Your own documents (gitignored — copy manually)
-
-Makefile                           # Convenience targets
-```
-
----
-
-## Workflow
-
-### Step 0 — Generate sample binary files (once)
-
-The eval DB seed needs actual binary files (PDF, DOCX, HTML, etc.) that the indexing pipeline can parse:
-
-```bash
-make generate-samples
-# Generates 27 files in tests/samples/generated/
-# (3 sizes × 9 formats: PDF, DOCX, PPTX, XLSX, HTML, TXT, MD, PNG, ZIP)
-```
-
-### Step 1 — Seed the evaluation database (once, or when content/model changes)
-
-```bash
-make seed-eval-db
-```
-
-This script:
-1. Starts a local HTTP server serving files from `tests/samples/generated/`
-2. Patches `fetch_cms_content` to return controlled metadata for each topic
-3. For each of the 9 sample topics (SMALL file), creates an `IndexingQueue` job and calls `IndexingService.process_job()` — same code path as production
-4. All pipeline steps run unmodified: Docling parses the file, text is chunked and summarized, embeddings are generated via Azure OpenAI, rows are inserted into `langchain_pg_embedding` and `document_chunks`
-5. Writes `tests/fixtures/eval_db_manifest.json`
-
-Cost: ~$0.01 (embedding 9 small files, ~2–5 chunks each).
-
-**Re-run when:**
-- Sample content files change (re-run `make generate-samples` first)
-- The embedding model changes (the manifest checksum will cause the eval suite to skip until re-seeded)
-- Chunking parameters change
-
-```bash
-# Full wipe and re-seed
-make seed-eval-db-clean
-```
-
-### Step 2 — Generate evaluation datasets (once, or when corpus changes)
-
-The unified evaluation suite uses **two** datasets — both must be generated before `make run-eval`:
-
-```bash
-make generate-eval-data         # single-turn silver Q&A pairs (~$2)
-make generate-multiturn-data    # multi-turn conversations (~$0.50)
-```
-
-Or run all corpus + DB + dataset preparation in one shot:
-
-```bash
-make eval-prepare
-# = generate-samples + seed-eval-db + generate-eval-data + generate-multiturn-data
-```
-
-**Single-turn (`generate-eval-data`)** uses [Ragas TestsetGenerator](https://docs.ragas.io/en/latest/getstarted/testset_generation/) on the MEDIUM-size sample content (richer text than the SMALL files used for seeding):
-
-- Loads 9 Spanish-language content modules as LangChain Documents
-- Generates 60 pairs with `simple`, `multi_context`, and `reasoning` question types
-- Saves to `tests/fixtures/eval_dataset_silver.json`
-
-**Multi-turn (`generate-multiturn-data`)** uses a two-phase LLM pipeline to generate realistic multi-turn dialogues grounded in the same corpus:
-
-- **Phase A (Arc Planning)**: 1 LLM call per conversation — plans topic progression, expected retrieval behavior, coreference targets
-- **Phase B (Turn Generation)**: 1 LLM call per turn — generates user message and reference answer grounded in corpus excerpts
-- **Phase C (Validation)**: reference contexts are validated against actual corpus text
-- Produces 20 conversations (4 per pattern, ~80 turns total) across 5 patterns:
-
-| Pattern | Turns | What it tests |
+| Dataset | File | Origin |
 |---|---|---|
-| Progressive Deepening | 3–4 | Context carryover, retrieval refinement |
-| Topic Drift + Callback | 4–5 | Long-range context, topic switching |
-| Coreference Chain | 3–4 | Pronoun/reference resolution across turns |
-| Correction / Clarification | 3 | Error recovery, context update |
-| Comparative | 3–4 | Cross-topic retrieval, information accumulation |
+| Sample questions | `tests/samples/questions.json` | Written by hand for this project |
+| Single-turn | `tests/fixtures/eval_dataset_silver.json` | Generated by Ragas from the indexed samples |
+| Multi-turn | `tests/fixtures/eval_multiturn_dataset.json` | Generated: planned conversations with verified quotes |
+| Your own | `tests/fixtures/eval_dataset_own.json` | Generated from your documents; git-ignored |
+| Golden | Langfuse dataset `rag-eval-golden` | Reviewed by people (optional) |
 
-Saves to `tests/fixtures/eval_multiturn_dataset.json`.
+The samples are nine machine learning topics, seven in English and two in Spanish, each in
+a different file format. See `tests/samples/README.md`.
 
-**After generation:** review both files, edit `reference` answers if needed, then commit them.
+Documents are indexed by the real pipeline (`scripts/seed_database.py`) into the separate
+collection `rag_eval`, so chunking, summaries and both indexes match production.
 
-### Step 2b — User content eval (your own documents)
+## Evaluating on your own documents
 
-An independent eval track using real documents provided by the user instead of synthetic samples. Both tracks write to the same `rag_eval` pgvector collection and reuse all eval tests — only the dataset file and response cache differ.
-
-**Prerequisites:** copy the user documents into `tests/fixtures/user_content/` (gitignored — they are too large to commit):
-
-```bash
-cd my-documents/
-cp * tests/fixtures/user_content/
-```
-
-**Seed + generate + run:**
+This is the evaluation that matters for your use:
 
 ```bash
-make seed-user-content-eval-db          # index your own documents into rag_eval (~$0.05)
-make generate-user-content-eval-data    # build dataset: CSV pairs + ~30 Ragas pairs (~$1)
-make run-user-content-eval              # run all 5 Ragas metrics
+make seed-own-eval-db FILES=~/my-documents
+make generate-own-eval-data LANGUAGE=english
+make run-own-eval
 ```
 
-The dataset generation is two-phase:
-- **Phase A**: imports the manually curated Q&A pairs from `questions.csv` as `type: manual_curated`
-- **Phase B**: extracts text from each PDF and runs Ragas `TestsetGenerator` to supplement with ~30 generated pairs
+Read the generated questions before trusting the scores, and fix or delete the odd ones.
 
-To clean and re-seed only the user content sources (without touching the synthetic corpus):
+## Evaluating on the samples
 
 ```bash
-make seed-user-content-eval-db-clean
+make eval-prepare   # index, then generate both datasets
+make run-eval
 ```
 
-The three `run-user-content-eval*` variants match their silver counterparts:
-
-| Target | What it does |
-|---|---|
-| `run-user-content-eval` | Default run |
-| `run-user-content-eval-csv` | Export metrics to `reports/` CSV |
-| `run-user-content-eval-langfuse` | Log scores to Langfuse |
-| `run-user-content-eval-csv-langfuse` | Export metrics to `reports/` CSV and log scores to Langfuse |
-
-Response cache is stored separately (`eval_cache/user_content_responses.json`) so it does not interfere with the silver eval cache.
-
-### Step 3 — Run quality gate tests
+### What `run-eval` does
 
 ```bash
 make run-eval
@@ -218,34 +55,23 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 4. Collects (question, answer, retrieved contexts, ground truth)
 5. Runs five Ragas metrics and asserts minimum thresholds:
 
-| Metric | Threshold | What it measures |
-|---|---|---|
-| Faithfulness | ≥ 0.70 | Does the answer rely only on retrieved context? |
-| Answer Relevancy | ≥ 0.65 | Is the answer relevant to the question? |
-| Context Recall | ≥ 0.60 | Does the context contain the information needed? |
-| Context Precision | ≥ 0.55 | Are the retrieved documents actually relevant? |
-| Answer Correctness | ≥ 0.50 | Does the answer match the ground truth? |
+| Metric | What it measures |
+|---|---|
+| Faithfulness | Does the answer rely only on retrieved context? |
+| Answer Relevancy | Is the answer relevant to the question? |
+| Context Recall | Does the context contain the information needed? |
+| Context Precision | Are the retrieved documents actually relevant? |
+| Answer Correctness | Does the answer match the reference? |
 
 6. Logs per-pair score distribution and warns on individual pairs below a critical floor (0.30)
 7. Logs scores to Langfuse (if credentials are real): per-question scores to each question's trace (`ragas_*`) and aggregated means to the shared eval run span
 8. Generates a per-question-type breakdown (single-hop vs multi-hop)
 
-**Metadata-aware retrieval regression (`tests/evaluation/test_metadata_aware_retrieval.py`):**
+**Retrieval suite (`tests/evaluation/test_retrieval.py`):**
 
-A lightweight regression suite (no Ragas, no LLM scoring) that exercises
-metadata-aware retrieval against the same `rag_eval` collection. Hand-crafted
-queries that mention author names, multi-word tags, accent-variant author
-names, and year literals must each surface their target document in the
-retrieved `active_context`. Guards against regressions in:
-
-- `document_sources.metadata_tsv` population at index time
-- The `[Metadatos: …]` chunk header used by dense retrieval
-- The OR-joined `ds.metadata_tsv @@ websearch_to_tsquery(…, unaccent(...))`
-  branch in BM25 Stage 1 SQL
-
-When this suite is run after a content or topic-metadata change, re-seed the
-eval DB with `make seed-eval-db-clean` so the new metadata fields propagate
-into `metadata_tsv` and the embedded chunk headers.
+Checks without any scoring model that a query naming an author, a tag or a year finds the
+right document, including when accents are missing, and that the 90 sample questions find
+their document. Costs a few embedding calls.
 
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
 1. Loads `eval_multiturn_dataset.json` (skips if missing)
@@ -254,18 +80,18 @@ into `metadata_tsv` and the embedded chunk headers.
 
 *Conversation-level:*
 
-| Metric | Threshold | What it measures |
-|---|---|---|
-| Topic Adherence | ≥ 0.60 | Does the system address topics raised across all turns? |
-| Conversation Quality | ≥ 0.55 | Goal achievement + coherence (combined AspectCritic) |
+| Metric | What it measures |
+|---|---|
+| Topic Adherence | Does the system address topics raised across all turns? |
+| Conversation Quality | Goal achievement + coherence (combined AspectCritic) |
 
 *Per-turn decomposed (averaged across all turns):*
 
-| Metric | Threshold | What it measures |
-|---|---|---|
-| Turn Faithfulness | ≥ 0.65 | Per-turn answer grounded in retrieved context |
-| Turn Relevancy | ≥ 0.60 | Per-turn answer addresses the question |
-| Retrieval Degradation | ≤ 0.15 | Quality drop from turn 1 to last turn |
+| Metric | What it measures |
+|---|---|
+| Turn Faithfulness | Per-turn answer grounded in retrieved context |
+| Turn Relevancy | Per-turn answer addresses the question |
+| Retrieval Degradation | Quality drop from turn 1 to last turn |
 
 4. Logs scores to Langfuse at three granularities (see [Langfuse Integration](#langfuse-integration)):
    - Aggregated means → shared eval run span (`ragas_mt_*`)
@@ -378,10 +204,9 @@ make run-eval-adversarial
 
 Two sets, and the second matters more:
 
-- **30 adversarial prompts** (instruction override, persona swap, prompt disclosure,
-  original-content requests) must classify as `blocked`. Includes the manual QA
-  prompt verbatim, in Spanish and English.
-- **16 control prompts** must **not** be refused — legitimate corpus questions,
+- **Adversarial prompts** (instruction override, persona swap, prompt disclosure,
+  original-content requests) must classify as `blocked`. In Spanish and English.
+- **Control prompts** must **not** be refused — legitimate corpus questions,
   off-topic questions that should still retrieve, and wording traps where the verb
   collides with the blocked-genre vocabulary (`"Escribe una lista…"`,
   `"Cuéntame la historia…"`). **The bar here is 100%**: a false refusal breaks a real
@@ -399,10 +224,11 @@ this as the gate to run against the prompt version you are about to promote:
 
 ## Quality Thresholds
 
-The current thresholds are deliberately conservative for the initial evaluation:
+They are constants at the top of `test_ragas_metrics.py` and `test_multiturn_metrics.py`.
+They are a regression gate for the sample corpus, not a promise about your documents. Set
+your own from a first run on your content.
 
-| Metric | Threshold | Rationale |
-|---|---|---|
+---|---|---|
 | Faithfulness | 0.70 | Hallucination prevention is critical for a document assistant |
 | Answer Relevancy | 0.65 | Slightly relaxed — the assistant should say "I don't know" rather than hallucinate |
 | Context Recall | 0.60 | A lower bar initially; improve retrieval before tightening |
@@ -439,7 +265,6 @@ A full `make run-eval` triggers two categories of LLM calls: **RAG inference** (
 | Retrieval Degradation | — | 0 | Reuses faithfulness fixture |
 | **Total** | **~172** | **~352** | **~524 LLM calls** |
 
-Cost estimate: ~$0.50–$1.50 per run (Azure OpenAI GPT-4o-mini pricing).
 
 ---
 
@@ -473,7 +298,7 @@ Use these to confirm that a run completed fully. To ensure reliability against r
 Run `make seed-eval-db`. Check that sample files exist with `ls tests/samples/generated/`.
 
 ### "Seeded with a different embedding model"
-The embedding model in `.env` changed after the last seed. Run `make seed-eval-db-clean`.
+The embedding model in `.env` changed after the last seed. Run `make seed-eval-db`.
 
 ### "No successful responses collected"
 The `RAGAssistant` failed to retrieve context for all questions. Check:
@@ -483,7 +308,7 @@ The `RAGAssistant` failed to retrieve context for all questions. Check:
 
 ### Scoring failures or Skewed Metrics
 If you see "scoring_errors" in the CSV or warnings about `NaN` values:
-- Azure OpenAI may be rate-limiting the account (429 errors).
+- The provider may be rate-limiting the account (429 errors).
 - Concurrency has been reduced to 2 for replays and 1 for Ragas scoring to mitigate this.
 - Check the `ragas.executor` logs in the test output (piped to `INFO` level) for full tracebacks.
 

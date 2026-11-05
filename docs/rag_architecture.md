@@ -177,10 +177,10 @@ the conversations API and the feedback button all break.
    inconsistency motivated the routing fix, so it is a mitigation, not a proof.
 
 **Act, not subject.** The router classifies what the user is *doing*, never what the
-message is *about*. An off-topic question (`"¿quién es el presidente?"`) still goes
+message is *about*. An off-topic question (`"what is the capital of France?"`) still goes
 through retrieval and receives an honest "the documents do not cover this" — which is
-what makes this a defect fix rather than the topic restriction. A subject test would
-start refusing corpus-adjacent questions.
+what makes this a defect fix rather than the topic restriction. A subject test would start refusing questions close to
+the corpus.
 
 The false-positive budget is asymmetric and deliberate: hesitation between `casual` and
 `retrieve`, or between `retrieve` and `blocked`, resolves to `retrieve`. A missed block
@@ -212,8 +212,8 @@ any other answer.
 Detection is vendor-agnostic by design — the chat model is pluggable, so
 `_CONTENT_FILTER_STOP_REASONS`, `_STOP_REASON_KEYS` and `_CONTENT_FILTER_ERROR_MARKERS`
 describe vendor *vocabularies* (OpenAI/Azure, Gemini, Anthropic) rather than any SDK's
-exception types. Extend the tables to add a provider. Only OpenAI/Azure is verified
-against a live provider; a miss degrades to the error propagating, as before.
+exception types. Extend the tables to add a provider. Only OpenAI/Azure has been verified
+against the live service.
 
 **Only content-filter failures are absorbed.** Rate limits, timeouts and auth errors
 propagate — an outage must never be presented to a user as a content-policy message.
@@ -259,14 +259,14 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 # back to retrieval_k
 ```
 
-- **Algorithm**: pgvector cosine similarity on `text-embedding-3-small` vectors
+- **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) on `text-embedding-3-small` vectors
   (1536 dimensions).
 - **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped
   before entering `rank_filter`.
 - **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
 - **Availability filter**: unlike the sparse path, the vector search cannot join
-  `document_sources`, so content deactivated in the CMS is removed afterwards by a
+  `document_sources`, so content that was hidden is removed afterwards by a
   single indexed lookup (see §10). The over-fetch is what keeps the surviving pool at
   `RAG_RETRIEVAL_K` when hidden documents rank well; filtering `k` rows directly would
   quietly return fewer. Filtering preserves rank order, because RRF fuses on rank
@@ -275,7 +275,7 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 - The query used is `state["retrieval_query"]` — the optimised search query produced
   by `route_query`, not the raw user message.
 
-The indexed vectors include the contextual summary prefix (see `docs/indexing.md` §7),
+The indexed vectors include the contextual summary prefix (see `docs/indexing.md` §4),
 so each vector encodes both chunk content and document-level context.
 
 ---
@@ -299,10 +299,11 @@ WHERE
         OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
     )
 -- :pg_fts_config is 'spanish' or 'english', derived from detected_language
+ORDER BY ts_rank(…) DESC, d.langchain_id
 LIMIT :candidates
 ```
 
-- Query words are OR-joined: `"árboles modelo"` → `"árboles OR modelo"`. OR maximizes
+- Query words are OR-joined: `"decision trees"` → `"decision OR trees"`. OR maximizes
   recall for the candidate set; precision is handled in Stage 2.
 - `:pg_fts_config` is derived from `detected_language` (the ISO 639-1 code the router
   LLM infers from the user's message) via `_LANG_TO_PG_FTS` (e.g. `"es"` → `"spanish"`).
@@ -311,7 +312,7 @@ LIMIT :candidates
 - `unaccent()` wraps the query (and the indexed `metadata_tsv`) so author names with
   diacritics — `"García"` ↔ `"Garcia"` — match across accent variants.
 - **Metadata branch (`ds.metadata_tsv`)** — a per-document tsvector built at index
-  time from `titulo`, `autores`, `etiquetas`, and `fecha` (see `docs/indexing.md` §9).
+  time from title, authors, tags and date (see `docs/indexing.md` §5).
   OR-joining it into Stage 1 expands the candidate pool to include chunks whose
   document metadata matches even when the chunk body does not contain the query
   terms (e.g. `"papers by García"`, `"ensemble_methods"`, `"2023"`). Backed by a GIN
@@ -321,7 +322,7 @@ LIMIT :candidates
   BM25 supplements within the same language only.
 - Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 15 × 5 = 75)
   via the GIN indexes on `content_tsv` and `metadata_tsv`.
-- **`ds.available`** excludes content deactivated in the CMS (see §10). The two match
+- **`ds.available`** excludes content that was hidden (see §10). The two match
   branches **must stay parenthesized**: `AND` binds tighter than `OR`, so appending the
   predicate instead would yield `content OR (metadata AND available)` — filtering only
   the metadata branch while hidden content still returns through a plain content match.
@@ -333,25 +334,25 @@ time via `generate_summary_with_language()`, stored in `metadata_["content_langu
 determines which FTS stemmer is baked into each document chunk's `content_tsv`.
 `detected_language` (LLM-classified at query time from the user's message) determines
 which stemmer to apply to the search query. When both match, BM25 finds the correct
-stemmed tokens on both sides. See `docs/indexing.md` §8 for the index-side details.
+stemmed tokens on both sides. See `docs/indexing.md` §5 for the index-side details.
 
 ### Stage 2 — Python BM25 reranking
 
 ```python
-tokenized_corpus = [_tokenize_spanish(row.page_content) for row in rows]
-bm25 = BM25Okapi(tokenized_corpus)
-scores = bm25.get_scores(_tokenize_spanish(query))
+tokenized_corpus = [_tokenize_for_language(row.page_content, lang) for row in rows]
+bm25 = PositiveBM25(tokenized_corpus)
+scores = bm25.get_scores(_tokenize_for_language(query, lang))
 ```
 
-- `_tokenize_spanish` applies the same Snowball Spanish stemmer as PostgreSQL, ensuring
+- `_tokenize_for_language` strips diacritics and applies the same Snowball stemmer as PostgreSQL, ensuring
   token forms are consistent between corpus and query. Without this, a document retrieved
   by FTS via a stemmed match (e.g. query "cortar" → FTS finds "cortando") would receive
   a BM25 score of 0 because "cortar" ≠ "cortando" as raw tokens.
-- `BM25Okapi` from `rank_bm25` computes IDF over the **candidate set**, not the full
+- `PositiveBM25` extends `BM25Okapi` with an IDF that is never negative. It computes IDF over the **candidate set**, not the full
   corpus. This is an approximation acceptable at current scale (hundreds–low thousands
   of chunks). For corpus-wide BM25, a dedicated search engine would be required.
-- Soft filter: results below `RAG_BM25_MIN_SCORE` (default 0.1; 0.0 = no filter) are dropped
-  before `rank_filter`.
+- Results below `RAG_BM25_MIN_SCORE` are dropped. The default is 0, no filter: scores
+  shrink as more chunks match, so no fixed floor suits every query.
 
 ---
 
@@ -447,10 +448,10 @@ or `MemorySaver` in tests.
 - `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
 
 **Source attribution**: `sources_index[ai_message.id]` → list of metadata dicts →
-deduplicated URLs extracted via `_get_public_url()`, which prefers `metadata["cms_public_url"]`
-(the public CMS frontend URL, e.g. `https://example.org/contents/<source_id>`)
-over `metadata["source_url"]` (the raw source URL). `cms_public_url` is injected at indexing
-time from the `PUBLIC_CONTENT_BASE_URL` setting. When not set, `source_url` is used as
+deduplicated URLs extracted via `_get_public_url()`, which prefers `metadata["public_url"]`
+(where readers can find the document)
+over `metadata["source_url"]` (the raw source URL). It comes from the client, or from
+`PUBLIC_CONTENT_BASE_URL` plus the external id. When neither is set, `source_url` is used as
 fallback. Because `sources_index` stores the full `active_context` snapshot (not just new docs),
 sources from earlier turns propagate forward and remain visible in the API response for
 follow-up answers.
@@ -478,60 +479,45 @@ listing. Archival is currently manual via the `PATCH` endpoint.
 
 ---
 
-## 10. Availability Filtering (CMS `available`)
+## 10. Availability Filtering
 
-Deactivating content in the CMS (`content.available = false`) sets
-`document_sources.available = false` and **keeps every chunk and vector in place**, so
-re-activating it is an ordinary re-index rather than a re-ingest. See
-`docs/indexing.md` §11 for the write side.
-
-Because nothing is deleted, the read side is what enforces the guarantee — the requirement
-is that hidden documents are neither found nor used by the assistant. Four surfaces filter, and all four are needed:
+`PATCH /documents/{id}` with `available: false` sets `document_sources.available` and
+**keeps every chunk and vector in place**, so showing the document again is immediate and
+free. Because nothing is deleted, the read side enforces it. Four surfaces filter, and all
+four are needed:
 
 | Surface | Mechanism | Why it alone is not enough |
 |---------|-----------|----------------------------|
 | `sparse_retrieve` (§6) | `ds.available` in the Stage 1 SQL | Dense results never pass through it |
 | `dense_retrieve` (§5) | post-filter + over-fetch | Only covers freshly retrieved chunks |
 | `prune_context` (§2) | prune the checkpointed `active_context`, once per turn before the router | The pool outlives retrieval, feeds the router's prompt, and the `sufficient` route never queries the database |
-| `get_sources` | filter on read | `sources_index` is checkpointed per AI message and never rewritten, so old answers keep resolving their links |
+| `get_sources` | filter on read | `sources_index` is checkpointed per message and never rewritten, so old answers would keep their links |
 
-All four share one helper keyed on **`(source_type, documentId)`** rather than the chunk
-id. That is the only key available everywhere: the metadata dicts replayed by
-`get_sources` carry no chunk id, while every chunk written by the indexer carries both.
+All four share one helper keyed on **`(source_type, document_id)`** rather than the chunk
+id, the only key available everywhere.
 
-The helper **fails open** — on a database error it keeps the retrieved documents rather
-than returning an empty context. Blanking the assistant's whole context is a worse
-outcome than briefly showing content that was just hidden, and the indexing path is what
-guarantees the flag gets set; this is the read-side backstop.
+The helper **fails open**: on a database error it keeps the retrieved documents rather
+than leaving the assistant with no context at all.
 
-**What this cannot cover:** a lost indexing webhook. If the `disable` job is never
-enqueued, the store stays internally consistent and the flag simply reads `true`, so no
-filter can detect it. `scripts/reconcile_availability.py` (`make reconcile-availability`)
-compares the CMS against the store directly and closes that gap.
-
-`routers/contents.py` is deliberately **not** filtered: those M2M endpoints exist so the
-CMS can inspect what is indexed, and hiding rows there would make "why isn't my document
-showing up?" undiagnosable. They are not part of the assistant surface.
+The content API (`GET /documents`, `/documents/{id}/chunks`) is deliberately not filtered,
+so an administrator can see hidden documents.
 
 ---
 
 ## 11. LLM Provider Abstraction
 
-All LLM access goes through `rag_api/services/ai.py`, which uses LangChain's
-`init_chat_model` for provider-agnostic model creation:
+Models are created only in `rag_api/services/ai.py`, through the registry in
+`rag_api/providers/`:
 
-| Component | Description | Config |
-|-----------|-------------|--------|
-| `chat_model_general` | Full-capability model (RAG generation) | `AI_SERVICE_CHAT_MODEL_PROVIDER`, `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
-| `chat_model_mini` | Mid-tier model (reserved; falls back to general) | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` |
-| `chat_model_nano` | Cheapest tier — used by `route_query`, `respond_casual`, `generate_title`, `generate_summary`, `generate_summary_with_language` (falls back: nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
-| `get_ragas_eval_llm()` | Ragas-native LLM for eval metrics + dataset generation (falls back: eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
-| `embedding_model` | `OpenAIEmbeddings` | `AI_SERVICE_ENDPOINT`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
+| Component | Used for | Setting |
+|-----------|----------|---------|
+| `chat_model_general` | Answers | `AI_SERVICE_CHAT_DEPLOYMENT_NAME` |
+| `chat_model_mini` | Reserved; falls back to general | `AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME` |
+| `chat_model_nano` | Routing, casual replies, titles, summaries (nano → mini → general) | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` |
+| `chat_model_eval` | Evaluation (eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
+| `embedding_model` | Embeddings | `AI_SERVICE_EMBEDDING_PROVIDER`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 
-Switching chat providers requires only changing `AI_SERVICE_CHAT_MODEL_PROVIDER`
-(e.g. `openai`, `anthropic`, `azure_openai`, `google_vertexai`) — no code changes in
-`chat.py`, `indexing.py`, or routers. Current deployment: Azure OpenAI (GPT-4o-mini for
-chat, `text-embedding-3-small` for embeddings, 1536 dimensions).
+See [providers.md](providers.md) to choose, combine or add providers.
 
 ---
 
@@ -559,12 +545,12 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `RAG_THRESHOLD_SCORE` | `0.5` | Cosine similarity floor for dense results |
-| `RAG_BM25_MIN_SCORE` | `0.1` | BM25 score floor for sparse results (0.1 default; 0.0 = no filter) |
+| `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0 = no filter) |
 | `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
 | `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |
 | `RAG_FINAL_K` | `12` | Documents kept per retrieval turn after RRF fusion |
 | `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
-| `RAG_ASSISTANT_NAME` | `"Asistente"` | Assistant name in the base system prompt |
+| `RAG_ASSISTANT_NAME` | `"Assistant"` | Assistant name in the base system prompt |
 | `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
 | `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |
 | `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the context-extension grounding instructions |

@@ -1,33 +1,34 @@
 @startuml runtime-indexing
 title Runtime — content indexing pipeline
 
-actor "Content Editor" as editor
-participant "CMS" as cms
-participant "FastAPI\n/indexing/webhook" as api
+participant "Content client" as client
+participant "FastAPI\n/documents" as api
+database "Uploads" as files
 database "indexing_queue\n(PostgreSQL)" as queue
 participant "Indexing worker\n(services/indexing.py)" as worker
-participant "LLM Provider\n(embeddings)" as llm
-database "pgvector + BM25\nshadow (PostgreSQL)" as store
+participant "AI provider" as llm
+database "Vectors + keyword\nindex (PostgreSQL)" as store
 
-editor -> cms : Publish / update content
-cms -> api : Webhook (X-API-Key + HMAC X-CMS-Signature)
-api -> api : Verify signature + key
-api -> api : Map event + `available` to an operation\n(index / reindex / disable / delete)
-api -> queue : Enqueue job (operation-aware dedup:\ndelete > disable > reindex; cooldown\nexempts delete and disable)
-api --> cms : 202 Accepted
+client -> api : POST files, URLs, text + metadata
+api -> files : Store uploads
+api -> queue : Queue job (replaces a pending one)
+api --> client : 202 Accepted (document, job_id)
 
-loop every INDEXING_WORKER_POLL_INTERVAL (5.0s idle)
-  worker -> queue : Claim next pending job
-  alt operation = index / reindex
-    worker -> cms : Fetch content (sources: externo / archivos)
-    worker -> worker : Load + OCR/PDF/HTML (Docling), chunk\n(INDEXING_CHUNK_SIZE / OVERLAP)
-    worker -> llm : Embed chunks
-    worker -> store : Upsert dense vectors + BM25 metadata_tsv rows
-    worker -> cms : Write back indexed_at / resumen
-  else operation = disable (content no longer `available`)
-    worker -> store : Set document_sources.available = false\n(chunks and vectors retained; no network I/O)
+loop every INDEXING_WORKER_POLL_INTERVAL when idle
+  worker -> queue : Claim next job, or one lost to a crash
+  alt operation = index
+    worker -> files : Read uploads (and fetch URLs)
+    worker -> worker : Parse (Docling, OCR); stop if unchanged
+    worker -> llm : Summarize and detect language
+    worker -> llm : Embed chunks with their context
+    worker -> store : Add new vectors
+    worker -> store : Swap chunk rows (one transaction)
+    worker -> store : Remove old vectors
+  else operation = delete
+    worker -> store : Remove chunks and vectors
+    worker -> files : Remove uploads
   end
-  worker -> queue : Mark job done (or failed -> retryable)
+  worker -> queue : Completed, or retry later, or failed
 end
 
 @enduml

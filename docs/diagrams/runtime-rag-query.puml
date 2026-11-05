@@ -6,7 +6,7 @@ start
 :load_memories
 (hydrate user memories + active_context);
 :prune_context
-(drop pool docs no longer available in the CMS);
+(drop pool docs that are now hidden);
 :route_query
 (LLM classifies the turn);
 

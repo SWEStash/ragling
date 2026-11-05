@@ -4,21 +4,20 @@
 
 LAYOUT_WITH_LEGEND()
 
-title System Context — RAG API (rag-api)
+title System Context — Ragling
 
-System(rag_api, "RAG API", "FastAPI + LangGraph service that answers questions over the CMS knowledge base using hybrid retrieval, and indexes content on demand")
+System(rag_api, "Ragling", "FastAPI + LangGraph service that answers questions over a document collection using hybrid retrieval, and indexes content on demand")
 
-System_Ext(rag_ui, "RAG UI", "frontend web assistant. Calls the API with a per-user HS256 JWT")
+System_Ext(rag_ui, "RAG UI", "Web assistant. Calls the API with a per-user HS256 JWT")
 System_Ext(bot, "Trusted service", "Calls the API with a service key on behalf of a user")
-System_Ext(cms, "CMS", "Content source; fires a signed webhook on content change")
+System_Ext(client, "Content client", "A script, website or CMS plugin that manages documents")
 
-System_Ext(llm, "LLM Provider", "Chat completions + embeddings (Azure OpenAI or compatible)")
+System_Ext(llm, "LLM Provider", "Chat completions + embeddings (any supported provider)")
 System_Ext(langfuse, "Langfuse", "Prompt management + tracing (optional; NullBackend when unset)")
 
 Rel(rag_ui, rag_api, "Ask, stream, list/archive conversations, feedback", "REST + SSE / Bearer JWT")
 Rel(bot, rag_api, "Ask, list conversations", "REST / X-Service-Key + X-User-Id")
-Rel(cms, rag_api, "Content-change webhook (enqueue indexing)", "REST / X-API-Key + HMAC X-CMS-Signature")
-Rel(rag_api, cms, "Fetch content to index; write back indexed_at/resumen", "REST / API Token")
+Rel(client, rag_api, "Submit, describe, hide and delete documents", "REST / X-API-Key")
 Rel(rag_api, llm, "Chat completions, embeddings", "HTTPS")
 Rel(rag_api, langfuse, "Fetch prompts, send traces", "HTTPS")
 

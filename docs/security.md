@@ -2,52 +2,37 @@
 
 ## 1. Overview
 
-This API is deployed within a private network and is not directly exposed to the internet.
-Consumer services (web frontend, trusted service) are the public-facing layer and are
-responsible for their own authentication with end users. The API trusts those services as
-authenticated intermediaries.
-
-Three distinct caller identities drive the authentication model: browser users routed through
-the frontend gateway, the trusted service, and machine-to-machine (M2M) services such as
-CMS and internal tooling. Each identity uses a different mechanism described below.
+Ragling is a backend. It trusts the services that call it to authenticate their own users,
+and it expects a TLS proxy in front of it. Three kinds of caller exist: your frontend or
+gateway acting for a user, a trusted backend acting for a user, and machines that manage
+content. Each has its own credential.
 
 ---
 
 ## 2. Authentication
 
-All authentication is enforced in `rag_api/dependencies.py`. The relevant service
-functions live in `rag_api/services/auth.py`.
+Enforced in `rag_api/dependencies.py`, with helpers in `rag_api/services/auth.py`.
 
-### 2.1 User JWT — frontend Gateway
-
-Browser users are authenticated via a short-lived JSON Web Token minted by the frontend
-gateway and signed with a shared secret.
+### 2.1 User JWT
 
 - **Header**: `Authorization: Bearer <token>`
-- **Algorithm**: HS256 (HMAC-SHA256)
-- **Secret**: `ASSISTANT_JWT_SECRET`
-- **Required claims**: `exp` (expiration), `sub` (CMS user ID)
-- **Implementation**: `validate_internal_jwt()` in `rag_api/services/auth.py`
-- Raises `401 Unauthorized` on expiry or invalid signature
-- Raises `500 Internal Server Error` if `ASSISTANT_JWT_SECRET` is not configured
+- **Algorithm**: HS256, signed with `ASSISTANT_JWT_SECRET`
+- **Required claims**: `sub` (your user id) and `exp`
+- **Optional claim**: `name`. Stored once as a memory so the assistant can use it; cut to
+  one line of 100 characters because it becomes part of the prompt
+- `401` when expired or invalid, `500` when the secret is not configured
 
-### 2.2 Service Key
+### 2.2 Trusted service key
 
-The Trusted service authenticates with a pre-shared service key. The user identity is provided
-as a separate header because the bot acts on behalf of a specific user.
+For a backend that identifies users itself, such as a chat bot.
 
-- **Headers**: `X-Service-Key: <key>` and `X-User-Id: <user_id>`
-- **Secret**: `TRUSTED_SERVICE_KEY` (single key, no rotation mechanism)
-- **Validation**: constant-time HMAC comparison (`hmac.compare_digest`)
-- `X-User-Id` must be a non-empty numeric string (CMS user IDs are integers);
-  non-numeric values including path-traversal sequences are rejected
-- Raises `400 Bad Request` if `X-User-Id` is missing or not numeric
-- Raises `401 Unauthorized` if the key does not match
-- Raises `500 Internal Server Error` if `TRUSTED_SERVICE_KEY` is not configured
+- **Headers**: `X-Service-Key` and `X-User-Id` (any string up to 255 characters)
+- **Secret**: `TRUSTED_SERVICE_KEY`, compared in constant time
+- Whoever holds this key can act as any user. Leave it unset if you do not need it
 
 ### 2.3 Machine-to-Machine API Keys
 
-Automated services (CMS webhooks, admin tooling) authenticate with static API keys.
+Machines that manage content authenticate with static API keys.
 
 - **Header**: `X-API-Key: <key>`
 - **Config**: `M2M_API_KEYS` — comma-separated list of accepted keys
@@ -64,34 +49,10 @@ inserted into the database with the resolved `external_id`. Subsequent requests 
 same row.
 
 - Internal `user.id` (UUID) is used for all ownership checks
-- `user.external_id` is the CMS user ID (JWT path) or the `X-User-Id` value (Service
-  path)
-- At first authentication the user's display name is fetched from the CMS API and
-  stored in the LangGraph memory store; this is non-fatal and logged on failure
+- `user.external_id` is the `sub` claim or the `X-User-Id` value, exactly as received. Use
+  one id scheme across both, or the same person becomes two users
 
-### 2.5 CMS Webhook Signature
-
-The CMS webhook endpoint (`POST /api/v1/indexing/webhook`) is gated by **two**
-checks: the M2M `X-API-Key` (§2.3) **and** an HMAC-SHA256 signature over the raw
-request body.
-
-- **Header**: `X-CMS-Signature: <hex digest>`
-- **Algorithm**: HMAC-SHA256 of the raw JSON body, keyed by `CMS_WEBHOOK_SECRET`
-- **Validation**: constant-time comparison (`hmac.compare_digest`) via
-  `validate_webhook_signature()` in `rag_api/services/auth.py`
-- **Dependency**: `require_cms_signature()` in `rag_api/dependencies.py`
-- **In production** (`ENV=production`): `CMS_WEBHOOK_SECRET` is required; the
-  service refuses to start without it. Missing or mismatched signature → `401`.
-- **Outside production**: enforced only when `CMS_WEBHOOK_SECRET` is set;
-  otherwise a startup warning is logged and the check is skipped (so existing
-  dev workflows keep working through the cutover).
-- **Bypassed** when `AUTH_DISABLED=True`.
-
-The CMS side signs payloads from a `content` lifecycle hook
-(`lifecycles`)
-— there is no admin-UI webhook to configure.
-
-### 2.6 Development Mode Bypass
+### 2.5 Development Mode Bypass
 
 Setting `OVERRIDE_AUTH_DISABLED=True` (via environment variable or `.env`) disables all
 authentication and returns a fixed `"dev-user"` identity. This bypass is only active when
@@ -108,13 +69,13 @@ real credentials are present.
 Authorization is enforced at the resource level, not at the route level.
 
 All conversation and response endpoints verify `conv.user_id == current_user.id` before
-returning data. Mismatches return `403 Forbidden`. This check is performed by
-`_get_owned_conversation()` in `rag_api/dependencies.py`.
+returning data. Mismatches return `403 Forbidden`. This includes
+continuing a conversation through `conversation_id`.
 
 Memory endpoints are namespaced by user: the LangGraph store namespace is
 `("memory", user.id)`, so users cannot read or modify each other's memories.
 
-M2M endpoints (indexing, contents) have no ownership concept — they operate globally on
+M2M endpoints (documents, indexing) have no ownership concept — they operate globally on
 shared resources (indexing queue, vector store). Access is gated solely by the API key.
 
 ---
@@ -142,7 +103,7 @@ Two tiers are enforced. They are applied as FastAPI dependencies injected via th
 | Tier | Endpoints | Rate limit key | Defaults |
 |---|---|---|---|
 | **LLM Generation** | `POST /chat/responses/`, `POST /chat/responses/stream` | `user.id` | 5 req/min · 50 req/day |
-| **M2M / Internal** | All `/indexing/*`, all `/contents/*` | SHA-256(api_key)[:16] | 100 req/min |
+| **M2M / Internal** | All `/indexing/*`, all `/documents/*` | SHA-256(api_key)[:16] | 100 req/min |
 
 The M2M key stored in the rate limiter is the first 16 hex characters of the SHA-256 hash
 of the raw API key. The raw key never reaches the storage layer.
@@ -160,8 +121,7 @@ The two tiers that are enforced address the two meaningful abuse vectors:
 - **LLM cost runaway** — a bug in a consumer service or a user hammering the frontend could
   trigger unbounded LLM calls, each costing money and latency. The per-minute + per-day
   dual limit bounds both burst and sustained abuse.
-- **M2M flood** — a misconfigured CMS webhook could fire rapidly, queueing excessive
-  indexing jobs. The per-minute cap bounds throughput without blocking normal webhook bursts.
+- **M2M flood** — a client in a loop could queue endless indexing jobs, each costing money.
 
 If the threat model changes (e.g., the API is exposed more broadly), rate limiting should
 be extended to read and write endpoints as well.
@@ -195,7 +155,12 @@ value is used in a raw SQL `FROM` clause (BM25 sparse retrieval). This prevents 
 injection via a misconfigured collection name.
 
 The indexing pipeline enforces explicit resource limits when downloading and processing
-external documents, see [indexing configuration](./indexing.md#10-config-reference).
+external documents, see [Loading URLs safely](indexing.md#6-loading-urls-safely). Uploaded
+files are stored under random names, and client file names are never used in a path.
+
+Indexed text reaches the model, so a document can contain instructions meant for it. The
+prompts tell the model to treat documents as information, which reduces the risk but does
+not remove it. Index only content you trust.
 
 ---
 
@@ -211,7 +176,7 @@ Two extra rules are enforced by the config validator:
 - `*` is rejected in **all** environments — origins must be listed explicitly.
 - In production, every origin must use `https://`; the service refuses to start
   otherwise. An empty list is allowed and is the strictest setting (no cross-origin
-  browser access) — the right choice when the API is only called server-to-server.
+  browser access) — the right choice when the API is only called by other servers.
 
 OpenAPI documentation endpoints (`/docs`, `/redoc`, `/openapi.json`) are disabled when
 `ENV=production` (`IS_PRODUCTION=True`). They are only accessible in development.
@@ -228,17 +193,15 @@ Before deploying to production, verify the following:
 
 - `ASSISTANT_JWT_SECRET` is a strong random secret (≥ 32 bytes). Compromise of this
   secret allows any party to mint valid user tokens — treat it as a root credential.
-- `M2M_API_KEYS` uses one key per caller (CMS, CI tooling, etc.) rather than a single
+- `M2M_API_KEYS` uses one key per caller (website, scripts, etc.) rather than a single
   shared key. Separate keys allow individual revocation without rotating everything.
-- `TRUSTED_SERVICE_KEY` is rotated or removed if the Service integration is
+- `TRUSTED_SERVICE_KEY` is rotated or removed if that integration is
   discontinued.
 - `OVERRIDE_AUTH_DISABLED` is unset (or explicitly `False`) in production. The application
   enforces this, but the environment should not rely on that guard alone.
 - `BACKEND_CORS_ORIGINS` is empty (server-to-server only) or lists specific frontend
   origins, every entry using `https://`, with `*` absent. The config validator enforces
   this in production.
-- `CMS_WEBHOOK_SECRET` is set and matches the value in the CMS container.
-  The service refuses to start without it in production. Treat as a shared HMAC secret.
 - `RATE_LIMIT_STORAGE_URI` is set to a Redis URI if running with multiple Uvicorn workers
   or multiple instances. In-memory storage gives each worker an independent counter,
   effectively multiplying all limits by the worker count.
@@ -258,14 +221,8 @@ compromise.
 There is no way to restrict a key to a subset of M2M endpoints (e.g., read-only access to
 the indexing queue).
 
-**No key expiration or rotation mechanism.** M2M API keys and the service key are
+**No key expiration or rotation mechanism.** M2M API keys and the trusted service key are
 static. Key rotation requires updating the environment variable and restarting the service.
-
-**`X-User-Id` existence is not verified against CMS.** The header value is validated
-as a non-empty numeric string (matching CMS's integer user ID format) and URL-encoded
-before use in CMS API calls. However, a compromised `TRUSTED_SERVICE_KEY` could still
-forge any valid numeric user ID — existence in CMS is not confirmed before the local
-`User` record is created.
 
 **In-memory rate limit counters reset on restart.** With `MemoryStorage`, a process restart
 clears all counters. This is a minor window for abuse immediately after a restart. Redis

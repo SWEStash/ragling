@@ -1,12 +1,13 @@
 # Documentation
 
-Internal developer and operator documentation for `rag-api` (the RAG API).
+Developer and operator documentation.
 
 | Doc | Audience | What's in it |
 |---|---|---|
 | [rag_architecture.md](rag_architecture.md) | Devs, architects | LangGraph topology, state schema, each node, hybrid retrieval + RRF, active-context pool, provider abstraction, full tuning-config table |
 | [indexing.md](indexing.md) | Devs | Indexing data model, worker loop, loaders (OCR/PDF/HTML), chunking, BM25 shadow + `metadata_tsv`, config |
-| [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M + webhook HMAC), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |
+| [providers.md](providers.md) | Everyone | Choosing, mixing and adding AI providers |
+| [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M ), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |
 | [testing.md](testing.md) | Devs | Four-tier test pyramid, fixtures, patterns, endpoint coverage matrix, test-data architecture |
 | [evaluation.md](evaluation.md) | Devs | Ragas evaluation lifecycle, dataset generation, seeding, Langfuse integration, thresholds, LLM cost budget |
 | [observability_backend.md](observability_backend.md) | Devs | How to add a feedback/observability backend (protocol pattern, step-by-step) |
@@ -21,11 +22,11 @@ plantuml docs/diagrams/*.puml          # outputs PNGs alongside the .puml files
 
 | Diagram | Level | Shows |
 |---|---|---|
-| [`c1-context.puml`](diagrams/c1-context.puml) | C4 L1 | The RAG API and its callers/externals (RAG UI, Bot, CMS, LLM, Langfuse) |
+| [`c1-context.puml`](diagrams/c1-context.puml) | C4 L1 | The RAG API and its callers/externals (frontend, trusted backend, content client, LLM, Langfuse) |
 | [`c2-container.puml`](diagrams/c2-container.puml) | C4 L2 | FastAPI app, indexing worker, RAG graph, pgvector DB, optional Redis |
 | [`c3-component.puml`](diagrams/c3-component.puml) | C4 L3 | Routers, dependencies, services (ai/chat/indexing/auth/feedback/rate_limit), database layer |
 | [`runtime-rag-query.puml`](diagrams/runtime-rag-query.puml) | Runtime | The adaptive query graph: route → casual / sufficient / retrieve → RRF → generate |
-| [`runtime-indexing.puml`](diagrams/runtime-indexing.puml) | Runtime | Webhook → queue → worker → load/chunk/embed → dense + BM25 store |
+| [`runtime-indexing.puml`](diagrams/runtime-indexing.puml) | Runtime | API → queue → worker → load/chunk/embed → dense + BM25 store |
 
 ## Suggested reading order for a new dev
 
