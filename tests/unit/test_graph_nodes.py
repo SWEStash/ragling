@@ -1707,3 +1707,28 @@ class TestPromptLabelResolution:
         assert captured["ttl"] == _PROMPT_CACHE_TTL
         assert _PROMPT_CACHE_TTL > 0
 
+
+
+@pytest.mark.parametrize(
+    "router_answer",
+    [
+        None,
+        _make_router_output(RouteDecision.RETRIEVE, retrieval_query=None),
+        _make_router_output(RouteDecision.RETRIEVE, retrieval_query="  "),
+    ],
+    ids=["no answer", "no query", "blank query"],
+)
+async def test_unusable_router_answer_searches_with_the_users_words(
+    rag_assistant, mock_router_model, mock_vector_store, router_answer
+):
+    """Small models do this; it must cost a worse search, not the request."""
+    structured = mock_router_model.with_structured_output.return_value
+    structured.ainvoke.return_value = router_answer
+
+    result = await rag_assistant.invoke(
+        "What is dropout?", config={"configurable": {"thread_id": str(uuid4())}}
+    )
+
+    assert result["route_decision"] == "retrieve"
+    search = mock_vector_store.asimilarity_search_with_relevance_scores
+    assert search.await_args.args[0] == "What is dropout?"

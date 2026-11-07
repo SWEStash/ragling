@@ -27,7 +27,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from rag_api.config import get_settings
-from rag_api.models.chat import ContextDoc, RouterOutput
+from rag_api.models.chat import ContextDoc, RouteDecision, RouterOutput
 from rag_api.providers import available_providers
 from rag_api.services.bm25 import PositiveBM25
 from rag_api.services.indexing import (
@@ -725,10 +725,25 @@ class RAGAssistant:
                     "retrieval_query": None,
                 }
 
+            # Small models sometimes return no structured answer, or choose to
+            # search without saying for what. The user's own words still work.
+            users_words = state["messages"][-1].text
+            if result is None:
+                logger.warning("The router returned no usable answer; searching")
+                return {
+                    "route_decision": RouteDecision.RETRIEVE.value,
+                    "blocked_reason": "charter",
+                    "retrieval_query": users_words,
+                    "detected_language": None,
+                }
+            query = (result.retrieval_query or "").strip()
+            if not query and result.decision == RouteDecision.RETRIEVE:
+                query = users_words
+
             return {
                 "route_decision": result.decision.value,
                 "blocked_reason": "charter",
-                "retrieval_query": result.retrieval_query,
+                "retrieval_query": query or None,
                 "detected_language": result.detected_language,
             }
 

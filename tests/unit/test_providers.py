@@ -38,6 +38,16 @@ def _fresh_registry():
     providers.available_providers.cache_clear()
 
 
+def _build_or_skip(build, *args):
+    """Optional providers are skipped when not installed. CI installs them all."""
+    try:
+        return build(*args)
+    except ProviderConfigError as exc:
+        if "is not installed" in str(exc):
+            pytest.skip(str(exc))
+        raise
+
+
 def test_every_builtin_has_a_contract_config():
     assert set(CONFIGS) == set(providers.available_providers())
 
@@ -45,7 +55,8 @@ def test_every_builtin_has_a_contract_config():
 @pytest.mark.parametrize("name", sorted(CONFIGS))
 @pytest.mark.parametrize("streaming", [True, False])
 def test_builds_chat_model(name, streaming):
-    model = providers.build_chat_model(
+    model = _build_or_skip(
+        providers.build_chat_model,
         name,
         MODELS.get(name, "test-model"),
         CONFIGS[name],
@@ -56,7 +67,9 @@ def test_builds_chat_model(name, streaming):
 
 @pytest.mark.parametrize("name", sorted(set(CONFIGS) - CHAT_ONLY))
 def test_builds_embeddings(name):
-    built = providers.build_embeddings(name, "test-embed", CONFIGS[name], 768)
+    built = _build_or_skip(
+        providers.build_embeddings, name, "test-embed", CONFIGS[name], 768
+    )
     assert isinstance(built, Embeddings)
 
 
