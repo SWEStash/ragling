@@ -191,6 +191,19 @@ Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`
 
 ---
 
+## Measuring cost
+
+```bash
+make measure-cost ARGS="--general 0.15 0.60 --embedding 0.02"
+```
+
+Asks 20 messages against the indexed samples and prints the tokens and time used by each
+step, for new questions, follow-ups and greetings, and for indexing a document. The numbers
+after each option are your provider's prices in dollars per million tokens. Run it before
+and after changing a model, `RAG_FINAL_K` or the chunk size.
+
+---
+
 ## Adversarial routing
 
 `tests/evaluation/test_adversarial_routing.py` runs the **real** router model against

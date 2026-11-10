@@ -1,7 +1,7 @@
 .PHONY: help setup dev test test-unit test-integration lint generate-samples \
 	reindex-all reindex-all-dry-run seed-e2e-db run-e2e seed-eval-db \
 	generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv \
-	run-eval-cached run-eval-langfuse run-eval-adversarial upload-eval-langfuse \
+	run-eval-cached run-eval-langfuse run-eval-adversarial measure-cost upload-eval-langfuse \
 	seed-own-eval-db generate-own-eval-data run-own-eval
 
 help: ## Show this list
@@ -66,6 +66,9 @@ run-eval-langfuse: ## Same, and send the scores to Langfuse
 
 run-eval-adversarial: ## Only the prompt-injection and refusal cases
 	uv run pytest tests/evaluation/test_adversarial_routing.py -m evaluation -v --no-cov
+
+measure-cost: ## Tokens and cost by step: ARGS="--general 0.15 0.60"
+	uv run python scripts/measure_cost.py $(ARGS)
 
 upload-eval-langfuse: ## Upload the questions to Langfuse for review
 	uv run python scripts/upload_eval_dataset_to_langfuse.py

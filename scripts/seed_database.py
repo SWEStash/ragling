@@ -27,6 +27,8 @@ from sqlalchemy import select, text
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.usage import record_usage  # noqa: E402
+
 SAMPLES = REPO_ROOT / "tests" / "samples" / "generated"
 MANIFESTS = REPO_ROOT / "tests" / "fixtures"
 TARGETS = {
@@ -143,12 +145,14 @@ async def _main(target: str, files: list[Path], clean: bool, jobs: int) -> None:
             return await _index(path, collection, vector_store, settings)
 
     print(f"Indexing {len(files)} file(s) into {collection}")
-    sources = await asyncio.gather(*(bounded(path) for path in files))
+    with record_usage() as usage:
+        sources = await asyncio.gather(*(bounded(path) for path in files))
     manifest = {
         "collection": collection,
         "embedding_model": settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
         "seeded_at": datetime.now(timezone.utc).isoformat(),
         "sources": sources,
+        "usage": usage.as_rows(),
     }
     path = MANIFESTS / manifest_name
     path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
