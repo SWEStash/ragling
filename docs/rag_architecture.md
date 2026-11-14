@@ -532,7 +532,7 @@ See [providers.md](providers.md) to choose, combine or add providers.
 - **`route_decision`** is checkpointed per turn, so a trace shows which path a turn
   took. Refusals are additionally greppable by message id: `refusal-*` (charter),
   `safety-*` (provider content filter), `overflow-*` (context window).
-- **User feedback**: `POST /v1/feedback/` → `post_observability_score()` background task
+- **User feedback**: `POST /api/v1/feedback/` → `post_observability_score()` background task
   → `LangfuseBackend.post_score()` → stored in `Feedback.ext_score_id`. See
   `docs/observability_backend.md` for extending this with other backends.
 

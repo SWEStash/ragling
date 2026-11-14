@@ -139,4 +139,5 @@ scans the whole collection.
 PDF and image parsing uses Docling's layout and table models. The Docker image downloads
 them while building, so the running container needs no access to Hugging Face. Outside
 Docker they are downloaded on first use. OCR uses Tesseract, which has to be installed
-with the language packs you need; the image includes English and Spanish.
+with the language packs you need; the image includes English and Spanish. RAR archives need
+`bsdtar` (package `libarchive-tools`), also included.

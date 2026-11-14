@@ -241,15 +241,6 @@ They are constants at the top of `test_ragas_metrics.py` and `test_multiturn_met
 They are a regression gate for the sample corpus, not a promise about your documents. Set
 your own from a first run on your content.
 
----|---|---|
-| Faithfulness | 0.70 | Hallucination prevention is critical for a document assistant |
-| Answer Relevancy | 0.65 | Slightly relaxed — the assistant should say "I don't know" rather than hallucinate |
-| Context Recall | 0.60 | A lower bar initially; improve retrieval before tightening |
-| Context Precision | 0.55 | Complements recall — measures whether retrieved docs are actually relevant |
-| Answer Correctness | 0.50 | Conservative start — direct factual accuracy vs ground truth |
-
-**Tighten thresholds** as the corpus grows and retrieval improves. Edit the constants at the top of `tests/evaluation/test_ragas_metrics.py`.
-
 ---
 
 ## CI Integration

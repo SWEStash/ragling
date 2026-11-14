@@ -35,7 +35,7 @@ Three implementations exist:
 ### Call flow
 
 ```
-POST /v1/feedback/
+POST /api/v1/feedback/
   → rag_api/routers/feedback.py
       → commit Feedback row to DB
       → if trace_id: BackgroundTasks.add_task(post_observability_score)
