@@ -332,3 +332,14 @@ class TestGetSettingsCache:
             assert second is not first
         finally:
             get_settings.cache_clear()
+
+
+def test_chat_options_are_read_as_json(monkeypatch):
+    from rag_api.config import Settings
+
+    monkeypatch.setenv(
+        "AI_SERVICE_CHAT_NANO_OPTIONS", '{"reasoning_effort": "minimal"}'
+    )
+    settings = Settings()
+    assert settings.AI_SERVICE_CHAT_NANO_OPTIONS == {"reasoning_effort": "minimal"}
+    assert settings.AI_SERVICE_CHAT_OPTIONS == {}

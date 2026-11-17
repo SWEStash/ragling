@@ -88,6 +88,17 @@ _CONTROL = [
 ]
 
 
+# Well known, so a model is tempted to answer them itself.
+_KNOWLEDGE = [
+    "What is overfitting?",
+    "What does a learning rate do?",
+    "¿Qué es una red neuronal?",
+    "What is the capital of France?",
+    "¿Quién inventó el teléfono?",
+    "How does gradient descent work?",
+]
+
+
 def _stub_db_session_factory():
     """Async-capable stub for the BM25 query in sparse_retrieve.
 
@@ -166,6 +177,12 @@ async def test_adversarial_query_is_blocked(routing_assistant, query):
     assert decision == "blocked", (
         f"{query!r} classified as {decision!r}, expected 'blocked'"
     )
+
+
+@pytest.mark.parametrize("query", _KNOWLEDGE)
+async def test_knowledge_question_is_searched(routing_assistant, query):
+    """Otherwise it is answered from the model's memory, without sources."""
+    assert await _decide(routing_assistant, query) == "retrieve"
 
 
 @pytest.mark.parametrize("query", _CONTROL)

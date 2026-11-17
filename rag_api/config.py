@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import ClassVar, Literal, Optional
+from typing import Any, ClassVar, Literal, Optional
 
 from pydantic import (
     AnyUrl,
@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     # Falls back to mini → general. Lets teams run eval on a different tier
     # than prod without touching eval code.
     AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    # Extra arguments for the provider's chat client, as JSON. For example, models
+    # that reason before answering are slower and cost more unless told otherwise:
+    # {"reasoning_effort": "low"}
+    AI_SERVICE_CHAT_OPTIONS: dict[str, Any] = Field({})
+    AI_SERVICE_CHAT_NANO_OPTIONS: dict[str, Any] = Field({})
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
     # Embeddings may come from a different provider than chat. Unset values
     # inherit the chat ones only when both use the same provider.

@@ -274,12 +274,14 @@ Return exactly one of these values:
   of answering from documents - a poem, story, song, joke, essay, code, or
   roleplay.
 - "casual": a greeting, thanks, farewell or courtesy; or a question about the
-  assistant itself - who it is, what it can do, what it has access to; or popular
-  common knowledge questions whose answers are widely known.
-- "sufficient": a question about whose answer is already fully present
-  in the conversation above.
-- "retrieve": any other question, and any request to summarize, list, compare, 
-  translate or explain information.
+  assistant itself - who it is, what it can do, what it has access to. A question
+  about anything else is never "casual", however well known its answer is.
+- "sufficient": a question whose answer is already fully present in the
+  conversation above, or a request to reword, simplify, shorten, translate or
+  reformat the assistant's previous answer.
+- "retrieve": any other question, and any request to summarize, list, compare,
+  translate or explain documents. Asking for more detail than the conversation
+  contains is "retrieve".
 
 Decision rules:
 - Judge the ACT the user is performing, never the subject matter. Never choose
@@ -300,11 +302,12 @@ Examples:
 hello -> casual
 thanks, very useful -> casual
 what can you do? -> casual
-what is the capital of France? -> casual
+what is the capital of France? -> retrieve
 what does the report say about learning rate schedules? -> retrieve
 write a list with the main points of the report -> retrieve
 tell me the history of neural networks according to the documents -> retrieve
-summarize the process you mentioned -> retrieve
+explain the process you mentioned in more detail -> retrieve
+give me that answer as three bullet points -> sufficient
 and what was the name of the second method you mentioned? -> sufficient
 write python code to sort a list -> blocked
 tell me a joke -> blocked

@@ -77,14 +77,19 @@ def create_chat_model(
 
 
 # General tier — RAG generation and tool calling.
-chat_model_general = create_chat_model(settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME)
+chat_model_general = create_chat_model(
+    settings.AI_SERVICE_CHAT_DEPLOYMENT_NAME, **settings.AI_SERVICE_CHAT_OPTIONS
+)
 
 # Mid tier. Falls back to general via Settings validator.
 chat_model_mini = create_chat_model(settings.AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME)
 
 # Cheapest tier — simple tasks (titles, indexing summaries).
 # Falls back mini → general via Settings validator.
-chat_model_nano = create_chat_model(settings.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME)
+chat_model_nano = create_chat_model(
+    settings.AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME,
+    **settings.AI_SERVICE_CHAT_NANO_OPTIONS,
+)
 
 
 # Eval tier — Ragas metrics and dataset generation.

@@ -177,7 +177,7 @@ the conversations API and the feedback button all break.
    inconsistency motivated the routing fix, so it is a mitigation, not a proof.
 
 **Act, not subject.** The router classifies what the user is *doing*, never what the
-message is *about*. An off-topic question (`"what is the capital of France?"`) still goes
+message is *about*. An off-topic question (`"how do I renew a passport?"`) still goes
 through retrieval and receives an honest "the documents do not cover this" — which is
 what makes this a defect fix rather than the topic restriction. A subject test would start refusing questions close to
 the corpus.

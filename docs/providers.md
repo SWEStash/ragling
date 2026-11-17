@@ -19,6 +19,13 @@ another one, please report how it goes.
 The model has to support structured output, because the router depends on it. Small local
 models vary a lot here; try yours with `make run-eval-adversarial`.
 
+## Models that reason first
+
+Some models think before answering, and that hidden text is billed as output. The router
+gains little from it. `AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_OPTIONS` pass JSON
+to the provider's client, for example `{"reasoning_effort": "minimal"}` with OpenAI. The
+names and values depend on the provider and the model.
+
 ## Mixing providers
 
 Embeddings can come from a different provider than chat. Anthropic for chat with local
