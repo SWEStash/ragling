@@ -19,12 +19,15 @@ Prerequisites:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import defaultdict
 from typing import Any, Callable, Coroutine
 
 import pytest
+
+from tests.evaluation.conftest import EVAL_CONCURRENCY
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,7 @@ _CONVERSATION_QUALITY_THRESHOLD = 0.80
 _TURN_FAITHFULNESS_THRESHOLD = 0.70
 _TURN_RELEVANCY_THRESHOLD = 0.60
 _MAX_RETRIEVAL_DEGRADATION = 0.15
+_ROUTING_ACCURACY_THRESHOLD = 0.85
 
 # Warning threshold for individual conversations
 _CRITICAL_FLOOR = 0.25
@@ -61,67 +65,34 @@ _MAX_SCORING_FAILURE_RATE = 0.20
 # ---------------------------------------------------------------------------
 
 
-async def _score_sequentially(
+async def _score_all(
     items: list,
     score_fn: Callable[[Any], Coroutine[Any, Any, Any]],
     metric_label: str,
 ) -> list:
-    """Run score_fn on items sequentially to maximize stability.
+    """Run score_fn on every item, a few at a time, keeping their order.
 
-    Returns a list of non-None results.
-    ``score_fn`` should return ``None`` to skip an item or a value to keep.
+    ``score_fn`` returns ``None`` to skip an item.
 
     Raises:
         RuntimeError: if the failure rate exceeds _MAX_SCORING_FAILURE_RATE.
     """
-    total_items = len(items)
-    if not total_items:
+    if not items:
         return []
+    limit = asyncio.Semaphore(EVAL_CONCURRENCY)
 
-    valid_results = []
-    for i, item in enumerate(items, 1):
-        try:
-            logger.info("[%s] Scoring item %d/%d...", metric_label, i, total_items)
-            t_start = time.monotonic()
-            res = await score_fn(item)
-            elapsed = time.monotonic() - t_start
-            if res is not None:
-                valid_results.append(res)
-                logger.info(
-                    "[%s] Item %d/%d done in %.1fs",
-                    metric_label,
-                    i,
-                    total_items,
-                    elapsed,
-                )
-            else:
-                logger.info(
-                    "[%s] Item %d/%d skipped (returned None) in %.1fs",
-                    metric_label,
-                    i,
-                    total_items,
-                    elapsed,
-                )
-        except Exception as exc:
-            logger.warning(
-                "[%s] scoring failed on item %d: %s",
-                metric_label,
-                i,
-                exc,
-                exc_info=True,
-            )
+    async def score(item):
+        async with limit:
+            return await score_fn(item)
 
-    failure_count = total_items - len(valid_results)
-    failure_rate = failure_count / total_items
-
-    if failure_count > 0:
-        logger.warning(
-            "%s: %d/%d scoring tasks failed (failure rate=%.2f)",
-            metric_label,
-            failure_count,
-            total_items,
-            failure_rate,
-        )
+    results = await asyncio.gather(*map(score, items), return_exceptions=True)
+    failures = [r for r in results if isinstance(r, BaseException)]
+    for failure in failures:
+        logger.warning("[%s] scoring failed: %r", metric_label, failure)
+    failure_rate = len(failures) / len(items)
+    valid_results = [
+        r for r in results if r is not None and not isinstance(r, BaseException)
+    ]
 
     if failure_rate > _MAX_SCORING_FAILURE_RATE:
         raise RuntimeError(
@@ -314,60 +285,27 @@ class TestMultiTurnQuality:
         # ── Cache miss path — run live replay ────────────────────────────
         conversations = mt_dataset[:_MAX_CONVERSATIONS]
 
-        completed = 0
         total = len(conversations)
         t0 = time.monotonic()
+        limit = asyncio.Semaphore(EVAL_CONCURRENCY)
 
-        results = []
-        logger.info("[mt_responses] Replaying %d conversations sequentially…", total)
-
-        for conv in conversations:
-            conv_id = conv.get("conversation_id", "?")
-            logger.info(
-                "[mt_responses] (%d/%d) Starting %s (%s, %d turns)…",
-                completed + 1,
-                total,
-                conv_id,
-                conv.get("pattern_type", "?"),
-                len(conv.get("turns", [])),
-            )
-            try:
+        async def replay(conv):
+            async with limit:
                 result = await replay_conversation(
                     eval_assistant, conv, eval_run_name=eval_run_name
                 )
-                successful_turns = [t for t in result["turns"] if not t.get("error")]
-                completed += 1
-                elapsed = time.monotonic() - t0
-                if successful_turns:
-                    logger.info(
-                        "[mt_responses] (%d/%d, %.0fs) %s: %d/%d turns OK",
-                        completed,
-                        total,
-                        elapsed,
-                        conv_id,
-                        len(successful_turns),
-                        len(result["turns"]),
-                    )
-                    results.append(result)
-                else:
-                    logger.warning(
-                        "[mt_responses] (%d/%d, %.0fs) %s: all turns failed",
-                        completed,
-                        total,
-                        elapsed,
-                        conv_id,
-                    )
-            except Exception as exc:
-                completed += 1
-                logger.warning(
-                    "[mt_responses] (%d/%d) %s: replay failed — %s",
-                    completed,
-                    total,
-                    conv_id,
-                    exc,
-                )
+            ok = sum(not t.get("error") for t in result["turns"])
+            logger.info(
+                "[mt_responses] %s: %d/%d turns OK",
+                conv.get("conversation_id", "?"),
+                ok,
+                len(result["turns"]),
+            )
+            return result if ok else None
 
-        replayed = [r for r in results if r is not None]
+        logger.info("[mt_responses] Replaying %d conversations…", total)
+        results = await asyncio.gather(*map(replay, conversations))
+        replayed = [r for r in results if r]
         elapsed_total = time.monotonic() - t0
         logger.info(
             "[mt_responses] Done: %d/%d successful in %.0fs",
@@ -413,7 +351,6 @@ class TestMultiTurnQuality:
         """
         Topic Adherence: does the system address the topics raised across all turns?
         Uses Ragas TopicAdherence with reference_topics from the dataset.
-        Threshold: mean >= 0.60
         """
         from ragas.metrics import TopicAdherenceScore
 
@@ -445,7 +382,7 @@ class TestMultiTurnQuality:
                 replayed.get("pattern_type", ""),
             )
 
-        scored = await _score_sequentially(mt_responses, _score_one, "TopicAdherence")
+        scored = await _score_all(mt_responses, _score_one, "TopicAdherence")
         scores = [s for s, *_ in scored]
         per_conv_entries = [(tid, s) for s, tid, *_ in scored]
 
@@ -504,7 +441,6 @@ class TestMultiTurnQuality:
         ceiling (1.0) with binary AspectCritic, so a combined definition
         provides equivalent discriminating power.
 
-        Threshold: mean >= 0.55
         """
         from ragas.metrics import AspectCritic
 
@@ -514,6 +450,7 @@ class TestMultiTurnQuality:
             name="conversation_quality",
             definition=(
                 "Evaluate two aspects of this multi-turn conversation:\n"
+                "The reference states the user's goal and the expected final answer.\n"
                 "1) GOAL ACHIEVEMENT: By the end of the conversation, the AI "
                 "assistant has provided information that fully addresses the "
                 "user's information goal. The cumulative answers across turns "
@@ -551,9 +488,7 @@ class TestMultiTurnQuality:
                 replayed.get("pattern_type", ""),
             )
 
-        scored = await _score_sequentially(
-            mt_responses, _score_one, "ConversationQuality"
-        )
+        scored = await _score_all(mt_responses, _score_one, "ConversationQuality")
         scores = [s for s, *_ in scored]
         per_conv_entries = [(tid, s) for s, tid, *_ in scored]
 
@@ -594,6 +529,31 @@ class TestMultiTurnQuality:
             "across conversation turns."
         )
 
+    async def test_routing_accuracy(self, mt_responses, eval_csv_exporter):
+        """Turns that need documents search; rewording requests do not.
+
+        No extra model calls. Answering from memory a turn that needed documents
+        is the serious error, so it has no tolerance at all.
+        """
+        turns = [t for r in mt_responses for t in r["turns"] if t.get("route")]
+        assert turns, "No routes recorded; delete the response cache"
+        wrong = [
+            t for t in turns if (t["route"] == "retrieve") != t["expected_retrieval"]
+        ]
+        for t in wrong:
+            logger.warning("Routed to %s: %s", t["route"], t["user_message"])
+        accuracy = 1 - len(wrong) / len(turns)
+        logger.info("Routing accuracy: %.3f (n=%d)", accuracy, len(turns))
+        if eval_csv_exporter:
+            eval_csv_exporter.record_summary(
+                "multiturn", "routing_accuracy", accuracy, _ROUTING_ACCURACY_THRESHOLD
+            )
+        ungrounded = [
+            t["user_message"] for t in turns if t["route"] in ("casual", "blocked")
+        ]
+        assert not ungrounded, f"Answered without documents: {ungrounded}"
+        assert accuracy >= _ROUTING_ACCURACY_THRESHOLD
+
     # -------------------------------------------------------------------
     # Per-turn decomposed metrics (Phase 4)
     # -------------------------------------------------------------------
@@ -605,7 +565,7 @@ class TestMultiTurnQuality:
 
         Both test_per_turn_faithfulness and test_retrieval_degradation need
         faithfulness scores per turn. Running them sequentially here (via
-        _score_sequentially) maximizes stability.
+        _score_all) maximizes stability.
 
         Returns a list of dicts with keys:
             score, turn_number, trace_id, conv_id, user_message, answer
@@ -659,7 +619,7 @@ class TestMultiTurnQuality:
                 "answer": item["answer"],
             }
 
-        return await _score_sequentially(turn_items, _score_turn, "TurnFaithfulness")
+        return await _score_all(turn_items, _score_turn, "TurnFaithfulness")
 
     async def test_per_turn_faithfulness(
         self,
@@ -671,7 +631,6 @@ class TestMultiTurnQuality:
         """
         Per-turn Faithfulness: is each turn's answer grounded in its retrieved context?
         Decomposes conversations into single-turn samples and averages.
-        Threshold: mean >= 0.65
 
         Reuses mt_turn_faithfulness fixture — no extra LLM calls.
         """
@@ -736,7 +695,6 @@ class TestMultiTurnQuality:
     ):
         """
         Per-turn Answer Relevancy: does each turn's answer address its question?
-        Threshold: mean >= 0.60
 
         Uses single_turn_ascore() sequentially (same pattern as mt_turn_faithfulness)
         instead of the synchronous evaluate() + Dataset batch call. The batch
@@ -792,9 +750,7 @@ class TestMultiTurnQuality:
                 "answer": item["answer"],
             }
 
-        scored = await _score_sequentially(
-            turn_items, _score_turn, "TurnAnswerRelevancy"
-        )
+        scored = await _score_all(turn_items, _score_turn, "TurnAnswerRelevancy")
 
         if len(scored) < 3:
             pytest.skip(

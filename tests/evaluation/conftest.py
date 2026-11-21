@@ -109,14 +109,23 @@ class SanitizingChatModel(BaseChatModel):
 
 
 _FIXTURES_DIR = Path(__file__).parents[2] / "tests" / "fixtures"
-_MANIFEST_PATH = _FIXTURES_DIR / os.getenv("EVAL_MANIFEST_FILE", "eval_db_manifest.json")
-_SILVER_PATH = _FIXTURES_DIR / os.getenv("EVAL_DATASET_FILE", "eval_dataset_silver.json")
+_MANIFEST_PATH = _FIXTURES_DIR / os.getenv(
+    "EVAL_MANIFEST_FILE", "eval_db_manifest.json"
+)
+_SILVER_PATH = _FIXTURES_DIR / os.getenv(
+    "EVAL_DATASET_FILE", "eval_dataset_silver.json"
+)
 _MULTITURN_PATH = _FIXTURES_DIR / os.getenv(
     "EVAL_MT_DATASET_FILE", "eval_multiturn_dataset.json"
 )
+# Requests to the provider at the same time. Lower it if you hit rate limits.
+EVAL_CONCURRENCY = int(os.getenv("EVAL_CONCURRENCY", "6"))
+
 _EVAL_CACHE_DIR = Path(__file__).parents[2] / "tests" / "fixtures" / "eval_cache"
 _MT_CACHE_FILE = _EVAL_CACHE_DIR / os.getenv("EVAL_MT_CACHE_FILE", "mt_responses.json")
-_ST_CACHE_FILE = _EVAL_CACHE_DIR / os.getenv("EVAL_CACHE_FILE", "single_turn_responses.json")
+_ST_CACHE_FILE = _EVAL_CACHE_DIR / os.getenv(
+    "EVAL_CACHE_FILE", "single_turn_responses.json"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +697,7 @@ def eval_assistant(
         max_tokens=20000,
         timeout=180,
         max_retries=5,
+        **eval_settings.AI_SERVICE_CHAT_OPTIONS,
     )
 
     lf_client = eval_langfuse_client["client"] if eval_langfuse_client else None
@@ -967,12 +977,14 @@ async def replay_conversation(
         docs = await chat_session.get_active_context()
         contexts = _dedup_context_summaries(docs)
         answer = str(last_message.content)
+        state = await assistant.graph.aget_state(chat_session.graph_config)
 
         turns_data.append(
             {
                 "turn_number": turn.get("turn_number", 0),
                 "user_message": user_message,
                 "answer": answer,
+                "route": state.values["route_decision"],
                 "contexts": contexts,
                 "conversation_history": list(prior_turns),
                 "trace_id": trace_id,
@@ -1009,13 +1021,12 @@ def build_ragas_multiturn_sample(replayed: dict):
         ragas_messages.append(RagasHuman(content=turn["user_message"]))
         ragas_messages.append(RagasAI(content=turn["answer"]))
 
-    # Build reference from the last turn's reference_answer or conversation_goal
-    reference = replayed.get("conversation_goal", "")
     turns = replayed.get("turns", [])
-    if turns:
-        last_ref = turns[-1].get("reference_answer", "")
-        if last_ref:
-            reference = last_ref
+    last_answer = turns[-1].get("reference_answer", "") if turns else ""
+    reference = (
+        f"The user's goal: {replayed.get('conversation_goal', '')}\n"
+        f"Expected final answer: {last_answer}"
+    )
 
     return MultiTurnSample(
         user_input=ragas_messages,

@@ -1,6 +1,6 @@
 .PHONY: help setup dev test test-unit test-integration lint generate-samples \
 	reindex-all reindex-all-dry-run seed-e2e-db run-e2e seed-eval-db \
-	generate-eval-data generate-multiturn-data eval-prepare run-eval run-eval-csv \
+	generate-eval-data generate-multiturn-data check-eval-data run-eval run-eval-csv \
 	run-eval-cached run-eval-langfuse run-eval-adversarial measure-cost upload-eval-langfuse \
 	seed-own-eval-db generate-own-eval-data run-own-eval
 
@@ -50,7 +50,8 @@ generate-eval-data: ## Write single-turn questions with Ragas
 generate-multiturn-data: ## Write multi-turn conversations
 	uv run python scripts/generate_multiturn_dataset.py
 
-eval-prepare: seed-eval-db generate-eval-data generate-multiturn-data ## All three steps above
+check-eval-data: ## Check that the evaluation questions match the samples (free)
+	uv run python scripts/check_eval_datasets.py
 
 run-eval: ## Score answers against the evaluation datasets
 	uv run pytest -m evaluation -v --no-cov --log-cli-level=INFO

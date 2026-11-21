@@ -23,7 +23,11 @@ import logging
 
 import pytest
 
-from tests.evaluation.conftest import _dedup_context_summaries, aggregate_score
+from tests.evaluation.conftest import (
+    EVAL_CONCURRENCY,
+    _dedup_context_summaries,
+    aggregate_score,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,6 @@ _ANSWER_CORRECTNESS_THRESHOLD = 0.60
 _CRITICAL_FLOOR = 0.30
 
 # Concurrency limit for parallel RAG inference (Azure OpenAI rate-limit guard)
-_INFERENCE_CONCURRENCY = 3
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +87,7 @@ async def _collect_responses(
     pairs: list[dict],
     max_pairs: int = 30,
     eval_run_name: str | None = None,
-    concurrency: int = _INFERENCE_CONCURRENCY,
+    concurrency: int = EVAL_CONCURRENCY,
 ) -> tuple[list[str], list[str], list[list[str]], list[str], list[str | None]]:
     """
     Run the assistant against the eval dataset and collect responses concurrently.
@@ -422,7 +425,9 @@ class TestRagasQuality:
                 answer_correctness,
             ],
             embeddings=eval_ragas_embeddings,
-            run_config=RunConfig(max_workers=8, timeout=900, max_retries=3),
+            run_config=RunConfig(
+                max_workers=EVAL_CONCURRENCY, timeout=900, max_retries=3
+            ),
         )
 
     async def test_faithfulness_above_threshold(

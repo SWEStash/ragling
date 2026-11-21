@@ -22,6 +22,7 @@ Output:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import random
@@ -411,6 +412,14 @@ async def _plan_conversation(
             content = content.split("\n", 1)[1].rsplit("```", 1)[0].strip()
         plan_data = json.loads(content)
         plan = ConversationPlan(**plan_data)
+        # Models tend to answer with titles, so topics are not taken from them.
+        plan.primary_topic, plan.secondary_topic = primary_topic, secondary_topic
+        chosen = [t for t in (primary_topic, secondary_topic) if t]
+        keys = {t: t for t in chosen} | {corpus[t]["title"]: t for t in chosen}
+        for turn in plan.turns:
+            turn.expected_topics = [
+                keys[t] for t in turn.expected_topics if t in keys
+            ] or chosen
         return plan
     except (json.JSONDecodeError, Exception) as exc:
         logger.warning(
@@ -629,6 +638,7 @@ def _validate_conversation(
 # Main pipeline
 # ---------------------------------------------------------------------------
 
+_PARALLEL = 4
 _CONVERSATIONS_PER_PATTERN = 4
 _TOTAL_CONVERSATIONS = _CONVERSATIONS_PER_PATTERN * len(_PATTERN_CONFIGS)
 
@@ -637,82 +647,52 @@ async def _generate_all(
     chat_model, corpus, shared_terms
 ) -> list[GeneratedConversation]:
     """Run the full two-phase generation pipeline."""
-    conversations: list[GeneratedConversation] = []
-    conv_index = 0
+    limit = asyncio.Semaphore(_PARALLEL)
 
-    for pattern_config in _PATTERN_CONFIGS:
-        pattern_name = pattern_config["name"]
-        print(f"\n--- Pattern: {pattern_name} ---")
-
-        for i in range(_CONVERSATIONS_PER_PATTERN):
-            conv_index += 1
-            conv_id = f"mt-{conv_index:03d}"
-            print(f"  [{conv_id}] Planning arc...", end=" ", flush=True)
-
-            # Phase A: Plan the arc
+    async def generate(index: int, config: dict) -> GeneratedConversation | None:
+        async with limit:
+            conv_id = f"mt-{index:03d}"
+            label = f"[{conv_id}] {config['name']}"
             plan = await _plan_conversation(
-                chat_model, pattern_config, corpus, shared_terms, conv_index
+                chat_model, config, corpus, shared_terms, index
             )
             if plan is None:
-                print("FAILED (arc planning)")
-                continue
+                print(f"{label}: FAILED (plan)", flush=True)
+                return None
 
-            print(
-                f"{plan.num_turns} turns planned. Generating turns...",
-                end=" ",
-                flush=True,
-            )
-
-            # Phase B: Generate turns
-            generated_turns: list[GeneratedTurn] = []
-            all_turns_ok = True
-            conversation_goal = ""
-
+            turns: list[GeneratedTurn] = []
             for turn_plan in plan.turns:
-                turn = await _generate_turn(
-                    chat_model, plan, turn_plan, corpus, generated_turns
-                )
+                turn = await _generate_turn(chat_model, plan, turn_plan, corpus, turns)
                 if turn is None:
-                    print(f"FAILED (turn {turn_plan.turn_number})")
-                    all_turns_ok = False
-                    break
-                generated_turns.append(turn)
-                if turn.conversation_goal:
-                    conversation_goal = turn.conversation_goal
+                    print(f"{label}: FAILED (turn {turn_plan.turn_number})", flush=True)
+                    return None
+                turns.append(turn)
+            if not turns:
+                return None
 
-            if not all_turns_ok or not generated_turns:
-                continue
-
-            # Collect all reference topics
-            all_topics = set()
-            for t in generated_turns:
-                all_topics.update(t.reference_topics)
-
+            goals = [t.conversation_goal for t in turns if t.conversation_goal]
             conv = GeneratedConversation(
                 conversation_id=conv_id,
-                pattern_type=pattern_name,
+                pattern_type=config["name"],
                 primary_topic=plan.primary_topic,
                 secondary_topic=plan.secondary_topic,
-                conversation_goal=conversation_goal,
-                reference_topics=sorted(all_topics),
-                turns=generated_turns,
+                conversation_goal=goals[-1] if goals else "",
+                reference_topics=sorted({x for t in turns for x in t.reference_topics}),
+                turns=turns,
             )
+            for warning in _validate_conversation(conv, corpus):
+                logger.warning(warning)
+            print(f"{label}: OK ({len(turns)} turns)", flush=True)
+            return conv
 
-            # Phase C: Validation
-            warnings = _validate_conversation(conv, corpus)
-            if warnings:
-                for w in warnings:
-                    logger.warning(w)
-
-            conversations.append(conv)
-            print(f"OK ({len(generated_turns)} turns)")
-
-    return conversations
+    configs = [c for c in _PATTERN_CONFIGS for _ in range(_CONVERSATIONS_PER_PATTERN)]
+    results = await asyncio.gather(
+        *(generate(i, config) for i, config in enumerate(configs, 1))
+    )
+    return [conv for conv in results if conv]
 
 
 def main() -> None:
-    import asyncio
-
     from rag_api.config import Settings
     from rag_api.services.ai import create_chat_model
 

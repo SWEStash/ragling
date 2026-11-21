@@ -1,7 +1,7 @@
 """Measure what indexing and answering cost with your models.
 
-Run after `make seed-eval-db`. Asks one question and one follow-up per sample topic, plus
-two greetings, and reports tokens by step. Give your provider's prices, in dollars per
+Run after `make seed-eval-db`. Holds a short conversation per sample topic, plus two
+greetings, and reports tokens by step. Give your provider's prices, in dollars per
 million tokens, to get money too:
 
     uv run python scripts/measure_cost.py --general 0.15 0.60 --embedding 0.02
@@ -13,6 +13,7 @@ import json
 import statistics
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ from scripts.usage import record_usage  # noqa: E402
 
 QUESTIONS = REPO_ROOT / "tests" / "samples" / "questions.json"
 MANIFEST = REPO_ROOT / "tests" / "fixtures" / "eval_db_manifest.json"
-FOLLOW_UP = {"en": "Can you say that more simply?", "es": "¿Puedes decirlo más simple?"}
+REWORD = {"en": "Can you say that more simply?", "es": "¿Puedes decirlo más simple?"}
 SPANISH = {"gradient_descent", "transfer_learning"}
 
 
@@ -66,13 +67,14 @@ async def _ask_all(assistant) -> dict[str, tuple[list, list[dict], list[str]]]:
             (time.perf_counter() - started, usage, state.values["route_decision"])
         )
 
-    results = {"New question": [], "Follow-up": [], "Greeting": []}
+    results = {"New question": [], "Rewording": [], "Next question": [], "Greeting": []}
     topics = json.loads(QUESTIONS.read_text(encoding="utf-8"))["per_topic_questions"]
     for topic in topics:
         session = ChatSession(assistant=assistant)
         lang = "es" if topic["topic"] in SPANISH else "en"
         await ask(session, topic["rag_questions"][0]["question"], "New question")
-        await ask(session, FOLLOW_UP[lang], "Follow-up")
+        await ask(session, REWORD[lang], "Rewording")
+        await ask(session, topic["rag_questions"][1]["question"], "Next question")
     for greeting in ("Hello!", "Muchas gracias"):
         await ask(ChatSession(assistant=assistant), greeting, "Greeting")
     return results
@@ -135,7 +137,9 @@ async def main(args) -> None:
     )
     for kind, answers in (await _ask_all(assistant)).items():
         seconds = statistics.median(a[0] for a in answers)
-        routes = ", ".join(sorted({a[2] for a in answers}))
+        routes = ", ".join(
+            f"{n} {r}" for r, n in Counter(a[2] for a in answers).most_common()
+        )
         report.append(
             _show(
                 kind,

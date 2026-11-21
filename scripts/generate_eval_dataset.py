@@ -97,7 +97,11 @@ def main(target: str, language: str, testset_size: int) -> None:
         from ragas.testset.graph import KnowledgeGraph, Node, NodeType
         from ragas.testset.persona import generate_personas_from_kg
         from ragas.testset.synthesizers import default_query_distribution
-        from ragas.testset.transforms import apply_transforms, default_transforms
+        from ragas.testset.transforms import (
+            HeadlineSplitter,
+            apply_transforms,
+            default_transforms,
+        )
 
         from rag_api.services.ai import (
             chat_model_eval,
@@ -153,6 +157,15 @@ def main(target: str, language: str, testset_size: int) -> None:
         documents=docs, llm=ragas_llm, embedding_model=ragas_embeddings
     )
 
+    # Ragas stops when its model finds no headings in a document.
+    def _ensure_headlines(node) -> bool:
+        node.properties.setdefault("headlines", [])
+        return True
+
+    for transform in transforms:
+        if isinstance(transform, HeadlineSplitter):
+            transform.filter_nodes = _ensure_headlines
+
     query_distribution = default_query_distribution(ragas_llm, kg)
 
     async def _adapt_prompts() -> None:
@@ -162,9 +175,7 @@ def main(target: str, language: str, testset_size: int) -> None:
                 tr.set_prompts(**adapted)
         for synthesizer, _ in query_distribution:
             if hasattr(synthesizer, "adapt_prompts"):
-                adapted = await synthesizer.adapt_prompts(
-                    language, llm=ragas_llm
-                )
+                adapted = await synthesizer.adapt_prompts(language, llm=ragas_llm)
                 synthesizer.set_prompts(**adapted)
 
     print(f"Adapting transform + synthesizer prompts to '{language}'...")
