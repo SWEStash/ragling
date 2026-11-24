@@ -225,9 +225,7 @@ class TestSanitizeMessages:
                 }
             ],
         )
-        tool_resp = ToolMessage(
-            content="Kernel...", tool_call_id="call_X", id="tm-x"
-        )
+        tool_resp = ToolMessage(content="Kernel...", tool_call_id="call_X", id="tm-x")
         ai_final = AIMessage(content="Hay kernel.", id="ai-final-3")
         msgs = [human, ai_tc, tool_resp, ai_final]
         assert self.sanitize(msgs) == msgs
@@ -857,7 +855,6 @@ class TestStreamChunks:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-
 class TestModelConfiguration:
     """Verify each chat tier reaches the provider layer with the right parameters."""
 
@@ -1012,7 +1009,9 @@ class TestChatSessionConfig:
         assistant.callback_handler = handler
         session = ChatSession(assistant=assistant, thread_id="abcdef1234-rest")
 
-        assert session.graph_config["metadata"]["langfuse_trace_name"] == "chat:abcdef12"
+        assert (
+            session.graph_config["metadata"]["langfuse_trace_name"] == "chat:abcdef12"
+        )
 
     def test_graph_config_with_callback_and_user_id_includes_langfuse_user_id(self):
         """When user_id is provided, metadata should include langfuse_user_id."""
@@ -1027,7 +1026,9 @@ class TestChatSessionConfig:
 
         assert session.graph_config["metadata"]["langfuse_user_id"] == "user-42"
         assert session.graph_config["metadata"]["langfuse_session_id"] == "cb-thread"
-        assert session.graph_config["metadata"]["langfuse_trace_name"] == "chat:cb-threa"
+        assert (
+            session.graph_config["metadata"]["langfuse_trace_name"] == "chat:cb-threa"
+        )
 
     def test_auto_generated_thread_id(self):
         from rag_api.services.chat import ChatSession

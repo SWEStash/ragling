@@ -174,7 +174,6 @@ def _setup_blocked_path(mock_router_model, detected_language="es"):
     return router_output
 
 
-
 class TestRouteQueryNode:
     """Test the route_query node behaviour."""
 
@@ -820,15 +819,11 @@ class TestDetectedLanguage:
             return_value=router_output
         )
         mock_chat_model.ainvoke = AsyncMock(
-            return_value=AIMessage(
-                content="Here are the documents.", id=f"msg-{uuid4()}"
-            )
+            return_value=AIMessage(content="Here are the documents.", id=f"msg-{uuid4()}")
         )
         config = {"configurable": {"thread_id": "lang-retrieve-en-1"}}
 
-        result = await rag_assistant.invoke(
-            "What decision trees exist?", config=config
-        )
+        result = await rag_assistant.invoke("What decision trees exist?", config=config)
 
         assert result.get("detected_language") == "en"
 
@@ -1188,9 +1183,7 @@ class TestStreamAnswer:
 
         assert await self._collect(session) == [("ok", "m")]
 
-    async def test_fallback_recovers_answer_when_nothing_streamed(
-        self, rag_assistant
-    ):
+    async def test_fallback_recovers_answer_when_nothing_streamed(self, rag_assistant):
         session = self._session(
             rag_assistant, [], last_message=AIMessage(content="recuperado", id="m-1")
         )
@@ -1685,9 +1678,7 @@ class TestPromptLabelResolution:
     def test_network_errors_do_not_silently_downgrade_the_prompt(self):
         """Only a genuinely missing label widens the search. Catching more would
         let a blip change which prompt is served."""
-        assistant, calls = self._assistant(
-            "development", error=ConnectionError("down")
-        )
+        assistant, calls = self._assistant("development", error=ConnectionError("down"))
 
         with pytest.raises(ConnectionError):
             assistant._get_prompt("rag-router")
@@ -1706,7 +1697,6 @@ class TestPromptLabelResolution:
 
         assert captured["ttl"] == _PROMPT_CACHE_TTL
         assert _PROMPT_CACHE_TTL > 0
-
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ from rag_api.services.bm25 import PositiveBM25
 
 pytestmark = pytest.mark.unit
 
+
 @pytest.mark.parametrize("matches", [1, 2, 3, 50])
 def test_every_match_scores_above_zero(matches):
     corpus = [["learn", "rate", f"w{i}"] for i in range(matches)]

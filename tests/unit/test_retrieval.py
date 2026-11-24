@@ -75,9 +75,7 @@ class TestRAGAssistantRetrieve:
 
     async def test_invoke_returns_messages(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-1"}}
-        result = await rag_assistant.invoke(
-            "What neural networks are there?", config=config
-        )
+        result = await rag_assistant.invoke("What neural networks are there?", config=config)
         assert "messages" in result
         assert len(result["messages"]) > 0
 
@@ -1277,7 +1275,10 @@ class TestDenseAvailabilityFilter:
         )
         factory = _availability_session_factory([("content", "doc-1")])
         a = _make_assistant(
-            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            mock_vector_store,
+            mock_chat_model,
+            mock_router_model,
+            factory,
             retrieval_k=4,
         )
 
@@ -1298,7 +1299,10 @@ class TestDenseAvailabilityFilter:
         )
         factory = _availability_session_factory([("content", "doc-0")])
         a = _make_assistant(
-            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            mock_vector_store,
+            mock_chat_model,
+            mock_router_model,
+            factory,
             retrieval_k=5,
         )
 
@@ -1318,7 +1322,10 @@ class TestDenseAvailabilityFilter:
         )
         factory = _availability_session_factory([])
         a = _make_assistant(
-            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            mock_vector_store,
+            mock_chat_model,
+            mock_router_model,
+            factory,
             retrieval_k=3,
         )
 
@@ -1339,7 +1346,10 @@ class TestDenseAvailabilityFilter:
             [("content", "doc-0"), ("content", "doc-1")]
         )
         a = _make_assistant(
-            mock_vector_store, mock_chat_model, mock_router_model, factory,
+            mock_vector_store,
+            mock_chat_model,
+            mock_router_model,
+            factory,
             retrieval_k=3,
         )
 
@@ -1442,7 +1452,9 @@ class TestContextPruning:
         prompt_text = "\n".join(
             str(m.content) for m in router_llm.ainvoke.call_args.args[0]
         )
-        assert "doc-keep" in prompt_text, "sanity: available docs still reach the router"
+        assert "doc-keep" in prompt_text, (
+            "sanity: available docs still reach the router"
+        )
         assert "doc-old" not in prompt_text
 
     async def test_prune_context_node_drops_hidden_docs(
@@ -1470,9 +1482,7 @@ class TestContextPruning:
             mock_vector_store, mock_chat_model, mock_router_model, factory
         )
 
-        out = await a.graph.nodes["prune_context"].bound.ainvoke(
-            {"active_context": []}
-        )
+        out = await a.graph.nodes["prune_context"].bound.ainvoke({"active_context": []})
 
         assert out == {}
         factory.session.execute.assert_not_called()

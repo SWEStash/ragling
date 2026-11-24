@@ -54,13 +54,13 @@ uv run python tests/samples/_verify.py
 ## Module contract
 
 ```python
-TOPIC: str                      # slug, equal to the module name
+TOPIC: str  # slug, equal to the module name
 TITLE: str
-METADATA: dict                  # authors (list), tags (list), published_at (ISO date)
+METADATA: dict  # authors (list), tags (list), published_at (ISO date)
 BM25_ANCHOR_PHRASES: list[str]  # 5 phrases, verbatim in MEDIUM
-SMALL: str                      # about 500 words
-MEDIUM: str                     # about 1000 words
-LARGE: str                      # about 2000 words
+SMALL: str  # about 500 words
+MEDIUM: str  # about 1000 words
+LARGE: str  # about 2000 words
 ```
 
 The sizes are nested: `MEDIUM` extends `SMALL`, and `LARGE` extends `MEDIUM`. Index only

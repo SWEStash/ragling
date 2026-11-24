@@ -19,9 +19,9 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any
 
 import pytest
 from langchain_core.callbacks import (
@@ -63,9 +63,9 @@ class SanitizingChatModel(BaseChatModel):
 
     def _generate(
         self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[CallbackManagerForLLMRun] = None,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
         return self._clean(
@@ -74,9 +74,9 @@ class SanitizingChatModel(BaseChatModel):
 
     async def _agenerate(
         self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[AsyncCallbackManagerForLLMRun] = None,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
         return self._clean(
@@ -185,7 +185,7 @@ def save_response_cache(cache_file: Path, data: dict) -> None:
     _EVAL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     try:
         payload = {
-            "cached_at": datetime.now(timezone.utc).isoformat(),
+            "cached_at": datetime.now(UTC).isoformat(),
             **data,
         }
         cache_file.write_text(
@@ -226,7 +226,7 @@ def _eval_db_url() -> str:
 @pytest.fixture(scope="session")
 def eval_run_name():
     """Generate a timestamped run name for this evaluation session."""
-    return f"eval-run-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+    return f"eval-run-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}"
 
 
 # ---------------------------------------------------------------------------
@@ -582,7 +582,7 @@ def _patch_ragas_executor_logging():
     def _verbose_wrap(self, callable, counter):
         import typing as t
 
-        async def wrapped(*args, **kwargs) -> t.Tuple[int, t.Any]:
+        async def wrapped(*args, **kwargs) -> tuple[int, t.Any]:
             try:
                 result = await callable(*args, **kwargs)
                 return counter, result

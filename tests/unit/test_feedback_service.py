@@ -342,7 +342,12 @@ class TestUpsertFeedback:
             comment="old comment",
             feedback_scope="message",
         )
-        body = _make_feedback_input(score=1, comment="updated", trace_id="new-trace", feedback_scope="conversation")
+        body = _make_feedback_input(
+            score=1,
+            comment="updated",
+            trace_id="new-trace",
+            feedback_scope="conversation",
+        )
         mock_session = self._make_session(existing_feedback=existing)
 
         with patch("rag_api.services.feedback.select"):
@@ -370,7 +375,13 @@ class TestUpsertFeedback:
         from rag_api.models.db import Feedback
         from rag_api.services.feedback import upsert_feedback
 
-        existing = Feedback(message_id="msg-1", thread_id="t", score=0, comment=None, feedback_scope="message")
+        existing = Feedback(
+            message_id="msg-1",
+            thread_id="t",
+            score=0,
+            comment=None,
+            feedback_scope="message",
+        )
         body = _make_feedback_input()
         mock_session = self._make_session(existing_feedback=existing)
 

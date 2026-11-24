@@ -107,7 +107,9 @@ def test_pending_partial_index_predicate_is_unchanged():
     queue would appear to stall with no error anywhere.
     """
     index = next(
-        i for i in IndexingQueue.__table__.indexes if i.name == "ix_indexing_queue_pending"
+        i
+        for i in IndexingQueue.__table__.indexes
+        if i.name == "ix_indexing_queue_pending"
     )
     ddl = str(CreateIndex(index).compile(dialect=postgresql.dialect()))
     assert "WHERE status = 'pending'" in ddl

@@ -1,7 +1,7 @@
 """Content API: submit, describe, hide and remove what the assistant can answer from."""
 
 from datetime import date
-from typing import Annotated, Optional
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import (
@@ -61,15 +61,15 @@ async def get_document(
 async def submit_document(
     files: Annotated[list[UploadFile], File(max_length=MAX_FILES)] = [],
     urls: Annotated[list[HttpUrlStr], Form(max_length=MAX_URLS)] = [],
-    text: Annotated[Optional[str], Form()] = None,
-    external_id: Annotated[Optional[str], Form(min_length=1, max_length=255)] = None,
-    title: Annotated[Optional[str], Form()] = None,
-    description: Annotated[Optional[str], Form()] = None,
+    text: Annotated[str | None, Form()] = None,
+    external_id: Annotated[str | None, Form(min_length=1, max_length=255)] = None,
+    title: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form()] = None,
     authors: Annotated[list[str], Form()] = [],
     tags: Annotated[list[str], Form()] = [],
-    published_at: Annotated[Optional[date], Form()] = None,
-    language: Annotated[Optional[str], Form()] = None,
-    public_url: Annotated[Optional[str], Form()] = None,
+    published_at: Annotated[date | None, Form()] = None,
+    language: Annotated[str | None, Form()] = None,
+    public_url: Annotated[str | None, Form()] = None,
     available: Annotated[bool, Form()] = True,
     svc: DocumentService = Depends(get_document_service),
 ):
@@ -118,9 +118,9 @@ async def submit_document(
 
 @router.get("", response_model=list[DocumentOut])
 async def list_documents(
-    external_id: Optional[str] = None,
+    external_id: str | None = None,
     document_status: Annotated[
-        Optional[DocumentSourceStatus], Query(alias="status")
+        DocumentSourceStatus | None, Query(alias="status")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,

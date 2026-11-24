@@ -1,6 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Optional
+from uuid import UUID as PyUUID
 from uuid import uuid4
 
 from sqlalchemy import (
@@ -73,7 +74,7 @@ class User(Base):
 
     __tablename__ = "users"
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
     external_id: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
@@ -104,19 +105,19 @@ class Conversation(Base):
         Index("ix_conversations_user_id_last_message_at", "user_id", "last_message_at"),
     )
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
-    user_id: Mapped[Optional[uuid4]] = mapped_column(
+    user_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
     )
-    title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    last_message_at: Mapped[Optional[datetime]] = mapped_column(
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_message_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -151,16 +152,16 @@ class EmbeddingModel(Base):
         ),
     )
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
     provider: Mapped[str] = mapped_column(String(50), nullable=False)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
     # Azure-specific deployment name; null for OpenAI / Cohere
-    deployment_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    deployment_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     dimensions: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    deprecated_at: Mapped[Optional[datetime]] = mapped_column(
+    deprecated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -211,23 +212,21 @@ class DocumentSource(Base):
         ),
     )
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
     # Name of the pgvector collection table (langchain_postgres v2 uses one table per collection)
-    pgvector_table_name: Mapped[Optional[str]] = mapped_column(
-        String(255), nullable=True
-    )
-    embedding_model_id: Mapped[Optional[uuid4]] = mapped_column(
+    pgvector_table_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    embedding_model_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("embedding_models.id"),
         nullable=True,
     )
     source_type: Mapped[str] = mapped_column(String(50), nullable=False)
     source_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Language declared by the client; None means detect it while indexing
-    language: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    language: Mapped[str | None] = mapped_column(String(10), nullable=True)
     # Values: DocumentSourceStatus
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default=DocumentSourceStatus.PENDING.value
@@ -238,10 +237,10 @@ class DocumentSource(Base):
         Boolean, nullable=False, server_default=text("true")
     )
     # SHA-256 of raw source content — change detection
-    content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    char_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    chunk_count: Mapped[Optional[int]] = mapped_column(SmallInteger, nullable=True)
-    last_indexed_at: Mapped[Optional[datetime]] = mapped_column(
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    char_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chunk_count: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    last_indexed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     # What to index: [{"kind": "file"|"text", "name", "path"} | {"kind": "url", "url"}].
@@ -249,12 +248,12 @@ class DocumentSource(Base):
     inputs: Mapped[list[dict]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
-    metadata_: Mapped[Optional[dict]] = mapped_column("metadata", JSONB, nullable=True)
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
     # Weighted FTS vector built from title + authors + tags + date at index
     # time (with unaccent applied). OR-joined into BM25 Stage 1 so author/tag/year
     # queries surface chunks whose document metadata matches even when the chunk
     # body does not contain the query terms.
-    metadata_tsv: Mapped[Optional[Any]] = mapped_column(TSVECTOR, nullable=True)
+    metadata_tsv: Mapped[Any | None] = mapped_column(TSVECTOR, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -298,14 +297,14 @@ class DocumentChunk(Base):
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    document_source_id: Mapped[uuid4] = mapped_column(
+    document_source_id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("document_sources.id", ondelete="CASCADE"),
         nullable=False,
     )
     chunk_index: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     # Token count for LLM context-window budgeting at retrieval time
-    token_count: Mapped[Optional[int]] = mapped_column(SmallInteger, nullable=True)
+    token_count: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # Pre-computed from chunk text using document_sources.language
     content_tsv: Mapped[Any] = mapped_column(TSVECTOR, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -342,10 +341,10 @@ class IndexingQueue(Base):
         ),
     )
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
-    document_source_id: Mapped[Optional[uuid4]] = mapped_column(
+    document_source_id: Mapped[PyUUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("document_sources.id"),
         nullable=True,
@@ -362,15 +361,15 @@ class IndexingQueue(Base):
     )
     attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
     max_attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=3)
-    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Supports delayed/retry scheduling (now() + backoff interval)
     scheduled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    started_at: Mapped[Optional[datetime]] = mapped_column(
+    started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    completed_at: Mapped[Optional[datetime]] = mapped_column(
+    completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -412,15 +411,15 @@ class Feedback(Base):
         ),
     )
 
-    id: Mapped[uuid4] = mapped_column(
+    id: Mapped[PyUUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid4
     )
     message_id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     thread_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    trace_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    trace_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     score: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 0=down, 1=up
-    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    ext_score_id: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ext_score_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     feedback_scope: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default="message"
     )

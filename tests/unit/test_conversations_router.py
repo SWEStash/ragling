@@ -8,7 +8,7 @@ Covers:
 """
 
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -63,7 +63,7 @@ class TestDbConvToObject:
     def test_created_at_from_timestamp(self):
         from rag_api.routers.conversations import _db_conv_to_object
 
-        ts = datetime(2024, 6, 15, 12, 0, 0, tzinfo=timezone.utc)
+        ts = datetime(2024, 6, 15, 12, 0, 0, tzinfo=UTC)
         conv = _make_conversation(created_at=ts)
         obj = _db_conv_to_object(conv)
         assert obj.created_at == int(ts.timestamp())

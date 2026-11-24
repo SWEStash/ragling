@@ -153,5 +153,6 @@ _INCIDENT_LIST = """## First checks during an incident
 MARKDOWN_SMALL = "\n\n".join([f"# {TITLE}", SMALL, _STAGE_TABLE]) + "\n"
 MARKDOWN_MEDIUM = "\n\n".join([f"# {TITLE}", MEDIUM, _STAGE_TABLE, _DRIFT_TABLE]) + "\n"
 MARKDOWN_LARGE = (
-    "\n\n".join([f"# {TITLE}", LARGE, _STAGE_TABLE, _DRIFT_TABLE, _INCIDENT_LIST]) + "\n"
+    "\n\n".join([f"# {TITLE}", LARGE, _STAGE_TABLE, _DRIFT_TABLE, _INCIDENT_LIST])
+    + "\n"
 )

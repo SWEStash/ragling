@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +40,7 @@ _PAGE_SIZE = 50
 
 def _format_report(traces: list[dict]) -> str:
     lines = []
-    lines.append(f"# Low-Scoring Trace Review — {datetime.now(timezone.utc).date()}\n")
+    lines.append(f"# Low-Scoring Trace Review — {datetime.now(UTC).date()}\n")
     lines.append(f"Total traces with negative feedback: {len(traces)}\n")
     for i, t in enumerate(traces, 1):
         lines.append(f"---\n## Trace {i}: `{t['id']}`\n")
@@ -174,7 +174,7 @@ def main(days: int, promote: bool) -> None:
         host=str(settings.LANGFUSE_HOST),
     )
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
     print(
         f"Fetching '{_FEEDBACK_SCORE_NAME}' scores with value 0 "
         f"since {cutoff.date()} ({days} days)..."
@@ -194,7 +194,9 @@ def main(days: int, promote: bool) -> None:
     report = _format_report(low_traces)
     print(report)
 
-    report_path = REPO_ROOT / "reports" / f"low_scoring_traces_{datetime.now(timezone.utc).date()}.md"
+    report_path = (
+        REPO_ROOT / "reports" / f"low_scoring_traces_{datetime.now(UTC).date()}.md"
+    )
     report_path.parent.mkdir(exist_ok=True)
     report_path.write_text(report, encoding="utf-8")
     print(f"Report saved → {report_path}")
@@ -203,7 +205,10 @@ def main(days: int, promote: bool) -> None:
         return
 
     print(f"\nFound {len(low_traces)} trace(s). Promote to '{_DATASET_NAME}'?")
-    print("Enter comma-separated trace numbers to promote (e.g. 1,3,5) or 'all' or 'none': ", end="")
+    print(
+        "Enter comma-separated trace numbers to promote (e.g. 1,3,5) or 'all' or 'none': ",
+        end="",
+    )
     try:
         answer = input().strip().lower()
     except (EOFError, KeyboardInterrupt):
@@ -235,7 +240,10 @@ def main(days: int, promote: bool) -> None:
                 dataset_name=_DATASET_NAME,
                 input={"question": t["input"]},
                 expected_output={"answer": ""},  # to be filled manually after review
-                metadata={"promoted_from_trace": t["id"], "feedback_comment": t["feedback_comment"]},
+                metadata={
+                    "promoted_from_trace": t["id"],
+                    "feedback_comment": t["feedback_comment"],
+                },
             )
             promoted += 1
         except Exception as exc:
@@ -243,12 +251,18 @@ def main(days: int, promote: bool) -> None:
 
     client.flush()
     print(f"Promoted {promoted} trace(s) to '{_DATASET_NAME}' dataset.")
-    print("Remember to fill in expected_output.answer for the promoted items in the Langfuse UI.")
+    print(
+        "Remember to fill in expected_output.answer for the promoted items in the Langfuse UI."
+    )
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Review low-scoring production traces.")
-    parser.add_argument("--days", type=int, default=7, help="Look back N days (default: 7)")
+    parser = argparse.ArgumentParser(
+        description="Review low-scoring production traces."
+    )
+    parser.add_argument(
+        "--days", type=int, default=7, help="Look back N days (default: 7)"
+    )
     parser.add_argument(
         "--no-promote",
         action="store_true",

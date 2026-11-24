@@ -281,9 +281,7 @@ async def memory_http_client(
     store = InMemoryStore()
 
     with (
-        patch(
-            "rag_api.providers.build_embeddings", return_value=mock_embedding_model
-        ),
+        patch("rag_api.providers.build_embeddings", return_value=mock_embedding_model),
         patch("rag_api.providers.build_chat_model", return_value=mock_chat_model),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),

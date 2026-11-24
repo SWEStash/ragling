@@ -120,14 +120,10 @@ def _setup_sequenced_responses(
 
     for turn in turns:
         if turn["type"] == "casual":
-            router_responses.append(
-                _make_router_output(RouteDecision.CASUAL)
-            )
+            router_responses.append(_make_router_output(RouteDecision.CASUAL))
             casual_responses.append(_make_direct_response(turn["content"]))
         elif turn["type"] == "sufficient":
-            router_responses.append(
-                _make_router_output(RouteDecision.SUFFICIENT)
-            )
+            router_responses.append(_make_router_output(RouteDecision.SUFFICIENT))
             generate_responses.append(_make_direct_response(turn["content"]))
         elif turn["type"] == "retrieval":
             router_responses.append(

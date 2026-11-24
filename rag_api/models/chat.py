@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Annotated, Generic, Literal, Optional, TypeVar, Union
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import AnyUrl, BaseModel, Field, field_validator
 
@@ -48,17 +48,15 @@ class TextInputItem(BaseModel):
 
 
 class CreateResponseRequest(BaseModel):
-    input: Union[str, list[TextInputItem]]
-    conversation_id: Optional[str] = Field(default=None, max_length=64)
-    previous_response_id: Optional[str] = Field(default=None, max_length=64)
+    input: str | list[TextInputItem]
+    conversation_id: str | None = Field(default=None, max_length=64)
+    previous_response_id: str | None = Field(default=None, max_length=64)
     store: bool = True  # reserved; no-op for now
-    instructions: Optional[str] = Field(default=None, max_length=4000)
+    instructions: str | None = Field(default=None, max_length=4000)
 
     @field_validator("input")
     @classmethod
-    def _validate_input(
-        cls, v: Union[str, list[TextInputItem]]
-    ) -> Union[str, list[TextInputItem]]:
+    def _validate_input(cls, v: str | list[TextInputItem]) -> str | list[TextInputItem]:
         if isinstance(v, str):
             if len(v) > MAX_USER_INPUT_CHARS:
                 raise ValueError(
@@ -101,9 +99,9 @@ class ResponseObject(BaseModel):
     output: list[AssistantOutputItem]
     output_text: str  # convenience shortcut
     conversation_id: str  # thread_id
-    title: Optional[str] = None
+    title: str | None = None
     sources: list[AnyUrl]
-    trace_id: Optional[str] = None
+    trace_id: str | None = None
 
 
 # --- Conversation objects ---
@@ -113,10 +111,10 @@ class ConversationObject(BaseModel):
     object: Literal["conversation"] = "conversation"
     id: str
     created_at: int  # Unix timestamp
-    title: Optional[str] = None
+    title: str | None = None
     status: Literal["active", "archived"] = "active"
     is_archived: bool = False
-    metadata: Optional[dict] = None
+    metadata: dict | None = None
 
     model_config = {"from_attributes": True}
 
@@ -144,7 +142,7 @@ class AssistantConversationItem(BaseModel):
 
 
 ConversationItem = Annotated[
-    Union[UserConversationItem, AssistantConversationItem],
+    UserConversationItem | AssistantConversationItem,
     Field(discriminator="role"),
 ]
 
@@ -153,17 +151,17 @@ ConversationItem = Annotated[
 
 
 class ConversationUpdateRequest(BaseModel):
-    title: Optional[str] = Field(default=None, max_length=200)
-    is_archived: Optional[bool] = None
-    metadata: Optional[dict] = None
+    title: str | None = Field(default=None, max_length=200)
+    is_archived: bool | None = None
+    metadata: dict | None = None
 
 
 class ConversationUpdateResponse(BaseModel):
     object: Literal["conversation"] = "conversation"
     id: str
-    title: Optional[str] = None
+    title: str | None = None
     is_archived: bool
-    metadata: Optional[dict] = None
+    metadata: dict | None = None
 
 
 # --- Generic list wrapper ---
@@ -174,8 +172,8 @@ T = TypeVar("T")
 class ListResponse(BaseModel, Generic[T]):
     object: Literal["list"] = "list"
     data: list[T]
-    first_id: Optional[str] = None
-    last_id: Optional[str] = None
+    first_id: str | None = None
+    last_id: str | None = None
     has_more: bool = False
 
 

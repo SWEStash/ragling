@@ -312,8 +312,6 @@ class TestCORSHardening:
         assert s.cors_origins == ["http://localhost:3000"]
 
 
-
-
 class TestGetSettingsCache:
     def test_get_settings_returns_same_instance(self):
         from rag_api.config import get_settings

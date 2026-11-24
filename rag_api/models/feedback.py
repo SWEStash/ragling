@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field, field_validator
 class FeedbackInput(BaseModel):
     message_id: str = Field(..., max_length=255)
     thread_id: str = Field(..., max_length=255)
-    trace_id: Optional[str] = Field(default=None, max_length=255)
+    trace_id: str | None = Field(default=None, max_length=255)
     score: int  # 0 = thumbs down, 1 = thumbs up
-    comment: Optional[str] = Field(default=None, max_length=2000)
+    comment: str | None = Field(default=None, max_length=2000)
     feedback_scope: Literal["message", "conversation"] = "message"
 
     @field_validator("score")
@@ -30,7 +30,7 @@ class FeedbackResponse(BaseModel):
     message_id: str
     thread_id: str
     score: int
-    comment: Optional[str]
+    comment: str | None
     feedback_scope: str
     created_at: datetime
 

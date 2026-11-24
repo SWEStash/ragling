@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -256,7 +256,7 @@ _e2e_session_start: datetime | None = None
 def _e2e_cleanup_db(e2e_sync_engine):
     """Delete conversation and feedback rows created during the e2e session."""
     global _e2e_session_start
-    _e2e_session_start = datetime.now(timezone.utc)
+    _e2e_session_start = datetime.now(UTC)
     yield
     with e2e_sync_engine.connect() as conn:
         # Delete feedback first (references thread_id from conversations)

@@ -17,9 +17,8 @@ import shutil
 import socket
 import tempfile
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote, urlparse
 from uuid import UUID
 
@@ -87,7 +86,7 @@ async def seed_active_embedding_model(
             name,
         )
         active.is_active = False
-        active.deprecated_at = datetime.now(timezone.utc)
+        active.deprecated_at = datetime.now(UTC)
         await db.flush()  # the partial unique index allows one active row
 
     result = await db.execute(
@@ -749,14 +748,14 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
 class IndexingService:
     def __init__(
         self,
-        db: Optional[AsyncSession],
+        db: AsyncSession | None,
         vector_store: PGVectorStore,
         settings: Settings,
     ) -> None:
         self.db = db
         self.vector_store = vector_store
         self.settings = settings
-        self._active_embedding_model: Optional[EmbeddingModel] = None
+        self._active_embedding_model: EmbeddingModel | None = None
         self._splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
             encoding_name="cl100k_base",
             chunk_size=settings.INDEXING_CHUNK_SIZE,
@@ -797,20 +796,20 @@ class IndexingService:
         job.operation = operation
         job.attempts = 0
         job.error_message = None
-        job.scheduled_at = datetime.now(timezone.utc)
+        job.scheduled_at = datetime.now(UTC)
         await self.db.commit()
         await self.db.refresh(job)
         logger.info("Queued %s for %s/%s", operation, job.source_type, job.source_id)
         return job
 
-    async def claim_next_job(self) -> Optional[IndexingQueue]:
+    async def claim_next_job(self) -> IndexingQueue | None:
         """Atomically claim the next job, or return None when there is none.
 
         Besides due pending jobs this picks up jobs whose worker died: still
         "processing" past INDEXING_JOB_LEASE_MINUTES. A document that already has
         a running job is skipped until that one ends.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         lease_start = now - timedelta(minutes=self.settings.INDEXING_JOB_LEASE_MINUTES)
         running = aliased(IndexingQueue)
         document_is_busy = exists().where(
@@ -877,7 +876,7 @@ class IndexingService:
                 raise ValueError(f"Unknown indexing operation {job.operation!r}")
 
             job.status = IndexingJobStatus.COMPLETED
-            job.completed_at = datetime.now(timezone.utc)
+            job.completed_at = datetime.now(UTC)
             job.error_message = None
             logger.info(
                 "Job %s completed (%s %s/%s)",
@@ -906,7 +905,7 @@ class IndexingService:
             else:
                 # Exponential backoff: 5, 25, 125 minutes
                 job.status = IndexingJobStatus.PENDING
-                job.scheduled_at = datetime.now(timezone.utc) + timedelta(
+                job.scheduled_at = datetime.now(UTC) + timedelta(
                     minutes=5**job.attempts
                 )
         finally:
@@ -959,7 +958,7 @@ class IndexingService:
 
     async def _summarize(
         self, docs: list[Document], title: str
-    ) -> tuple[dict[str, str], str, Optional[str]]:
+    ) -> tuple[dict[str, str], str, str | None]:
         """Summarize each source, then the whole document.
 
         Returns (summary by source_url, overall summary, detected language).
@@ -1006,9 +1005,7 @@ class IndexingService:
             by_source = {next(iter(joined)): overall.summary}
         return by_source, overall.summary, overall.language
 
-    def _content_language(
-        self, declared: Optional[str], detected: Optional[str]
-    ) -> str:
+    def _content_language(self, declared: str | None, detected: str | None) -> str:
         """What the client declared wins, then detection, then the default."""
         for candidate in (declared, detected):
             code = (candidate or "").lower()[:2]
@@ -1070,7 +1067,7 @@ class IndexingService:
             )
         ):
             logger.info("Document %s is unchanged, nothing to index", job.source_id)
-            doc_source.last_indexed_at = datetime.now(timezone.utc)
+            doc_source.last_indexed_at = datetime.now(UTC)
             return
 
         # 3. Summaries and language
@@ -1112,7 +1109,7 @@ class IndexingService:
             doc_source.char_count = len(combined_text)
             doc_source.chunk_count = len(chunks)
             doc_source.status = DocumentSourceStatus.INDEXED
-            doc_source.last_indexed_at = datetime.now(timezone.utc)
+            doc_source.last_indexed_at = datetime.now(UTC)
             doc_source.pgvector_table_name = self.vector_store.get_table_name()
             doc_source.embedding_model_id = active_model.id if active_model else None
             # The client may have edited the metadata meanwhile; only add to it.
@@ -1208,7 +1205,7 @@ class IndexingService:
 
     async def _insert_document_chunks(
         self,
-        source_id: Optional[UUID],
+        source_id: UUID | None,
         chunks_data: list[tuple[str, str]],
         language: str,
     ) -> None:
@@ -1239,7 +1236,7 @@ class IndexingService:
 
         await self.db.execute(insert(DocumentChunk).values(rows))
 
-    async def _get_active_embedding_model(self) -> Optional[EmbeddingModel]:
+    async def _get_active_embedding_model(self) -> EmbeddingModel | None:
         if self._active_embedding_model is not None:
             return self._active_embedding_model
         result = await self.db.execute(

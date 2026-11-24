@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,9 +24,9 @@ class MemoryItemResponse(BaseModel):
 
     key: str
     content: str
-    category: Optional[str] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    category: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 class MemoryListResponse(BaseModel):

@@ -81,4 +81,6 @@ torchvision = { index = "pytorch-cpu" }
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E9", "F", "I"]
+select = ["E9", "F", "I", "UP"]
+# These rewrites change behaviour, so they are left to a person.
+ignore = ["UP042", "UP046", "UP047"]

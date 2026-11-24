@@ -1,6 +1,6 @@
 """Unit tests for the indexing queue endpoints: listing and retrying jobs."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -30,10 +30,10 @@ def _make_queue_item(**overrides):
         attempts=0,
         max_attempts=3,
         error_message=None,
-        scheduled_at=datetime.now(timezone.utc),
+        scheduled_at=datetime.now(UTC),
         started_at=None,
         completed_at=None,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     defaults.update(overrides)
     job = MagicMock(spec=IndexingQueue)

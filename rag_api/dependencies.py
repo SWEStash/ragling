@@ -1,9 +1,9 @@
 import asyncio
 import hashlib
 import logging
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
-from typing import AsyncGenerator, Generator
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -405,7 +405,7 @@ async def get_chat_session(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"You have no access to conversation {body.conversation_id}",
             )
-        conv.last_message_at = datetime.now(timezone.utc)
+        conv.last_message_at = datetime.now(UTC)
         await db.commit()
         return ChatSession(
             assistant=assistant,

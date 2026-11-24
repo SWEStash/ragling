@@ -1,6 +1,6 @@
 import json
 import time
-from typing import AsyncGenerator
+from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status

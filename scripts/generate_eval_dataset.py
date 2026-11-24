@@ -22,7 +22,7 @@ import argparse
 import asyncio
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -228,7 +228,7 @@ def main(target: str, language: str, testset_size: int) -> None:
         )
 
     output = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
         "corpus_manifest": {
             "seeded_at": manifest.get("seeded_at"),

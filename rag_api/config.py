@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar, Literal, Optional
+from typing import Any, ClassVar, Literal
 
 from pydantic import (
     AnyUrl,
@@ -90,12 +90,12 @@ class Settings(BaseSettings):
 
     # AI service config
     # Which of these are mandatory depends on the provider (see rag_api/providers).
-    AI_SERVICE_API_KEY: Optional[str] = Field(None)
-    AI_SERVICE_ENDPOINT: Optional[str] = Field(None)
+    AI_SERVICE_API_KEY: str | None = Field(None)
+    AI_SERVICE_ENDPOINT: str | None = Field(None)
     # Only for azure_openai.
-    AI_SERVICE_API_VERSION: Optional[str] = Field(None)
+    AI_SERVICE_API_VERSION: str | None = Field(None)
     # Only for bedrock.
-    AI_SERVICE_REGION: Optional[str] = Field(None)
+    AI_SERVICE_REGION: str | None = Field(None)
     # AI Chat Completion config
     # openai (also any compatible endpoint), azure_openai, anthropic, google,
     # bedrock, mistral, ollama, or a provider registered by another package.
@@ -103,14 +103,14 @@ class Settings(BaseSettings):
     # General-tier chat model (RAG generation, tool calling). Required.
     AI_SERVICE_CHAT_DEPLOYMENT_NAME: str
     # Optional mid-tier model. Falls back to general.
-    AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    AI_SERVICE_CHAT_MINI_DEPLOYMENT_NAME: str | None = Field(None)
     # Optional cheapest tier — used for simple tasks (titles, summaries).
     # Falls back to mini → general.
-    AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME: str | None = Field(None)
     # Optional model for evaluation (Ragas metrics + dataset generation).
     # Falls back to mini → general. Lets teams run eval on a different tier
     # than prod without touching eval code.
-    AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME: Optional[str] = Field(None)
+    AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME: str | None = Field(None)
     # Extra arguments for the provider's chat client, as JSON. For example, models
     # that reason before answering are slower and cost more unless told otherwise:
     # {"reasoning_effort": "low"}
@@ -119,24 +119,24 @@ class Settings(BaseSettings):
     AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME: str
     # Embeddings may come from a different provider than chat. Unset values
     # inherit the chat ones only when both use the same provider.
-    AI_SERVICE_EMBEDDING_PROVIDER: Optional[str] = Field(None)
-    AI_SERVICE_EMBEDDING_API_KEY: Optional[str] = Field(None)
-    AI_SERVICE_EMBEDDING_ENDPOINT: Optional[str] = Field(None)
-    AI_SERVICE_EMBEDDING_API_VERSION: Optional[str] = Field(None)
-    AI_SERVICE_EMBEDDING_REGION: Optional[str] = Field(None)
+    AI_SERVICE_EMBEDDING_PROVIDER: str | None = Field(None)
+    AI_SERVICE_EMBEDDING_API_KEY: str | None = Field(None)
+    AI_SERVICE_EMBEDDING_ENDPOINT: str | None = Field(None)
+    AI_SERVICE_EMBEDDING_API_VERSION: str | None = Field(None)
+    AI_SERVICE_EMBEDDING_REGION: str | None = Field(None)
     # Langfuse config (all optional — NullBackend is used when unset)
-    LANGFUSE_PUBLIC_KEY: Optional[str] = Field(None)
-    LANGFUSE_SECRET_KEY: Optional[str] = Field(None)
-    LANGFUSE_HOST: Optional[str] = Field(None)
+    LANGFUSE_PUBLIC_KEY: str | None = Field(None)
+    LANGFUSE_SECRET_KEY: str | None = Field(None)
+    LANGFUSE_HOST: str | None = Field(None)
     # Optional override for the Langfuse environment tag. When unset, falls
     # back to ENV ("production" / "development"). Used to separate dev / prod /
     # e2e / eval traffic in the Langfuse UI.
-    LANGFUSE_TRACING_ENVIRONMENT: Optional[str] = Field(None)
+    LANGFUSE_TRACING_ENVIRONMENT: str | None = Field(None)
 
     # Public site where documents can be read (e.g. "https://example.org/library").
     # When set, a document without its own public_url is cited as
     # <PUBLIC_CONTENT_BASE_URL>/<external_id>.
-    PUBLIC_CONTENT_BASE_URL: Optional[str] = Field(None)
+    PUBLIC_CONTENT_BASE_URL: str | None = Field(None)
 
     # API PORT
     API_PORT: int = Field(8000)
@@ -171,7 +171,7 @@ class Settings(BaseSettings):
     RAG_DENSE_OVERFETCH: int = Field(3)
     # Max documents kept in the active context pool across conversation turns.
     # LRU by turn, tie-break by RRF score. When None, defaults to 2 * RAG_FINAL_K.
-    RAG_ACTIVE_CONTEXT_MAX: Optional[int] = Field(None)
+    RAG_ACTIVE_CONTEXT_MAX: int | None = Field(None)
 
     # Conversation / memory
     # Max recent messages sent to the LLM per turn. 0 = unlimited.
@@ -207,7 +207,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = Field("INFO")
 
     # Auth
-    OVERRIDE_AUTH_DISABLED: Optional[bool] = Field(default=None)
+    OVERRIDE_AUTH_DISABLED: bool | None = Field(default=None)
 
     @computed_field
     @property
@@ -232,12 +232,12 @@ class Settings(BaseSettings):
         return value
 
     # Comma-separated static API keys for machine-to-machine access
-    M2M_API_KEYS: Optional[str] = Field(None)
+    M2M_API_KEYS: str | None = Field(None)
 
     # Shared secret for HS256 user JWTs, minted by your frontend or gateway
-    ASSISTANT_JWT_SECRET: Optional[str] = Field(None)
+    ASSISTANT_JWT_SECRET: str | None = Field(None)
     # Service key for Trusted service (X-Service-Key header)
-    TRUSTED_SERVICE_KEY: Optional[str] = Field(None)
+    TRUSTED_SERVICE_KEY: str | None = Field(None)
 
     # Rate limiting (LLM generation and M2M endpoints only)
     # Set RATE_LIMIT_ENABLED=False to disable globally (e.g. in integration tests).
@@ -270,7 +270,7 @@ class Settings(BaseSettings):
 
         errors: list[str] = []
 
-        def _check(name: str, value: Optional[str], required: bool) -> None:
+        def _check(name: str, value: str | None, required: bool) -> None:
             if value is None or value == "":
                 if required:
                     errors.append(f"{name} must be set in production")
@@ -363,6 +363,6 @@ class Settings(BaseSettings):
         extra = "ignore"
 
 
-@lru_cache()
+@lru_cache
 def get_settings():
     return Settings()  # type: ignore[call-arg]

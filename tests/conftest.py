@@ -186,7 +186,9 @@ def langgraph_state(sample_human_message, sample_ai_message, sample_documents):
     """A representative LangGraph RAGAssistant.State snapshot."""
     return {
         "messages": [sample_human_message, sample_ai_message],
-        "sources_index": {sample_ai_message.id: [doc.metadata for doc in sample_documents]},
+        "sources_index": {
+            sample_ai_message.id: [doc.metadata for doc in sample_documents]
+        },
     }
 
 
@@ -482,12 +484,8 @@ async def async_client(
         return mock_user
 
     with (
-        patch(
-            "rag_api.providers.build_embeddings", return_value=mock_embedding_model
-        ),
-        patch(
-            "rag_api.providers.build_chat_model", return_value=mock_chat_model
-        ),
+        patch("rag_api.providers.build_embeddings", return_value=mock_embedding_model),
+        patch("rag_api.providers.build_chat_model", return_value=mock_chat_model),
         patch("rag_api.database.create_engine", return_value=MagicMock()),
         patch("rag_api.database.create_async_engine", return_value=MagicMock()),
         patch("rag_api.database.async_sessionmaker", return_value=MagicMock()),

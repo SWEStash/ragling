@@ -27,7 +27,7 @@ import json
 import logging
 import random
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -737,7 +737,7 @@ def main() -> None:
         patterns_count[c.pattern_type] = patterns_count.get(c.pattern_type, 0) + 1
 
     output = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "model": settings.AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME,
         "generator_version": "1.0",
         "conversations": [c.model_dump() for c in conversations],

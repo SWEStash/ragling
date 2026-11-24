@@ -10,7 +10,7 @@ Tests cover:
 - require_api_key: dependency raises 401/500 or passes; AUTH_DISABLED bypass
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
@@ -41,7 +41,7 @@ class TestValidateInternalJWT:
     def test_valid_token_returns_payload(self):
         from rag_api.services.auth import validate_internal_jwt
 
-        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        exp = datetime.now(UTC) + timedelta(hours=1)
         token = self._make_token({"sub": "42", "email": "u@x.com", "exp": exp})
         result = validate_internal_jwt(token, self._make_settings())
 
@@ -51,7 +51,7 @@ class TestValidateInternalJWT:
     def test_expired_token_raises_401(self):
         from rag_api.services.auth import validate_internal_jwt
 
-        exp = datetime.now(timezone.utc) - timedelta(seconds=1)
+        exp = datetime.now(UTC) - timedelta(seconds=1)
         token = self._make_token({"sub": "42", "exp": exp})
 
         with pytest.raises(HTTPException) as exc_info:
@@ -63,8 +63,10 @@ class TestValidateInternalJWT:
     def test_tampered_signature_raises_401(self):
         from rag_api.services.auth import validate_internal_jwt
 
-        exp = datetime.now(timezone.utc) + timedelta(hours=1)
-        token = self._make_token({"sub": "42", "exp": exp}, secret="other-secret-key-with-enough-len-32b")
+        exp = datetime.now(UTC) + timedelta(hours=1)
+        token = self._make_token(
+            {"sub": "42", "exp": exp}, secret="other-secret-key-with-enough-len-32b"
+        )
 
         with pytest.raises(HTTPException) as exc_info:
             validate_internal_jwt(token, self._make_settings())
@@ -75,7 +77,7 @@ class TestValidateInternalJWT:
     def test_missing_sub_claim_raises_401(self):
         from rag_api.services.auth import validate_internal_jwt
 
-        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        exp = datetime.now(UTC) + timedelta(hours=1)
         # sub is missing
         token = self._make_token({"email": "u@x.com", "exp": exp})
 
@@ -99,7 +101,7 @@ class TestValidateInternalJWT:
         from rag_api.services.auth import validate_internal_jwt
 
         settings = self._make_settings(secret=None)
-        exp = datetime.now(timezone.utc) + timedelta(hours=1)
+        exp = datetime.now(UTC) + timedelta(hours=1)
         token = self._make_token({"sub": "42", "exp": exp})
 
         with pytest.raises(HTTPException) as exc_info:
@@ -279,17 +281,13 @@ class TestGetCurrentUser:
         existing_user = MagicMock(spec=User)
         existing_user.external_id = "42"
 
-        request = self._make_request(
-            service_key="my-service-key", user_id="42"
-        )
+        request = self._make_request(service_key="my-service-key", user_id="42")
         db = self._make_db(existing_user=existing_user)
         settings = self._make_settings(service_service_key="my-service-key")
 
         result = await get_current_user(request=request, db=db, settings=settings)
 
         assert result.external_id == "42"
-
-
 
     async def test_service_key_user_id_too_long_raises_400(self):
         from rag_api.dependencies import get_current_user
@@ -298,7 +296,9 @@ class TestGetCurrentUser:
         settings = self._make_settings(service_service_key="my-service-key")
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_current_user(request=request, db=self._make_db(), settings=settings)
+            await get_current_user(
+                request=request, db=self._make_db(), settings=settings
+            )
 
         assert exc_info.value.status_code == 400
 
@@ -353,8 +353,6 @@ class TestGetCurrentUser:
         assert exc_info.value.status_code == 500
 
     # --- X-User-Id range validation ---
-
-
 
     async def test_service_key_user_id_minimum_valid_passes(self):
         from rag_api.dependencies import get_current_user
@@ -499,5 +497,3 @@ class TestRequireApiKey:
         settings = self._make_settings(m2m_api_keys=" my-key , other-key ")
 
         await require_api_key(request=request, settings=settings)  # no exception
-
-

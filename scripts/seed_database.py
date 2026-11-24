@@ -18,7 +18,7 @@ import asyncio
 import importlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -150,7 +150,7 @@ async def _main(target: str, files: list[Path], clean: bool, jobs: int) -> None:
     manifest = {
         "collection": collection,
         "embedding_model": settings.AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME,
-        "seeded_at": datetime.now(timezone.utc).isoformat(),
+        "seeded_at": datetime.now(UTC).isoformat(),
         "sources": sources,
         "usage": usage.as_rows(),
     }

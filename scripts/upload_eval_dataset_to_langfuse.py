@@ -41,7 +41,9 @@ def main() -> None:
         or secret_key == "test-secret-key"
     ):
         print("ERROR: Real Langfuse credentials required.")
-        print("       Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST in .env")
+        print(
+            "       Set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST in .env"
+        )
         sys.exit(1)
 
     if not _SILVER_PATH.exists():
@@ -70,7 +72,9 @@ def main() -> None:
     # Create or fetch the dataset
     try:
         dataset = client.get_dataset(_DATASET_NAME)
-        print(f"Dataset '{_DATASET_NAME}' found ({len(dataset.items)} existing item(s))")
+        print(
+            f"Dataset '{_DATASET_NAME}' found ({len(dataset.items)} existing item(s))"
+        )
     except Exception:
         client.create_dataset(
             name=_DATASET_NAME,

@@ -5,8 +5,9 @@ are never used in a path.
 """
 
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
-from typing import BinaryIO, Iterable
+from typing import BinaryIO
 from uuid import UUID, uuid4
 
 _COPY_BUFFER = 1024 * 1024

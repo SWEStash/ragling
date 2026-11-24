@@ -108,7 +108,9 @@ def mock_limiter():
 
 class TestCheckLlmRateLimit:
     @pytest.mark.asyncio
-    async def test_calls_check_with_user_id(self, mock_user, mock_limiter, fake_settings):
+    async def test_calls_check_with_user_id(
+        self, mock_user, mock_limiter, fake_settings
+    ):
         from rag_api.dependencies import check_llm_rate_limit
 
         settings = fake_settings(RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=None)
@@ -120,7 +122,9 @@ class TestCheckLlmRateLimit:
         mock_limiter.check.assert_called_once_with("llm", str(mock_user.id))
 
     @pytest.mark.asyncio
-    async def test_skips_when_auth_disabled(self, mock_user, mock_limiter, fake_settings):
+    async def test_skips_when_auth_disabled(
+        self, mock_user, mock_limiter, fake_settings
+    ):
         from rag_api.dependencies import check_llm_rate_limit
 
         settings = fake_settings(RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=True)
@@ -132,7 +136,9 @@ class TestCheckLlmRateLimit:
         mock_limiter.check.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_skips_when_rate_limit_disabled(self, mock_user, mock_limiter, fake_settings):
+    async def test_skips_when_rate_limit_disabled(
+        self, mock_user, mock_limiter, fake_settings
+    ):
         from rag_api.dependencies import check_llm_rate_limit
 
         settings = fake_settings(RATE_LIMIT_ENABLED=False, OVERRIDE_AUTH_DISABLED=None)

@@ -2,7 +2,6 @@
 
 import io
 from pathlib import Path
-from typing import Optional
 from uuid import UUID, uuid4
 
 from fastapi import UploadFile
@@ -83,10 +82,10 @@ class DocumentService:
         self,
         *,
         metadata: DocumentMetadata,
-        external_id: Optional[str] = None,
+        external_id: str | None = None,
         files: list[UploadFile] = (),
         urls: list[str] = (),
-        text: Optional[str] = None,
+        text: str | None = None,
         available: bool = True,
     ) -> tuple[DocumentSource, IndexingQueue]:
         """Create a document, or replace the one with the same external_id."""
@@ -158,7 +157,7 @@ class DocumentService:
 
     async def patch(
         self, doc: DocumentSource, changes: DocumentPatch
-    ) -> tuple[DocumentSource, Optional[IndexingQueue]]:
+    ) -> tuple[DocumentSource, IndexingQueue | None]:
         """Apply the fields present. Only metadata changes need a re-index."""
         fields = changes.model_dump(mode="json", exclude_unset=True)
         if fields.pop("available", None) is not None:
@@ -185,7 +184,7 @@ class DocumentService:
         doc.available = False
         return await self.indexing.enqueue_document(doc, IndexingOperation.DELETE)
 
-    async def get(self, document_id: UUID) -> Optional[DocumentSource]:
+    async def get(self, document_id: UUID) -> DocumentSource | None:
         doc = await self.db.get(DocumentSource, document_id)
         if (
             doc is None
@@ -198,8 +197,8 @@ class DocumentService:
     async def list_documents(
         self,
         *,
-        external_id: Optional[str] = None,
-        status: Optional[str] = None,
+        external_id: str | None = None,
+        status: str | None = None,
         limit: int,
         offset: int,
     ) -> list[DocumentSource]:
@@ -229,7 +228,7 @@ class DocumentService:
         )
         return [str(i) for i in result.scalars().all()]
 
-    async def _find(self, external_id: str) -> Optional[DocumentSource]:
+    async def _find(self, external_id: str) -> DocumentSource | None:
         result = await self.db.execute(
             select(DocumentSource)
             .where(

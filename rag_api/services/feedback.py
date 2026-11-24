@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Optional, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from sqlalchemy import select
@@ -57,9 +57,9 @@ class ObservabilityBackend(Protocol):
         self,
         trace_id: str,
         score: int,
-        comment: Optional[str],
+        comment: str | None,
         idempotency_key: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Post a score and return the external score ID, or None on failure."""
         ...
 
@@ -79,9 +79,9 @@ class LangfuseBackend:
         self,
         trace_id: str,
         score: int,
-        comment: Optional[str],
+        comment: str | None,
         idempotency_key: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         self._lf.create_score(
             trace_id=trace_id,
             name="user-feedback",
@@ -98,9 +98,9 @@ class NullBackend:
         self,
         trace_id: str,
         score: int,
-        comment: Optional[str],
+        comment: str | None,
         idempotency_key: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         logger.debug(
             "NullBackend: observability not configured, score not posted (trace_id=%s)",
             trace_id,
@@ -127,7 +127,7 @@ async def post_observability_score(
     feedback_id: UUID,
     trace_id: str,
     score: int,
-    comment: Optional[str],
+    comment: str | None,
 ) -> None:
     settings = get_settings()
     try:

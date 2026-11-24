@@ -1,6 +1,6 @@
 """Check the content modules, questions.json and the generated files.
 
-    uv run python tests/samples/_verify.py
+uv run python tests/samples/_verify.py
 """
 
 from __future__ import annotations
@@ -187,9 +187,7 @@ def main() -> int:
     }
     corpus = {t: _all_text(m) for t, m in modules.items()}
 
-    results = {
-        t: check_module(t, m) + check_files(t, m) for t, m in modules.items()
-    }
+    results = {t: check_module(t, m) + check_files(t, m) for t, m in modules.items()}
     results["shared terms"] = check_shared_terms(corpus, modules)
     results["questions.json"] = check_questions(modules)
 

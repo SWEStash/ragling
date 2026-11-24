@@ -7,7 +7,7 @@ itself is tested against a real database in tests/integration/test_documents_api
 """
 
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -85,14 +85,8 @@ def _make_job(
     job.id = uuid4()
     job.document_source_id = None
     job.error_message = None
-    job.scheduled_at = datetime.now(timezone.utc)
+    job.scheduled_at = datetime.now(UTC)
     return job
-
-
-
-
-
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -443,7 +437,6 @@ class TestValidateUrl:
 class TestFileSizeLimits:
     """Tests for download size enforcement in loaders."""
 
-
     @pytest.mark.asyncio
     async def test_load_plain_text_rejects_oversized_download(self):
         from rag_api.services.indexing import _load_plain_text
@@ -473,10 +466,11 @@ class TestFileSizeLimits:
             async def __aexit__(self, *a):
                 pass
 
-        with patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()):
+        with patch(
+            "rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()
+        ):
             with pytest.raises(RuntimeError, match="exceeds size limit"):
                 await _load_plain_text("http://example.com/big.txt", settings)
-
 
     @pytest.mark.asyncio
     async def test_oversized_download_is_rejected_and_removed(self, tmp_path):
@@ -487,21 +481,36 @@ class TestFileSizeLimits:
         work_dir.mkdir()
 
         class FakeResponse:
-            def raise_for_status(self): pass
+            def raise_for_status(self):
+                pass
+
             async def aiter_bytes(self, chunk_size=65536):
                 yield b"x" * (1024 * 1024)
                 yield b"x"
-            async def __aenter__(self): return self
-            async def __aexit__(self, *a): pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
 
         class FakeClient:
-            def stream(self, method, url, **kw): return FakeResponse()
-            async def __aenter__(self): return self
-            async def __aexit__(self, *a): pass
+            def stream(self, method, url, **kw):
+                return FakeResponse()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
 
         with (
-            patch("rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()),
-            patch("rag_api.services.indexing.tempfile.mkdtemp", return_value=str(work_dir)),
+            patch(
+                "rag_api.services.indexing.httpx.AsyncClient", return_value=FakeClient()
+            ),
+            patch(
+                "rag_api.services.indexing.tempfile.mkdtemp", return_value=str(work_dir)
+            ),
         ):
             with pytest.raises(RuntimeError, match="exceeds size limit"):
                 await _download_to_temp(
@@ -514,12 +523,6 @@ class TestFileSizeLimits:
 # ═══════════════════════════════════════════════════════════════════════════
 # 13. Metadata header — _metadata_header, CHUNK_METADATA_PREFIX_RE, _handle_index
 # ═══════════════════════════════════════════════════════════════════════════
-
-
-
-
-
-
 
 
 class TestSafeExtract:

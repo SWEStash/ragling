@@ -1,5 +1,4 @@
 from functools import lru_cache
-from typing import Optional
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -120,7 +119,7 @@ def get_ragas_eval_embeddings():
 
 async def generate_summary(
     text: str,
-    title: Optional[str] = None,
+    title: str | None = None,
     max_length: int = 500,
     model: BaseChatModel = chat_model_nano,
 ) -> str:
@@ -145,7 +144,7 @@ async def generate_summary(
 
 async def generate_summary_with_language(
     text: str,
-    title: Optional[str] = None,
+    title: str | None = None,
     max_length: int = 500,
     model: BaseChatModel = chat_model_nano,
 ) -> SummaryWithLanguage:

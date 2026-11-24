@@ -6,7 +6,7 @@ Only the AI models and Docling are replaced.
 import asyncio
 import io
 import zipfile
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -92,7 +92,11 @@ class Harness:
 
 @pytest.fixture
 async def api(
-    pg_async_engine, create_custom_schema, indexing_vector_store, fake_settings, tmp_path
+    pg_async_engine,
+    create_custom_schema,
+    indexing_vector_store,
+    fake_settings,
+    tmp_path,
 ):
     from rag_api import dependencies as deps
     from rag_api.routers.documents import router
@@ -323,7 +327,9 @@ class TestPatchAndDelete:
         accepted = await api.submit(title="Keep", tags=["a"])
         await api.work()
         url = f"/documents/{accepted['document']['id']}"
-        doc = (await api.client.patch(url, json={"authors": ["New"]})).json()["document"]
+        doc = (await api.client.patch(url, json={"authors": ["New"]})).json()[
+            "document"
+        ]
         assert (doc["title"], doc["tags"], doc["authors"]) == ("Keep", ["a"], ["New"])
 
     async def test_delete_removes_everything(self, api):
@@ -369,11 +375,11 @@ class TestQueue:
             assert job.attempts == attempt
             if attempt < 3:
                 assert job.status == IndexingJobStatus.PENDING
-                wait = (job.scheduled_at - datetime.now(timezone.utc)).total_seconds()
+                wait = (job.scheduled_at - datetime.now(UTC)).total_seconds()
                 assert wait == pytest.approx(5**attempt * 60, abs=30)
                 async with api.factory() as session, session.begin():
                     row = await session.get(IndexingQueue, job.id)
-                    row.scheduled_at = datetime.now(timezone.utc)
+                    row.scheduled_at = datetime.now(UTC)
         assert job.status == IndexingJobStatus.FAILED
         assert "example.invalid" in job.error_message
         assert (await api.read(accepted["document"]["id"]))["status"] == "error"
@@ -391,7 +397,7 @@ class TestQueue:
             job = await session.get(IndexingQueue, accepted["job_id"])
             job.status = IndexingJobStatus.PROCESSING
             job.attempts = attempts
-            job.started_at = datetime.now(timezone.utc) - timedelta(days=1)
+            job.started_at = datetime.now(UTC) - timedelta(days=1)
         return accepted
 
     async def test_job_lost_to_a_crash_is_reclaimed(self, api):

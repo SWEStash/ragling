@@ -53,7 +53,11 @@ The router (`rag_api/routers/feedback.py:34-40`) only knows about
 `get_observability_backend()` (`feedback.py:109`) checks settings in order:
 
 ```python
-if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
+if (
+    settings.LANGFUSE_PUBLIC_KEY
+    and settings.LANGFUSE_SECRET_KEY
+    and settings.LANGFUSE_HOST
+):
     return LangfuseBackend(settings)
 return NullBackend()
 ```
@@ -141,7 +145,11 @@ Add an `elif` branch inside `get_observability_backend()` (`feedback.py:109`):
 
 ```python
 def get_observability_backend(settings: Settings) -> ObservabilityBackend:
-    if settings.LANGFUSE_PUBLIC_KEY and settings.LANGFUSE_SECRET_KEY and settings.LANGFUSE_HOST:
+    if (
+        settings.LANGFUSE_PUBLIC_KEY
+        and settings.LANGFUSE_SECRET_KEY
+        and settings.LANGFUSE_HOST
+    ):
         return LangfuseBackend(settings)
     elif settings.MLFLOW_TRACKING_URI and settings.MLFLOW_EXPERIMENT_NAME:
         return MLflowBackend(settings)
@@ -177,6 +185,7 @@ any backend fits. No Alembic migration is required.
 
 ```python
 from unittest.mock import AsyncMock, MagicMock, patch
+
 
 @pytest.mark.unit
 async def test_post_observability_score_mlflow(mock_settings):

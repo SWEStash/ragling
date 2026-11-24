@@ -11,7 +11,7 @@ All tests use the pg_async_session fixture which wraps each test in a
 SAVEPOINT that is rolled back on teardown — no manual cleanup needed.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -46,8 +46,6 @@ def _make_vector_store_mock():
     store.aadd_documents = AsyncMock(return_value=[str(uuid4())])
     store.adelete = AsyncMock()
     return store
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +155,7 @@ class TestConversationCRUD:
         db_session.add(conv)
         await db_session.flush()
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         conv.last_message_at = now
         await db_session.flush()
         await db_session.refresh(conv)
@@ -335,8 +333,6 @@ class TestGetChatSessionDependency:
 # ---------------------------------------------------------------------------
 # 3. TestIndexingQueueIntegration
 # ---------------------------------------------------------------------------
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +591,9 @@ class TestDocumentChunkFTS:
 
         source = await self._make_doc_source(db_session)
         chunk_id = f"fts-{uuid4().hex}"
-        await self._insert_chunk(db_session, chunk_id, source.id, 0, transfer_learning.SMALL)
+        await self._insert_chunk(
+            db_session, chunk_id, source.id, 0, transfer_learning.SMALL
+        )
 
         anchor = transfer_learning.BM25_ANCHOR_PHRASES[0]  # "congelamiento de capas"
         tsquery_term = " & ".join(anchor.split())

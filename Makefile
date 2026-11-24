@@ -15,6 +15,7 @@ dev: ## Run the API with auto-reload
 
 lint: ## Check style and common errors
 	uv run ruff check .
+	uv run ruff format --check .
 
 test-unit: ## Tests that need nothing running
 	uv run pytest -m unit --no-cov

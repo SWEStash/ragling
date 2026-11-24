@@ -141,22 +141,97 @@ def _notes(text: str) -> list[list[str]]:
 
 _TECHNIQUES = [
     ["Technique", "Input type", "Main benefit", "Main risk"],
-    ["Standardization", "Numeric", "Puts columns on a common scale", "Sensitive to extreme values"],
-    ["Min-max scaling", "Numeric", "Bounds values between 0 and 1", "One outlier compresses the rest"],
-    ["Log transform", "Skewed numeric", "Reduces long right tails", "Undefined for negative inputs"],
-    ["One-hot encoding", "Few categories", "Adds no artificial order", "Too many columns for large vocabularies"],
-    ["Sine and cosine pair", "Cyclical", "Keeps the end and start of a cycle close", "Two columns must be read together"],
-    ["Missing indicator", "Any", "Preserves the fact that data was absent", "Extra column per source field"],
-    ["Target encoding", "Many categories", "One compact numeric column", "Leaks the answer without out-of-fold values"],
-    ["Feature hashing", "Many categories", "Fixed width and no dictionary", "Collisions hide the original level"],
-    ["Gaussian kernel features", "Numeric", "Lets linear models fit curves", "Needs scaling and a choice of gamma"],
-    ["Quantile binning", "Numeric", "Simple nonlinear effects", "Artificial jumps at bin edges"],
+    [
+        "Standardization",
+        "Numeric",
+        "Puts columns on a common scale",
+        "Sensitive to extreme values",
+    ],
+    [
+        "Min-max scaling",
+        "Numeric",
+        "Bounds values between 0 and 1",
+        "One outlier compresses the rest",
+    ],
+    [
+        "Log transform",
+        "Skewed numeric",
+        "Reduces long right tails",
+        "Undefined for negative inputs",
+    ],
+    [
+        "One-hot encoding",
+        "Few categories",
+        "Adds no artificial order",
+        "Too many columns for large vocabularies",
+    ],
+    [
+        "Sine and cosine pair",
+        "Cyclical",
+        "Keeps the end and start of a cycle close",
+        "Two columns must be read together",
+    ],
+    [
+        "Missing indicator",
+        "Any",
+        "Preserves the fact that data was absent",
+        "Extra column per source field",
+    ],
+    [
+        "Target encoding",
+        "Many categories",
+        "One compact numeric column",
+        "Leaks the answer without out-of-fold values",
+    ],
+    [
+        "Feature hashing",
+        "Many categories",
+        "Fixed width and no dictionary",
+        "Collisions hide the original level",
+    ],
+    [
+        "Gaussian kernel features",
+        "Numeric",
+        "Lets linear models fit curves",
+        "Needs scaling and a choice of gamma",
+    ],
+    [
+        "Quantile binning",
+        "Numeric",
+        "Simple nonlinear effects",
+        "Artificial jumps at bin edges",
+    ],
     ["TF-IDF", "Text", "Downweights common words", "Ignores word order"],
-    ["Rolling aggregate", "Event history", "Summarizes recent behavior", "Window may include future events"],
-    ["Percentile clipping", "Numeric", "Limits the influence of extremes", "Erases rare but real signals"],
-    ["L1 selection", "Many columns", "Sets some coefficients to zero", "Unstable with correlated columns"],
-    ["Permutation importance", "Any fitted model", "Works with any algorithm", "Correlated columns share credit"],
-    ["Principal components", "Correlated numeric", "Fewer uncorrelated columns", "Components are hard to explain"],
+    [
+        "Rolling aggregate",
+        "Event history",
+        "Summarizes recent behavior",
+        "Window may include future events",
+    ],
+    [
+        "Percentile clipping",
+        "Numeric",
+        "Limits the influence of extremes",
+        "Erases rare but real signals",
+    ],
+    [
+        "L1 selection",
+        "Many columns",
+        "Sets some coefficients to zero",
+        "Unstable with correlated columns",
+    ],
+    [
+        "Permutation importance",
+        "Any fitted model",
+        "Works with any algorithm",
+        "Correlated columns share credit",
+    ],
+    [
+        "Principal components",
+        "Correlated numeric",
+        "Fewer uncorrelated columns",
+        "Components are hard to explain",
+    ],
 ]
 
 _EXAMPLES = [
@@ -170,16 +245,32 @@ _EXAMPLES = [
     ["TF-IDF", "ln(1000 / 10)", 4.605],
     ["Pairwise products", "10 columns", 45],
     ["Permutation importance", "accuracy 0.86 falls to 0.81", 0.05],
-    ["Principal components", "40 columns reduced to 6 components", "95 percent of variance"],
+    [
+        "Principal components",
+        "40 columns reduced to 6 components",
+        "95 percent of variance",
+    ],
 ]
 
 _CHECKS = [
     ["Check", "Question", "Action if it fails"],
     ["Availability", "Does the value exist at prediction time?", "Remove the feature"],
     ["Consistency", "Do batch and online paths agree?", "Share one implementation"],
-    ["Fit scope", "Were statistics learned on training rows only?", "Move the step inside the pipeline"],
-    ["Freshness", "Is the refresh schedule documented?", "Assign an owner and a schedule"],
-    ["Missing share", "Did missing values jump, for example from 2 to 30 percent?", "Alert and inspect the source"],
+    [
+        "Fit scope",
+        "Were statistics learned on training rows only?",
+        "Move the step inside the pipeline",
+    ],
+    [
+        "Freshness",
+        "Is the refresh schedule documented?",
+        "Assign an owner and a schedule",
+    ],
+    [
+        "Missing share",
+        "Did missing values jump, for example from 2 to 30 percent?",
+        "Alert and inspect the source",
+    ],
 ]
 
 # Sheet name -> rows (first row is the header), per size.

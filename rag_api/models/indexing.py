@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -11,17 +10,17 @@ from pydantic import BaseModel
 
 class IndexingQueueItem(BaseModel):
     id: UUID
-    document_source_id: Optional[UUID]
+    document_source_id: UUID | None
     source_type: str
     source_id: str
     operation: str
     status: str
     attempts: int
     max_attempts: int
-    error_message: Optional[str]
+    error_message: str | None
     scheduled_at: datetime
-    started_at: Optional[datetime]
-    completed_at: Optional[datetime]
+    started_at: datetime | None
+    completed_at: datetime | None
     created_at: datetime
 
     model_config = {"from_attributes": True}

@@ -84,7 +84,11 @@ def spy_handler():
 
 @pytest.fixture
 def traced_assistant(
-    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory, spy_handler
+    mock_vector_store,
+    mock_chat_model,
+    mock_router_model,
+    mock_db_session_factory,
+    spy_handler,
 ):
     """
     Real RAGAssistant wired with the spy callback handler.
@@ -220,7 +224,11 @@ class TestTraceMetadata:
         assert "langfuse_session_id" in cfg["metadata"]
 
     def test_no_handler_means_no_callbacks_key(
-        self, mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_chat_model,
+        mock_router_model,
+        mock_db_session_factory,
     ):
         """When callback_handler is None, graph_config has no callbacks or metadata."""
         from rag_api.services.chat import ChatSession, RAGAssistant
@@ -511,7 +519,12 @@ class TestErrorTraces:
         assert spy_handler.on_chain_error.called or spy_handler.on_llm_error.called
 
     async def test_vector_store_error_fires_error_callback(
-        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory, spy_handler
+        self,
+        mock_vector_store,
+        mock_router_model,
+        mock_chat_model,
+        mock_db_session_factory,
+        spy_handler,
     ):
         """When the vector store raises during retrieval, error callbacks fire."""
         from rag_api.services.chat import RAGAssistant
@@ -596,7 +609,11 @@ class TestLangfuseUnavailability:
     """Test behaviour when Langfuse is unreachable or disabled."""
 
     async def test_graph_works_without_callback_handler(
-        self, mock_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory
+        self,
+        mock_vector_store,
+        mock_router_model,
+        mock_chat_model,
+        mock_db_session_factory,
     ):
         """RAGAssistant should work fine with callback_handler=None."""
         from rag_api.services.chat import RAGAssistant
@@ -715,11 +732,17 @@ class TestRealCallbackHandlerDisabled:
         )
 
     async def test_disabled_handler_retrieval_path(
-        self, real_handler_assistant, mock_router_model, mock_chat_model, disabled_handler
+        self,
+        real_handler_assistant,
+        mock_router_model,
+        mock_chat_model,
+        disabled_handler,
     ):
         """Retrieval path with real disabled handler should complete."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, final_answer="Result with a real handler."
+            mock_router_model,
+            mock_chat_model,
+            final_answer="Result with a real handler.",
         )
         config = {
             "configurable": {"thread_id": "real-disabled-2"},

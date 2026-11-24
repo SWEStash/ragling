@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated, Optional
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import (
@@ -32,17 +32,17 @@ Label = Annotated[
 class DocumentMetadata(BaseModel):
     """Everything a client may say about a document. All of it is optional."""
 
-    title: Optional[str] = Field(None, max_length=500)
-    description: Optional[str] = Field(None, max_length=5000)
+    title: str | None = Field(None, max_length=500)
+    description: str | None = Field(None, max_length=5000)
     authors: list[Label] = Field(default_factory=list, max_length=50)
     tags: list[Label] = Field(default_factory=list, max_length=50)
-    published_at: Optional[date] = None
-    language: Optional[str] = Field(
+    published_at: date | None = None
+    language: str | None = Field(
         None,
         pattern=r"^[a-zA-Z]{2}(-[a-zA-Z0-9]{2,8})?$",
         description="ISO 639-1 code. Detected from the content when omitted.",
     )
-    public_url: Optional[HttpUrlStr] = Field(
+    public_url: HttpUrlStr | None = Field(
         None, description="Where readers can find it. Cited as the source in answers."
     )
 
@@ -50,18 +50,18 @@ class DocumentMetadata(BaseModel):
 class DocumentPatch(DocumentMetadata):
     """Only the fields present in the request change."""
 
-    authors: Optional[list[Label]] = Field(None, max_length=50)
-    tags: Optional[list[Label]] = Field(None, max_length=50)
-    available: Optional[bool] = Field(
+    authors: list[Label] | None = Field(None, max_length=50)
+    tags: list[Label] | None = Field(None, max_length=50)
+    available: bool | None = Field(
         None, description="False hides the document from answers without deleting it."
     )
 
 
 class DocumentInput(BaseModel):
     kind: str
-    name: Optional[str] = None
-    url: Optional[str] = None
-    size: Optional[int] = None
+    name: str | None = None
+    url: str | None = None
+    size: int | None = None
 
 
 class DocumentOut(BaseModel):
@@ -69,27 +69,27 @@ class DocumentOut(BaseModel):
     external_id: str
     status: str
     available: bool
-    title: Optional[str]
-    description: Optional[str] = None
+    title: str | None
+    description: str | None = None
     authors: list[str] = []
     tags: list[str] = []
-    published_at: Optional[date] = None
-    language: Optional[str] = Field(None, description="Declared, or detected.")
-    public_url: Optional[str] = None
-    summary: Optional[str] = None
+    published_at: date | None = None
+    language: str | None = Field(None, description="Declared, or detected.")
+    public_url: str | None = None
+    summary: str | None = None
     inputs: list[DocumentInput] = []
     failed_inputs: list[str] = Field(
         [], description="Inputs that could not be read in the last indexing run."
     )
-    chunk_count: Optional[int]
-    last_indexed_at: Optional[datetime]
+    chunk_count: int | None
+    last_indexed_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
 
 class DocumentAccepted(BaseModel):
     document: DocumentOut
-    job_id: Optional[UUID] = Field(
+    job_id: UUID | None = Field(
         None, description="Indexing job to follow. Null when nothing has to be indexed."
     )
 

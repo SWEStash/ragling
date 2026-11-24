@@ -38,7 +38,9 @@ class TestSseEvent:
         frame = _sse_event("response.done", data)
         # Extract the data line(s) and parse
         data_lines = [
-            line[len("data: "):] for line in frame.splitlines() if line.startswith("data: ")
+            line[len("data: ") :]
+            for line in frame.splitlines()
+            if line.startswith("data: ")
         ]
         parsed = json.loads("".join(data_lines))
         assert parsed == data

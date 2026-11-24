@@ -32,7 +32,9 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def integration_assistant(mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory):
+def integration_assistant(
+    mock_vector_store, mock_chat_model, mock_router_model, mock_db_session_factory
+):
     """Build a real RAGAssistant with real LangGraph graph, mock services."""
     from rag_api.services.chat import RAGAssistant
 
@@ -111,11 +113,17 @@ class TestFullGraphExecution:
     """End-to-end graph execution with real LangGraph, mock LLM."""
 
     async def test_retrieval_path_produces_complete_state(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """Full retrieval flow: route_query -> dense+sparse -> rank_filter -> generate -> END."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, final_answer="Networks include softmax."
+            mock_router_model,
+            mock_chat_model,
+            final_answer="Networks include softmax.",
         )
         config = {"configurable": {"thread_id": "full-ret-1"}}
 
@@ -152,7 +160,11 @@ class TestFullGraphExecution:
         assert sources_index == {}
 
     async def test_retrieval_path_message_sequence(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """Verify the message type sequence in retrieval path."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -167,10 +179,16 @@ class TestFullGraphExecution:
         assert not result["messages"][-1].tool_calls
 
     async def test_state_accessible_after_invoke(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """After invoke, get_last_message() and get_context() should work."""
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Final answer.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Final answer."
+        )
         config = {"configurable": {"thread_id": "full-state-1"}}
 
         await integration_assistant.invoke("query", config=config)
@@ -216,17 +234,22 @@ class TestQueryTypeRouting:
     """Test different query types route through correct graph paths."""
 
     async def test_factual_question_triggers_retrieval(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """A factual question configured for retrieval triggers vector store call."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, query="kernel", final_answer="A kernel is..."
+            mock_router_model,
+            mock_chat_model,
+            query="kernel",
+            final_answer="A kernel is...",
         )
         config = {"configurable": {"thread_id": "qtype-fact-1"}}
 
-        result = await integration_assistant.invoke(
-            "What is a kernel?", config=config
-        )
+        result = await integration_assistant.invoke("What is a kernel?", config=config)
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
         assert result["messages"][-1].content == "A kernel is..."
@@ -238,9 +261,7 @@ class TestQueryTypeRouting:
         _setup_casual_path(mock_router_model, "Hello! How can I help you?")
         config = {"configurable": {"thread_id": "qtype-greet-1"}}
 
-        await integration_assistant.invoke(
-            "Hello, good afternoon", config=config
-        )
+        await integration_assistant.invoke("Hello, good afternoon", config=config)
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
 
@@ -267,7 +288,9 @@ class TestQueryTypeRouting:
         mock_db_session_factory.return_value = mock_cm
 
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, final_answer="I have no information about that."
+            mock_router_model,
+            mock_chat_model,
+            final_answer="I have no information about that.",
         )
         config = {"configurable": {"thread_id": "qtype-oos-1"}}
 
@@ -282,11 +305,17 @@ class TestQueryTypeRouting:
         assert "I have no information" in last_msg.content
 
     async def test_sufficient_path_answered_without_retrieval(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """A question answerable from context uses the sufficient path (no retrieval)."""
         _setup_sufficient_path(
-            mock_router_model, mock_chat_model, "Sure, I can repeat the previous answer."
+            mock_router_model,
+            mock_chat_model,
+            "Sure, I can repeat the previous answer.",
         )
         config = {"configurable": {"thread_id": "qtype-clar-1"}}
 
@@ -308,7 +337,11 @@ class TestGraphRouting:
     """Verify the conditional routing logic in the compiled graph."""
 
     async def test_retrieve_decision_routes_to_retriever(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """RETRIEVE decision → dense+sparse retrieval runs."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -331,7 +364,11 @@ class TestGraphRouting:
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
 
     async def test_retriever_always_routes_to_generate(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """After rank_filter, generate is always called (unconditional edge)."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -377,7 +414,11 @@ class TestErrorHandling:
             await integration_assistant.invoke("Hello", config=config)
 
     async def test_vector_store_connection_error(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """ConnectionError from vector store propagates (not silently swallowed)."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -390,7 +431,11 @@ class TestErrorHandling:
             await integration_assistant.invoke("What networks are there?", config=config)
 
     async def test_llm_error_in_generate(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """RuntimeError from LLM in generate node propagates."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -401,7 +446,11 @@ class TestErrorHandling:
             await integration_assistant.invoke("query", config=config)
 
     async def test_timeout_error_in_vector_store(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """TimeoutError from vector store propagates."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -712,7 +761,11 @@ class TestTimingAssertions:
         assert elapsed < 2.0, f"Casual path took {elapsed:.2f}s, expected < 2s"
 
     async def test_retrieval_path_within_5_seconds(
-        self, integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """Retrieval path should complete in under 5 seconds."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -751,7 +804,9 @@ class TestChatSessionIntegration:
         self, integration_session, mock_router_model, mock_chat_model, mock_vector_store
     ):
         """ask() with retrieval returns (AIMessage, non-empty sources)."""
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Answer with sources.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Answer with sources."
+        )
         msg, sources, _ = await integration_session.ask("What networks are there?")
 
         assert isinstance(msg, AIMessage)
@@ -775,11 +830,11 @@ class TestChatSessionIntegration:
         """stream_chunks() should yield (chunk, metadata) tuples without errors."""
         from langchain_core.messages import AIMessage, AIMessageChunk
 
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Streaming answer.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Streaming answer."
+        )
         chunks = []
-        async for chunk, _meta in integration_session.stream_chunks(
-            "What networks are there?"
-        ):
+        async for chunk, _meta in integration_session.stream_chunks("What networks are there?"):
             chunks.append(chunk)
 
         assert len(chunks) >= 1
@@ -801,7 +856,12 @@ class TestChatSessionIntegration:
         assert retrieved_msg.content == "Stored answer."
 
     async def test_get_sources_after_retrieval(
-        self, integration_session, mock_router_model, mock_chat_model, mock_vector_store, sample_documents
+        self,
+        integration_session,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
+        sample_documents,
     ):
         """After retrieval, get_sources() returns deduplicated source URLs."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -832,7 +892,10 @@ class TestWithRealPgVector:
     ):
         """Full retrieval path completes with real PGVector, context has Documents."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, query="neural networks", final_answer="Real answer."
+            mock_router_model,
+            mock_chat_model,
+            query="neural networks",
+            final_answer="Real answer.",
         )
         config = {"configurable": {"thread_id": "pg-ret-1"}}
 
@@ -868,7 +931,11 @@ class TestWithRealPgVector:
         )
 
     async def test_high_threshold_filters_results(
-        self, seeded_vector_store, mock_router_model, mock_chat_model, mock_db_session_factory
+        self,
+        seeded_vector_store,
+        mock_router_model,
+        mock_chat_model,
+        mock_db_session_factory,
     ):
         """With score_threshold=0.99, few or no documents pass the filter."""
         from rag_api.services.chat import RAGAssistant
@@ -881,7 +948,9 @@ class TestWithRealPgVector:
             callback_handler=None,
             score_threshold=0.99,
         )
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="No context.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="No context."
+        )
         config = {"configurable": {"thread_id": "pg-thresh-1"}}
 
         await strict_assistant.invoke("query", config=config)
@@ -907,10 +976,16 @@ class TestHybridSearchIntegration:
     """
 
     async def test_hybrid_retrieval_path_produces_complete_state(
-        self, hybrid_integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        hybrid_integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """Full hybrid retrieval flow produces messages and context."""
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Hybrid result.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Hybrid result."
+        )
         config = {"configurable": {"thread_id": "hyb-full-1"}}
 
         result = await hybrid_integration_assistant.invoke(
@@ -972,7 +1047,9 @@ class TestHybridSearchIntegration:
         BM25 mock returns docs with chunk-id-N IDs which are distinct from vector
         store results, so the fused context should be larger than either alone.
         """
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="Answer.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Answer."
+        )
         config = {"configurable": {"thread_id": "hyb-size-1"}}
 
         await hybrid_integration_assistant.invoke("query", config=config)
@@ -1009,7 +1086,11 @@ class TestHybridSearchIntegration:
             assert doc.page_content in context_contents
 
     async def test_hybrid_retrieval_k_forwarded_to_vector_store(
-        self, hybrid_integration_assistant, mock_router_model, mock_chat_model, mock_vector_store
+        self,
+        hybrid_integration_assistant,
+        mock_router_model,
+        mock_chat_model,
+        mock_vector_store,
     ):
         """retrieval_k=10 should be forwarded as k= to the vector store."""
         _setup_retrieval_path(mock_router_model, mock_chat_model)
@@ -1129,6 +1210,4 @@ class TestDisabledContextPruning:
         await integration_assistant.invoke("Can you expand on that?", config=config)
 
         ctx_t2 = integration_assistant.graph.get_state(config).values["active_context"]
-        assert all(
-            cd.metadata.get("document_id") != hidden_doc_id for cd in ctx_t2
-        )
+        assert all(cd.metadata.get("document_id") != hidden_doc_id for cd in ctx_t2)

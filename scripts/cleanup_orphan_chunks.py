@@ -29,7 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-from typing import Sequence
+from collections.abc import Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -143,7 +143,10 @@ async def _cleanup_drift(session, table: str, limit: int | None, apply: bool) ->
         )
     ).all()
     ids = [r.id for r in rows]
-    logger.info("[drift] found %d vector row(s) whose chunk belongs to another collection", len(ids))
+    logger.info(
+        "[drift] found %d vector row(s) whose chunk belongs to another collection",
+        len(ids),
+    )
     if ids:
         logger.info(
             "[drift] sample (vec_id, source_id, chunk_collection): %s",

@@ -1,6 +1,5 @@
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -28,7 +27,7 @@ logger = logging.getLogger(__name__)
     dependencies=[Depends(check_m2m_rate_limit)],
 )
 async def list_queue(
-    status_filter: Optional[str] = None,
+    status_filter: str | None = None,
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_async_db),
@@ -72,7 +71,7 @@ async def retry_job(
     job.status = IndexingJobStatus.PENDING
     job.attempts = 0
     job.error_message = None
-    job.scheduled_at = datetime.now(timezone.utc)
+    job.scheduled_at = datetime.now(UTC)
     logger.info("Job %s reset to pending for retry (was '%s')", job_id, old_status)
     await db.commit()
     await db.refresh(job)

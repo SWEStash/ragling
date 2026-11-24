@@ -63,9 +63,7 @@ class TestFeedbackInputLengthBounds:
         from rag_api.models.feedback import FeedbackInput
 
         with pytest.raises(ValidationError):
-            FeedbackInput(
-                message_id="m1", thread_id="t1", score=1, comment="x" * 2001
-            )
+            FeedbackInput(message_id="m1", thread_id="t1", score=1, comment="x" * 2001)
 
     def test_boundary_comment_accepted(self):
         from rag_api.models.feedback import FeedbackInput
@@ -125,5 +123,3 @@ class TestMemoryItemLengthBounds:
 
         with pytest.raises(ValidationError):
             MemoryItem(key="x" * 101, content="hi")
-
-

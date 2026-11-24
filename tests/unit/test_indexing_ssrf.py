@@ -78,9 +78,7 @@ class TestValidateUrl:
         for private_ip in ("10.0.0.1", "172.16.0.1", "192.168.1.1"):
             with patch("socket.getaddrinfo", return_value=_addrinfo(private_ip)):
                 with pytest.raises(ValueError, match="private/reserved"):
-                    self.validate(
-                        "http://internal.corp/", ["http", "https"]
-                    )
+                    self.validate("http://internal.corp/", ["http", "https"])
 
     def test_rejects_link_local_metadata_ip(self):
         # 169.254.169.254 is the cloud metadata endpoint
@@ -196,7 +194,9 @@ class TestLoadSourcePropagatesResolvedIp:
         )
 
         with (
-            patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4") as mock_val,
+            patch(
+                "rag_api.services.indexing._validate_url", return_value="1.2.3.4"
+            ) as mock_val,
             patch(
                 "rag_api.services.indexing._load_plain_text",
                 new=AsyncMock(
@@ -243,12 +243,12 @@ class TestLoadSourcePropagatesResolvedIp:
         settings.INDEXING_ALLOWED_URL_SCHEMES = ["http", "https"]
 
         with (
-            patch("rag_api.services.indexing._validate_url", return_value="1.2.3.4") as mock_val,
+            patch(
+                "rag_api.services.indexing._validate_url", return_value="1.2.3.4"
+            ) as mock_val,
             patch(
                 "rag_api.services.indexing._load_plain_text",
-                new=AsyncMock(
-                    return_value=[MagicMock(page_content="x", metadata={})]
-                ),
+                new=AsyncMock(return_value=[MagicMock(page_content="x", metadata={})]),
             ),
         ):
             await _load_source("https://external.example.com/doc.txt", settings)
@@ -266,16 +266,15 @@ class TestLoadSourcePropagatesResolvedIp:
         )
 
         with (
-            patch("rag_api.services.indexing._validate_url", return_value="127.0.0.1") as mock_val,
+            patch(
+                "rag_api.services.indexing._validate_url", return_value="127.0.0.1"
+            ) as mock_val,
             patch(
                 "rag_api.services.indexing._load_plain_text",
-                new=AsyncMock(
-                    return_value=[MagicMock(page_content="x", metadata={})]
-                ),
+                new=AsyncMock(return_value=[MagicMock(page_content="x", metadata={})]),
             ),
         ):
             await _load_source("http://localhost:8000/doc.txt", settings)
 
         _call = mock_val.call_args
         assert _call.kwargs.get("allow_loopback") is True
-

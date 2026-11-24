@@ -214,7 +214,9 @@ class TestBM25SearchRealDB:
         self, bm25_assistant, hybrid_seeded
     ):
         """Query for 'gradiente' retrieves the gradient documents."""
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_GRADIENT, k=10, lang="es")
+        results = await bm25_assistant._bm25_search(
+            _BM25_QUERY_GRADIENT, k=10, lang="es"
+        )
 
         sources = [doc.metadata.get("source_url", "") for doc, _ in results]
         gradient_hits = [
@@ -349,7 +351,9 @@ class TestHybridSearchRealDB:
         End-to-end: _bm25_search → SQL → real document_chunks JOIN rag_int_test →
         BM25 reranking in Python → returns scored (Document, float) pairs.
         """
-        results = await bm25_assistant._bm25_search(_BM25_QUERY_OPTIMIZADOR, k=5, lang="es")
+        results = await bm25_assistant._bm25_search(
+            _BM25_QUERY_OPTIMIZADOR, k=5, lang="es"
+        )
 
         # The optimizador document should surface (category: optimizadores)
         assert len(results) > 0
@@ -358,7 +362,9 @@ class TestHybridSearchRealDB:
         assert top_score > 0
         assert "optimizador" in top_doc.page_content.lower() or any(
             "optimizadores" in r[0].metadata.get("source_url", "") for r in results
-        ), f"Expected optimizadores document, got: {[r[0].page_content[:50] for r in results]}"
+        ), (
+            f"Expected optimizadores document, got: {[r[0].page_content[:50] for r in results]}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -726,9 +732,7 @@ async def metadata_aware_seeded(
 
 
 @pytest.fixture
-def metadata_aware_assistant(
-    metadata_aware_seeded, mock_chat_model, pg_async_engine
-):
+def metadata_aware_assistant(metadata_aware_seeded, mock_chat_model, pg_async_engine):
     from langgraph.checkpoint.memory import MemorySaver
 
     from rag_api.services.chat import CHECKPOINT_SERDE, RAGAssistant
@@ -760,9 +764,7 @@ class TestBM25MetadataAware:
         self, metadata_aware_assistant, metadata_aware_seeded
     ):
         """unaccent() lets 'Garcia' (no accent) match authors 'García' (with accent)."""
-        results = await metadata_aware_assistant._bm25_search(
-            "Garcia", k=5, lang="es"
-        )
+        results = await metadata_aware_assistant._bm25_search("Garcia", k=5, lang="es")
         chunk_id = metadata_aware_seeded["chunk_id"]
         ids = [doc.id for doc, _ in results]
         assert chunk_id in ids
@@ -782,9 +784,7 @@ class TestBM25MetadataAware:
         self, metadata_aware_assistant, metadata_aware_seeded
     ):
         """Year-only query matches fecha lexeme '2023' parsed from '2023-05-15'."""
-        results = await metadata_aware_assistant._bm25_search(
-            "2023", k=5, lang="es"
-        )
+        results = await metadata_aware_assistant._bm25_search("2023", k=5, lang="es")
         chunk_id = metadata_aware_seeded["chunk_id"]
         ids = [doc.id for doc, _ in results]
         assert chunk_id in ids
@@ -833,9 +833,7 @@ async def _set_available(engine, doc_source_id, value):
     async with factory() as session:
         async with session.begin():
             await session.execute(
-                text(
-                    "UPDATE document_sources SET available = :v WHERE id = :id"
-                ),
+                text("UPDATE document_sources SET available = :v WHERE id = :id"),
                 {"v": value, "id": doc_source_id},
             )
 
@@ -872,7 +870,9 @@ class TestBM25AvailabilityFilter:
 
         await _set_available(engine, doc_source_id, False)
         try:
-            after = await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")
+            after = await bm25_assistant._bm25_search(
+                _BM25_QUERY_KERNEL, k=5, lang="es"
+            )
             assert after == []
         finally:
             await _set_available(engine, doc_source_id, True)
@@ -884,7 +884,12 @@ class TestBM25AvailabilityFilter:
         doc_source_id = hybrid_seeded["doc_source_id"]
 
         await _set_available(engine, doc_source_id, False)
-        assert await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es") == []
+        assert (
+            await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es") == []
+        )
 
         await _set_available(engine, doc_source_id, True)
-        assert len(await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es")) > 0
+        assert (
+            len(await bm25_assistant._bm25_search(_BM25_QUERY_KERNEL, k=5, lang="es"))
+            > 0
+        )

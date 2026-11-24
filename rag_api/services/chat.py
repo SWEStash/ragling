@@ -2,7 +2,7 @@ import logging
 import operator
 import re
 import unicodedata
-from typing import Annotated, Optional, TypeVar
+from typing import Annotated, TypeVar
 from uuid import uuid4
 
 from langchain_core.documents import Document
@@ -541,8 +541,8 @@ class RAGAssistant:
         vector_store: VectorStore,
         chat_model: BaseChatModel,
         db_session_factory: async_sessionmaker,
-        checkpointer: Optional[BaseCheckpointSaver] = None,
-        store: Optional[BaseStore] = None,
+        checkpointer: BaseCheckpointSaver | None = None,
+        store: BaseStore | None = None,
         callback_handler=None,
         score_threshold: float = 0.5,
         assistant_name: str = "Assistant",
@@ -551,15 +551,15 @@ class RAGAssistant:
         bm25_min_score: float = 0.0,
         dense_overfetch: int = 3,
         final_k: int = 5,
-        langfuse_client: Optional[Langfuse] = None,
-        router_model: Optional[BaseChatModel] = None,
-        casual_chat_model: Optional[BaseChatModel] = None,
+        langfuse_client: Langfuse | None = None,
+        router_model: BaseChatModel | None = None,
+        casual_chat_model: BaseChatModel | None = None,
         router_prompt_name: str = "rag-router",
         base_prompt_name: str = "rag-base",
         context_prompt_name: str = "rag-generate",
         message_window: int = 20,
         active_context_max: int = 10,
-        public_content_base_url: Optional[str] = None,
+        public_content_base_url: str | None = None,
     ):
         """
         Initialize the RAGAssistant.
@@ -1504,10 +1504,10 @@ class ChatSession:
         self,
         assistant: "RAGAssistant",
         thread_id: str = None,
-        title: Optional[str] = None,
-        user_id: Optional[str] = None,
-        extra_metadata: Optional[dict] = None,
-        extra_tags: Optional[list[str]] = None,
+        title: str | None = None,
+        user_id: str | None = None,
+        extra_metadata: dict | None = None,
+        extra_tags: list[str] | None = None,
     ):
         """
         Initialize the ChatSession.
@@ -1538,7 +1538,7 @@ class ChatSession:
         if self.user_id is not None:
             configurable["user_id"] = self.user_id
         self.graph_config = {"configurable": configurable}
-        self._langfuse_handler: Optional[LangfuseCallbackHandler] = None
+        self._langfuse_handler: LangfuseCallbackHandler | None = None
         if self.assistant.callback_handler is not None:
             metadata = {
                 "langfuse_session_id": self.thread_id,
@@ -1553,7 +1553,7 @@ class ChatSession:
                 self.graph_config["tags"] = list(self.extra_tags)
 
     async def ask(
-        self, message: str, run_id: Optional[str] = None
+        self, message: str, run_id: str | None = None
     ) -> tuple[AIMessage, list[AnyUrl], str]:
         """
         Asynchronously ask a question and get a response.
@@ -1591,7 +1591,7 @@ class ChatSession:
         )
         return (last_message, sources, trace_id)
 
-    async def stream_chunks(self, message: str, run_id: Optional[str] = None):
+    async def stream_chunks(self, message: str, run_id: str | None = None):
         """
         Yield raw LLM chunks for a message, managing run_id and graph config internally.
 
@@ -1618,7 +1618,7 @@ class ChatSession:
         async for chunk, metadata in self.assistant.stream(message, config=config):
             yield chunk, metadata
 
-    async def stream_answer(self, message: str, run_id: Optional[str] = None):
+    async def stream_answer(self, message: str, run_id: str | None = None):
         """
         Yield the turn's user-visible answer as (text, message_id) pairs.
 
@@ -1665,7 +1665,7 @@ class ChatSession:
         """Return the Langfuse trace ID from the most recent ask() or stream_chunks() call."""
         return self._langfuse_handler.last_trace_id if self._langfuse_handler else None
 
-    async def get_message(self, message_id: Optional[str] = None) -> AIMessage:
+    async def get_message(self, message_id: str | None = None) -> AIMessage:
         """
         Get the message with the specified message ID.
 

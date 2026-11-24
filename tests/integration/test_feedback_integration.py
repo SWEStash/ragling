@@ -8,6 +8,7 @@ Covers:
 - Scope and trace_id fields are persisted correctly
 """
 
+from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -71,7 +72,9 @@ class TestUpsertFeedbackService:
         assert result.score == 1
         assert result.created_at is not None
 
-    async def test_upsert_feedback_updates_existing_on_same_message_id(self, fb_session):
+    async def test_upsert_feedback_updates_existing_on_same_message_id(
+        self, fb_session
+    ):
         """Calling upsert_feedback() twice with the same message_id updates, not duplicates."""
         from rag_api.services.feedback import upsert_feedback
 
@@ -96,10 +99,14 @@ class TestUpsertFeedbackService:
 
         # Only one row in DB
         rows = (
-            await fb_session.execute(
-                select(Feedback).where(Feedback.message_id == msg_id)
+            (
+                await fb_session.execute(
+                    select(Feedback).where(Feedback.message_id == msg_id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(rows) == 1
 
     async def test_upsert_feedback_persists_trace_id(self, fb_session):
@@ -142,11 +149,15 @@ class TestUpsertFeedbackService:
 
         await upsert_feedback(
             fb_session,
-            FeedbackInput(message_id=msg_id, thread_id=thread_id, score=1, trace_id="trace-old"),
+            FeedbackInput(
+                message_id=msg_id, thread_id=thread_id, score=1, trace_id="trace-old"
+            ),
         )
         result = await upsert_feedback(
             fb_session,
-            FeedbackInput(message_id=msg_id, thread_id=thread_id, score=0, trace_id="trace-new"),
+            FeedbackInput(
+                message_id=msg_id, thread_id=thread_id, score=0, trace_id="trace-new"
+            ),
         )
 
         assert result.trace_id == "trace-new"
@@ -207,6 +218,7 @@ class TestObservabilityBackgroundTask:
 
         with patch("langfuse.Langfuse", return_value=mock_lf):
             from rag_api.config import Settings
+
             settings = Settings()
             backend = LangfuseBackend(settings)
 
@@ -236,6 +248,7 @@ class TestObservabilityBackgroundTask:
         mock_lf = MagicMock()
         with patch("langfuse.Langfuse", return_value=mock_lf):
             from rag_api.config import Settings
+
             backend = LangfuseBackend(Settings())
 
         assert isinstance(backend, ObservabilityBackend)
@@ -255,7 +268,7 @@ class TestFeedbackHTTPEndpoint:
         thread_id = f"thread-{uuid4().hex[:8]}"
 
         # Prepare mock DB response (async_client uses a mock DB)
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from rag_api.models.db import Feedback as FeedbackModel
 
@@ -265,7 +278,7 @@ class TestFeedbackHTTPEndpoint:
             score=1,
         )
         mock_feedback.id = uuid4()
-        mock_feedback.created_at = datetime.now(timezone.utc)
+        mock_feedback.created_at = datetime.now(UTC)
         mock_feedback.feedback_scope = "message"
         mock_feedback.comment = None
 
@@ -341,7 +354,5 @@ class TestFeedbackOwnershipIDOR:
 
         # Attacker gets 404 (no existence oracle)
         with pytest.raises(HTTPException) as exc:
-            await get_feedback(
-                message_id=msg_id, db=fb_session, current_user=attacker
-            )
+            await get_feedback(message_id=msg_id, db=fb_session, current_user=attacker)
         assert exc.value.status_code == 404
