@@ -1,0 +1,1566 @@
+{
+  "conversations": [
+    {
+      "conversation_id": "mt-001",
+      "pattern_type": "progressive_deepening",
+      "primary_topic": "embeddings",
+      "secondary_topic": null,
+      "conversation_goal": "Understand what embeddings are and how word2vec learns them without an expensive pass over the whole vocabulary.",
+      "reference_topics": [
+        "embeddings"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "what's an embedding, basically?",
+          "reference_answer": "It is a list of numbers that stands in for an object such as a word, a paragraph, an image, a product or a user. The numbers are learned so that objects used in similar ways end up close to each other.",
+          "reference_contexts": [
+            "An embedding is a list of numbers that stands in for an object: a word, a paragraph, an image, a product or a user. The numbers are learned so that objects used in similar ways end up close to each other."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "and how does a model figure out that two words are similar?",
+          "reference_answer": "From the contexts they appear in: words that show up in similar contexts tend to have related meanings, an idea called the distributional hypothesis. A model that reads enough text sees that \"tea\" and \"coffee\" share neighbors such as \"cup\", \"hot\" and \"drink\", and moves their vectors together.",
+          "reference_contexts": [
+            "Most text embeddings rest on the distributional hypothesis, the idea that words showing up in similar contexts tend to carry related meanings.",
+            "a model that reads enough text sees that \"tea\" and \"coffee\" share neighbors such as \"cup\", \"hot\" and \"drink\", and it moves their vectors together."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "isn't that really slow to train with a huge vocabulary?",
+          "reference_answer": "Predicting the exact neighbor of a word over the full vocabulary would be expensive, because every step would touch every output vector. Word2vec avoids it with negative sampling: for each true pair of word and context it draws a handful of random words and trains a binary classifier to tell the true pair from the invented ones.",
+          "reference_contexts": [
+            "Predicting the exact neighbor of a word over a full vocabulary is expensive because every step would touch every output vector. Word2vec avoids this with negative sampling: for each true pair of word and context, it draws a handful of random words and trains a binary classifier to tell the true pair from the invented ones."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "that -> learning word similarity from shared contexts"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "how does it pick those random words, just by how common they are?",
+          "reference_answer": "Not in direct proportion to frequency. Counts are first raised to the power 0.75, which gives rare words a better chance: with two words at frequencies 0.90 and 0.10, the adjusted probabilities become roughly 0.84 and 0.16.",
+          "reference_contexts": [
+            "The random words are not drawn in proportion to raw frequency. Counts are raised to the power 0.75 first, which gives rare words a better chance. In an illustrative two-word vocabulary with frequencies 0.90 and 0.10, the adjusted probabilities become roughly 0.84 and 0.16."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "it -> word2vec",
+            "those random words -> the words drawn in negative sampling"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-002",
+      "pattern_type": "topic_drift_callback",
+      "primary_topic": "gradient_descent",
+      "secondary_topic": "transfer_learning",
+      "conversation_goal": "Saber cómo elegir la tasa de aprendizaje, tanto al entrenar como al ajustar un modelo ya entrenado, y reconocer cuándo está mal elegida.",
+      "reference_topics": [
+        "gradient_descent",
+        "transfer_learning"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "qué pasa si pongo la tasa de aprendizaje muy alta?",
+          "reference_answer": "El parámetro puede saltar por encima del óptimo sin acercarse nunca. En un ejemplo con el óptimo en 3, con una tasa de 1 salta de 0 a 6 y vuelve a 0, y con 1,1 cada salto es un 20 % más largo que el anterior y el proceso diverge. Suele notarse porque la pérdida sube o se llena de valores no numéricos.",
+          "reference_contexts": [
+            "la pérdida (w − 3)², con valor inicial w = 0 y η = 0,1",
+            "En el mismo ejemplo, con η = 1 el parámetro salta de 0 a 6 y vuelve a 0, sin acercarse nunca a 3. Con η = 1,1 cada salto es un 20 % más largo que el anterior y el proceso diverge.",
+            "Una curva de pérdida que sube o que se llena de valores no numéricos suele indicar pasos demasiado grandes."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "y entonces qué valores pruebo?",
+          "reference_answer": "Conviene probar valores separados por factores de 3 o de 10, por ejemplo 0,1, 0,03, 0,01 y 0,003.",
+          "reference_contexts": [
+            "Conviene probar valores separados por factores de 3 o de 10, por ejemplo 0,1, 0,03, 0,01 y 0,003."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "valores -> valores de la tasa de aprendizaje"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "ok. otra cosa, tengo solo 300 fotos de hojas enfermas, me sirve partir de un modelo ya entrenado?",
+          "reference_answer": "Sí: partir de una red ya entrenada permite construir un clasificador útil con unos cientos de ejemplos propios, y los patrones que detectan sus primeras capas también sirven para reconocer hojas enfermas. Con pocos datos y una tarea parecida a la original suele bastar la extracción de características, que deja fija la red y entrena solo una capa nueva encima.",
+          "reference_contexts": [
+            "Es la razón por la que un equipo pequeño puede construir un clasificador útil con unos cientos de ejemplos propios.",
+            "Las primeras capas de una red de imágenes detectan bordes, texturas y manchas de color. Esos patrones sirven igual para reconocer hojas enfermas que para clasificar piezas de una fábrica.",
+            "Se deja fija toda la red y se entrena solo una capa nueva encima.",
+            "Con pocos datos y tareas parecidas, suele bastar la extracción de características."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 4,
+          "user_message": "y si más adelante le hago ajuste fino, uso los valores de tasa que me dijiste?",
+          "reference_answer": "No, en el ajuste fino se usa una tasa pequeña, para no borrar lo que los pesos originales ya saben. Como referencia, en modelos de texto son frecuentes valores cercanos a 0,00002, muy por debajo de los que se usan al entrenar desde cero.",
+          "reference_contexts": [
+            "Se actualizan también los pesos originales, con una tasa de aprendizaje pequeña para no borrar lo que ya saben. En modelos de texto son frecuentes valores cercanos a 0,00002, muy por debajo de los que se usan al entrenar desde cero."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2,
+            3
+          ],
+          "coreference_targets": [
+            "le -> el modelo ya entrenado",
+            "los valores de tasa que me dijiste -> 0,1, 0,03, 0,01 y 0,003"
+          ]
+        },
+        {
+          "turn_number": 5,
+          "user_message": "volviendo a lo que dijiste al principio de la pérdida, cómo se ve la curva si me quedo corto con la tasa?",
+          "reference_answer": "Baja casi en línea recta y muy despacio. Una tasa demasiado chica no es peligrosa, pero alarga mucho el proceso: con 0,001 hacen falta miles de pasos para recorrer lo que con una tasa mayor tomaba unas decenas.",
+          "reference_contexts": [
+            "Una curva que baja casi en línea recta y muy despacio sugiere pasos demasiado cortos.",
+            "Con η = 0,001 no hay peligro, pero hacen falta miles de pasos para recorrer lo que antes tomaba unas decenas."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": null
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-003",
+      "pattern_type": "coreference_chain",
+      "primary_topic": "neural_architectures",
+      "secondary_topic": null,
+      "conversation_goal": "Understand how attention works and why it becomes expensive on long texts.",
+      "reference_topics": [
+        "neural_architectures"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how does attention work in a transformer?",
+          "reference_answer": "Each token produces a query, a key and a value. The model compares a query with all the keys, divides the results by the square root of the key dimension, applies a softmax and uses the resulting weights to average the values.",
+          "reference_contexts": [
+            "In scaled dot-product attention, each token produces a query, a key and a value. The model compares a query with all keys, divides the results by the square root of the key dimension, applies a softmax and uses the resulting weights to average the values"
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "why does it divide by that square root?",
+          "reference_answer": "To keep the scores moderate. With a key dimension of 64, raw dot products between random vectors have a typical size near 8, and a softmax over numbers that large tends to put nearly all its weight on one token; dividing by 8 avoids that.",
+          "reference_contexts": [
+            "With a key dimension of 64, raw dot products between random vectors have a typical size near 8, and a softmax over numbers that large tends to put nearly all its weight on one token. Dividing by 8 keeps the scores moderate."
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "it -> scaled dot-product attention",
+            "that square root -> the square root of the key dimension"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "and how expensive does it get with long texts?",
+          "reference_answer": "The cost grows with the square of the sequence length. A text of 1,000 tokens needs one million scores per head, and one of 2,000 tokens needs four million.",
+          "reference_contexts": [
+            "The cost grows with the square of the sequence length. A text of 1,000 tokens needs one million scores per head, and 2,000 tokens need four million."
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "it -> attention"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "say that in one short sentence",
+          "reference_answer": "Double the length of the text and attention has to compute four times as many scores.",
+          "reference_contexts": [
+            "The cost grows with the square of the sequence length. A text of 1,000 tokens needs one million scores per head, and 2,000 tokens need four million."
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "that -> how the cost of attention grows with text length"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-004",
+      "pattern_type": "correction_clarification",
+      "primary_topic": "model_evaluation",
+      "secondary_topic": null,
+      "conversation_goal": "Find out whether a fraud model with 97% accuracy is really good and which curve shows its quality best.",
+      "reference_topics": [
+        "model_evaluation"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "my fraud model has 97% accuracy so it's basically done, right?",
+          "reference_answer": "Not necessarily, because accuracy says little when one class is rare. In a test set of 1,000 transactions with 50 frauds, a model with 97 percent accuracy sounds excellent, but one that never raises an alert already reaches 95 percent. Look at precision, the share of alerts that are correct, and recall, the share of fraud that is caught.",
+          "reference_contexts": [
+            "Consider an illustrative test set with 1,000 transactions, of which 50 are fraudulent.",
+            "Accuracy is 970 / 1,000 = 97 percent, which sounds excellent until we notice that a model that never raises an alert reaches 95 percent. Precision, the share of alerts that are correct, is 40 / 60 = 0.67. Recall, the share of fraud that is caught, is 40 / 50 = 0.80.",
+            "These numbers describe the model far better than accuracy does when one class is rare."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "ok, but my false positive rate is only 2.1%. so just 2% of my alerts are wrong?",
+          "reference_answer": "No, the false positive rate is measured over the legitimate transactions, not over the alerts. In the same example, 20 false alarms out of 950 legitimate transactions is a rate of only 2.1 percent, yet a third of the alerts are wrong.",
+          "reference_contexts": [
+            "20 false alarms out of 950 legitimate transactions is a false positive rate of only 2.1 percent, yet a third of the alerts are wrong."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "ah got it. so which curve should I look at?",
+          "reference_answer": "The precision-recall curve, which is usually more informative than the ROC curve when positives are scarce because it ignores true negatives. Compare it with a random ranker, whose average precision is close to the share of positives: 0.05 in the fraud example.",
+          "reference_contexts": [
+            "When positives are scarce, the precision-recall curve is usually more informative, because it ignores true negatives.",
+            "The ROC curve plots recall against the false positive rate",
+            "a random ranker has an average precision close to the share of positives, here 0.05."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 4,
+          "user_message": "can you shorten that? it's for a slide",
+          "reference_answer": "Fraud is rare, so use the precision-recall curve instead of ROC: it ignores true negatives. Random baseline: about the share of positives (0.05 in the example).",
+          "reference_contexts": [
+            "When positives are scarce, the precision-recall curve is usually more informative, because it ignores true negatives.",
+            "The ROC curve plots recall against the false positive rate",
+            "a random ranker has an average precision close to the share of positives, here 0.05."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "that -> the advice to use the precision-recall curve"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-005",
+      "pattern_type": "comparative",
+      "primary_topic": "feature_engineering",
+      "secondary_topic": "embeddings",
+      "conversation_goal": "Learn how the Gaussian kernel is used to build features and in t-SNE, and whether both use the same formula.",
+      "reference_topics": [
+        "embeddings",
+        "feature_engineering"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how can I get a linear model to fit curves without adding tons of polynomial terms?",
+          "reference_answer": "One option is to measure how close each point is to a set of landmarks, commonly the centers found by k-means. With the Gaussian kernel, each landmark yields one feature that depends on the distance to it, and a linear model over a dozen of these can describe bumps and valleys. Scale the columns first, because the distance mixes them.",
+          "reference_contexts": [
+            "Another approach measures how close a point is to a set of landmarks. With the Gaussian kernel, each landmark yields the feature exp(-γ d²), where d is the distance to it.",
+            "A linear model over a dozen such features can describe bumps and valleys. Landmarks are commonly the centers found by k-means, and columns must be scaled beforehand because the distance mixes them."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "and what does t-SNE use that kernel for?",
+          "reference_answer": "To describe which points are neighbors in the original space. It chooses a separate width σ for each point.",
+          "reference_contexts": [
+            "The Gaussian kernel does this with exp(-d² / (2σ²)), where d is the distance and σ sets the width of the neighborhood.",
+            "Visualization methods such as t-SNE use this function to describe which points are neighbors in the original space, choosing a separate σ for each point."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "that kernel -> the Gaussian kernel"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "so is it the same formula in both cases?",
+          "reference_answer": "Yes, only the width is written differently: the landmark features use exp(-γ d²) and the other form is exp(-d² / (2σ²)). They match when γ = 1 / (2σ²), so γ = 0.5 corresponds to σ = 1, and both give 0.135 at a distance of 2.",
+          "reference_contexts": [
+            "With the Gaussian kernel, each landmark yields the feature exp(-γ d²), where d is the distance to it. With γ = 0.5 and a distance of 2, the feature equals 0.135.",
+            "The Gaussian kernel does this with exp(-d² / (2σ²)), where d is the distance and σ sets the width of the neighborhood. With σ = 1, a distance of 1 gives 0.607, a distance of 2 gives 0.135"
+          ],
+          "reference_topics": [
+            "embeddings",
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "both cases -> the landmark features for linear models and t-SNE"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-006",
+      "pattern_type": "progressive_deepening",
+      "primary_topic": "gradient_descent",
+      "secondary_topic": null,
+      "conversation_goal": "Entender qué es el descenso de gradiente y cuántas actualizaciones implica entrenar con minilotes.",
+      "reference_topics": [
+        "gradient_descent"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "qué es el descenso de gradiente?",
+          "reference_answer": "Es el método más usado para buscar los parámetros que hacen pequeño el error de un modelo. Calcula en qué dirección crece la función de pérdida y da un paso en sentido contrario, y eso se repite miles de veces.",
+          "reference_contexts": [
+            "Entrenar un modelo consiste en buscar los parámetros que hacen pequeño el error. El descenso de gradiente es el método más usado para esa búsqueda: calcula en qué dirección crece la función de pérdida y da un paso en sentido contrario. Repetido miles de veces"
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "y en cada paso hay que recorrer todos los datos?",
+          "reference_answer": "No hace falta. El lote completo da una dirección exacta pero cada paso sale caro, y usar un solo ejemplo es barato pero muy ruidoso. En la práctica se usan minilotes aleatorios de entre 32 y 512 ejemplos, que dan una dirección razonable y aprovechan bien el hardware.",
+          "reference_contexts": [
+            "La versión por lote completo recorre todos los datos antes de cada actualización: la dirección es exacta, pero cada paso sale caro. La versión estocástica pura usa un solo ejemplo, con pasos baratos y muy ruidosos. En la práctica se trabaja con minilotes aleatorios de entre 32 y 512 ejemplos, que aprovechan bien el hardware y dan una dirección razonable."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "cada paso -> cada paso del descenso de gradiente"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "o sea que con 60.000 ejemplos y lotes de 200, cuántas actualizaciones serían en 5 épocas?",
+          "reference_answer": "Serían 1.500. Una época es una pasada por todo el conjunto de entrenamiento, así que con lotes de 200 cada época tiene 60.000 / 200 = 300 actualizaciones, y 5 épocas suman 1.500.",
+          "reference_contexts": [
+            "Una época es una pasada por todo el conjunto de entrenamiento. Con 10.000 ejemplos y lotes de 100, cada época tiene 100 actualizaciones, y 20 épocas suman 2.000."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": null
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-007",
+      "pattern_type": "topic_drift_callback",
+      "primary_topic": "ensemble_methods",
+      "secondary_topic": "model_evaluation",
+      "conversation_goal": "Learn how to validate a bagged model and put an interval on its F1 score when several rows belong to the same patient.",
+      "reference_topics": [
+        "ensemble_methods",
+        "model_evaluation"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "what's bagging?",
+          "reference_answer": "It is a way to combine models by changing the training data. From n rows you draw n rows with replacement, train a model and repeat, and then you average the predictions or put them to a vote. It helps unstable models most, such as deep decision trees.",
+          "reference_contexts": [
+            "Bagging builds diversity by changing the training data. It applies bootstrap resampling: from n rows, draw n rows with replacement, train a model and repeat. The predictions are then averaged, or put to a vote.",
+            "The technique helps unstable models most. A deep decision tree can change completely when a few rows change"
+          ],
+          "reference_topics": [
+            "ensemble_methods"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "do I still need cross-validation if I use it with trees?",
+          "reference_answer": "Often not, because you can use the out-of-bag error. Every tree misses roughly 37 percent of the rows, so each row is predicted using only the trees that never saw it. With a few hundred trees the result is usually close to a cross-validated estimate and requires no extra training.",
+          "reference_contexts": [
+            "Since every tree in a bagged ensemble misses roughly 37 percent of the rows, those rows can serve as its private test. The out-of-bag error predicts each row using only the trees that never saw it and then averages the mistakes. With a few hundred trees it is usually close to a cross-validated estimate and requires no extra training."
+          ],
+          "reference_topics": [
+            "ensemble_methods"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "it -> bagging"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "different question: how do I get a confidence interval for my F1 score?",
+          "reference_answer": "Use bootstrap resampling on the test set: draw rows with replacement until the sample has the original size, compute F1, and repeat perhaps 2,000 times. The 2.5th and 97.5th percentiles of those values form an approximate 95 percent interval.",
+          "reference_contexts": [
+            "A practical way to express doubt is bootstrap resampling: draw rows from the test set with replacement until the sample has the original size, compute the metric, and repeat perhaps 2,000 times. The 2.5th and 97.5th percentiles of those values form an approximate 95 percent interval. The recipe works for F1, median error and other metrics that lack a simple formula."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 4,
+          "user_message": "going back to that out-of-bag thing, my rows are patient visits and some patients have several. is it still ok?",
+          "reference_answer": "Not as it is: a tree may have seen the patient's other visits, so the estimate becomes optimistic. Grouped sampling or an ordinary grouped split solves the problem.",
+          "reference_contexts": [
+            "If rows are related, for example several visits by one patient, a tree may have seen the patient's other visits and the estimate becomes optimistic. Grouped sampling or an ordinary grouped split solves the problem."
+          ],
+          "reference_topics": [
+            "ensemble_methods"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "that out-of-bag thing -> the out-of-bag error"
+          ]
+        },
+        {
+          "turn_number": 5,
+          "user_message": "does that mess up the F1 interval too?",
+          "reference_answer": "Yes. Resampling individual rows would treat related rows as independent and give an interval that is too narrow, so resample whole patients instead.",
+          "reference_contexts": [
+            "When rows are correlated, resample whole groups such as patients or users. Resampling individual rows would treat related rows as independent and return an interval that is too narrow."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            3,
+            4
+          ],
+          "coreference_targets": [
+            "that -> having several visits by the same patient"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-008",
+      "pattern_type": "coreference_chain",
+      "primary_topic": "mlops_lifecycle",
+      "secondary_topic": null,
+      "conversation_goal": "Understand data drift, how to measure it and what to do when the value is high, with a Spanish version of the advice for the team.",
+      "reference_topics": [
+        "mlops_lifecycle"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "what is data drift?",
+          "reference_answer": "It is a change in the distribution of a model's inputs compared with a reference period, for example when new phone models appear, prices rise or a partner starts sending dates in another format. The model has not changed, but its questions have.",
+          "reference_contexts": [
+            "The term data drift describes a change in the distribution of the inputs compared with a reference period. New phone models appear, prices rise, a partner starts sending dates in another format. The model has not changed, but its questions have."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "how do I measure it?",
+          "reference_answer": "A common tool is the population stability index, which compares two binned distributions by adding (new - old) × ln(new / old) over the bins. As a rule of thumb, values under 0.1 are stable, values from 0.1 to 0.25 are worth a look and larger ones are a major shift.",
+          "reference_contexts": [
+            "The population stability index compares two binned distributions by adding (new - old) × ln(new / old) over the bins.",
+            "A common rule of thumb treats values under 0.1 as stable, values from 0.1 to 0.25 as worth a look, and larger values as a major shift."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "it -> data drift"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "if that index comes out at 0.3, do I retrain right away?",
+          "reference_answer": "Not automatically. By convention 0.3 is a major shift, but an alert is a reason to investigate and not an order to retrain, since not every shift is harmful. Validate the new data first, because retraining on corrupted data only makes the problem permanent.",
+          "reference_contexts": [
+            "values from 0.1 to 0.25 as worth a look, and larger values as a major shift. These limits are conventions",
+            "Not every shift is harmful, and not every harmful change is visible in the inputs, so treat an alert as a reason to investigate and not as an automatic order to retrain.",
+            "Retraining on corrupted data only makes the problem permanent. The pipeline should validate the new data first"
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "that index -> the population stability index"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "can you give me that in Spanish for my team?",
+          "reference_answer": "No automáticamente. Por convención, 0,3 es un cambio importante, pero una alerta es un motivo para investigar y no una orden de reentrenar, porque no todo cambio es dañino. Primero hay que validar los datos nuevos, ya que reentrenar con datos corruptos solo vuelve permanente el problema.",
+          "reference_contexts": [
+            "values from 0.1 to 0.25 as worth a look, and larger values as a major shift. These limits are conventions",
+            "Not every shift is harmful, and not every harmful change is visible in the inputs, so treat an alert as a reason to investigate and not as an automatic order to retrain.",
+            "Retraining on corrupted data only makes the problem permanent. The pipeline should validate the new data first"
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "that -> the advice on what to do with an index of 0.3"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-009",
+      "pattern_type": "correction_clarification",
+      "primary_topic": "bias_variance",
+      "secondary_topic": null,
+      "conversation_goal": "Diagnose a model with 2% training error and 12% validation error and decide whether paying for more data is worth it.",
+      "reference_topics": [
+        "bias_variance"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "my model has 2% error on training and 12% on validation. that's high bias, right?",
+          "reference_answer": "No, that pattern suggests high variance: the model does much better on the training data than on new data. High bias looks more like 15 percent on training and 16 percent on validation, with both errors high and close together.",
+          "reference_contexts": [
+            "A model that is too flexible overfits: it follows accidents of the sample and performs much better on training data than on new data.",
+            "An illustrative training error of 15 percent with a validation error of 16 percent suggests high bias. A training error of 2 percent with a validation error of 12 percent suggests high variance."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "oops, mixed them up. so I need a more flexible model?",
+          "reference_answer": "No, that is a remedy for high bias. For high variance, gather more data, simplify the model, add constraints or average several models.",
+          "reference_contexts": [
+            "For high bias, add informative features, use a more flexible model or relax the constraints. For high variance, gather more data, simplify the model, add constraints or average several models."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "them -> bias and variance"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "more data costs money though. how can I tell if it's worth it?",
+          "reference_answer": "Draw a learning curve first, with a few training runs on 10, 25, 50 and 100 percent of the data you have. If there is a wide gap between training and validation error that narrows as data is added, collecting more is worthwhile; if both lines flatten early at a similar high level, doubling the data changes almost nothing.",
+          "reference_contexts": [
+            "A learning curve plots training and validation error against the number of training examples. With high variance, there is a wide gap that narrows as data is added, so collecting more data is worthwhile. With high bias, both lines flatten early at a similar high level, and doubling the data changes almost nothing.",
+            "Draw this chart before paying for new labels. A few training runs on 10, 25, 50 and 100 percent of the data can save weeks of annotation."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "it -> gathering more data"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-010",
+      "pattern_type": "comparative",
+      "primary_topic": "transfer_learning",
+      "secondary_topic": "gradient_descent",
+      "conversation_goal": "Entender la diferencia entre variar la tasa de aprendizaje según la capa y variarla durante el entrenamiento.",
+      "reference_topics": [
+        "gradient_descent",
+        "transfer_learning"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "cuando hago ajuste fino, todas las capas usan la misma tasa de aprendizaje?",
+          "reference_answer": "No necesariamente. Una estrategia es asignar tasas decrecientes desde la salida hacia la entrada: en un ejemplo con tres bloques, el último usa 0,001, el del medio 0,0001 y el primero 0,00001.",
+          "reference_contexts": [
+            "Una estrategia es asignar tasas decrecientes desde la salida hacia la entrada. En un ejemplo ilustrativo con tres bloques, el último usa 0,001, el del medio 0,0001 y el primero 0,00001."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "y en un entrenamiento común, la tasa se deja fija de principio a fin?",
+          "reference_answer": "Casi nunca es lo mejor. Dos planes comunes son dividirla por 10 en momentos fijados de antemano y reducirla suavemente siguiendo media onda de coseno.",
+          "reference_contexts": [
+            "Mantener fija la tasa casi nunca es lo mejor.",
+            "Dos planes comunes son dividir la tasa por 10 en momentos fijados de antemano y reducirla suavemente siguiendo media onda de coseno."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "por qué en un caso cambia según la capa y en el otro según el momento?",
+          "reference_answer": "Porque resuelven cosas distintas. En el ajuste fino, las primeras capas son más generales y necesitan menos cambios, por eso llevan una tasa menor. En el otro caso lo que importa es la etapa: los pasos largos ayudan al comienzo y los cortos permiten asentarse al final.",
+          "reference_contexts": [
+            "Como las primeras capas son más generales, necesitan menos cambios. Una estrategia es asignar tasas decrecientes desde la salida hacia la entrada.",
+            "Los pasos largos ayudan al comienzo y los cortos permiten asentarse al final."
+          ],
+          "reference_topics": [
+            "gradient_descent",
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "un caso -> el ajuste fino con tasas por capa",
+            "el otro -> la reducción de la tasa durante el entrenamiento"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "resúmemelo en una frase",
+          "reference_answer": "Se baja la tasa en las primeras capas para cambiarlas poco, y se baja con el tiempo para avanzar rápido al comienzo y asentarse al final.",
+          "reference_contexts": [
+            "Como las primeras capas son más generales, necesitan menos cambios. Una estrategia es asignar tasas decrecientes desde la salida hacia la entrada.",
+            "Los pasos largos ayudan al comienzo y los cortos permiten asentarse al final."
+          ],
+          "reference_topics": [
+            "gradient_descent",
+            "transfer_learning"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "lo -> la diferencia entre variar la tasa por capa y variarla en el tiempo"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-011",
+      "pattern_type": "progressive_deepening",
+      "primary_topic": "feature_engineering",
+      "secondary_topic": null,
+      "conversation_goal": "Learn how to encode a postal code column with 10,000 values without leaking the outcome.",
+      "reference_topics": [
+        "feature_engineering"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how do I turn categories into numbers for a model?",
+          "reference_answer": "For a category with few levels, the standard is one-hot encoding, which creates one binary column per level. If the categories have a natural order, such as small, medium and large, you can store them as 1, 2 and 3, but doing that with cities would invent an order that does not exist.",
+          "reference_contexts": [
+            "The standard treatment for a category with few levels is one-hot encoding, which creates a binary column per level.",
+            "Sizes small, medium and large can be stored as 1, 2 and 3, since the order carries meaning. Doing the same with cities would invent an order that does not exist."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "I've got a postal code column with 10,000 different values, what do I do with that?",
+          "reference_answer": "One-hot encoding would create 10,000 binary columns, so consider two alternatives. Target encoding replaces each level with the average outcome seen for it in training, and feature hashing assigns each level to one of a fixed number of columns.",
+          "reference_contexts": [
+            "A column with 10,000 postal codes would create 10,000 binary columns. One alternative is target encoding, which replaces each level with the average outcome seen for that level in training.",
+            "A second alternative is feature hashing. A hash function assigns each level to one of a fixed number of columns"
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "with the first one, what about codes that only show up a few times?",
+          "reference_answer": "Their average is unreliable, so it is pulled toward the global mean with (n × level mean + m × global mean) / (n + m). For example, with 4 rows, a level mean of 0.75, a global mean of 0.20 and m = 16, the encoded value is 0.31.",
+          "reference_contexts": [
+            "Rare levels are unreliable, so the average is pulled toward the global mean: (n × level mean + m × global mean) / (n + m). In an illustrative case with n = 4 rows, a level mean of 0.75, a global mean of 0.20 and m = 16, the encoded value is (3.0 + 3.2) / 20 = 0.31."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "the first one -> target encoding"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "but it's built from the outcome, isn't that cheating?",
+          "reference_answer": "It can be: a row helps compute its own feature, so the model learns to trust a value that contains the answer. To avoid it, encode every training row using folds that exclude it, and encode new data with statistics from the complete training set.",
+          "reference_contexts": [
+            "The danger is that a row helps compute its own feature. The model then learns to trust a value that contains the answer. The cure is to encode every row using folds that exclude it, and to encode new data with statistics from the complete training set."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2,
+            3
+          ],
+          "coreference_targets": [
+            "it -> the target-encoded value"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-012",
+      "pattern_type": "topic_drift_callback",
+      "primary_topic": "mlops_lifecycle",
+      "secondary_topic": "embeddings",
+      "conversation_goal": "Plan a gradual rollout of a new model with a way back if it fails, and learn along the way how to compare two embeddings.",
+      "reference_topics": [
+        "embeddings",
+        "mlops_lifecycle"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how do I release a new model without risking everything at once?",
+          "reference_answer": "Increase its exposure in steps. In shadow mode it receives real traffic but its answers are only logged, and in a canary release a small share of users gets the new version.",
+          "reference_contexts": [
+            "Offline tests cannot reveal everything, so exposure should grow in steps. In shadow mode, the new model receives real traffic but its answers are only logged. In a canary release, a small share of users gets the new version."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "we get 20,000 requests a day. how many would hit the new one with a 5% canary?",
+          "reference_answer": "About 1,000 requests a day.",
+          "reference_contexts": [
+            "With 20,000 daily requests and a 5 percent share, about 1,000 requests a day exercise the candidate."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "the new one -> the new model version"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "nice. unrelated, but how do people usually compare two embeddings?",
+          "reference_answer": "With cosine similarity: the dot product divided by the product of the two lengths. It ranges from -1 to 1 and depends only on direction. For (3, 4) and (4, 3), the dot product is 24 and both lengths are 5, so the score is 0.96.",
+          "reference_contexts": [
+            "The usual score for comparing two embeddings is cosine similarity: the dot product divided by the product of the two lengths. It ranges from -1 to 1 and depends only on direction. For the illustrative vectors a = (3, 4) and b = (4, 3), the dot product is 24 and both lengths are 5, so the score is 24 / 25 = 0.96."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 4,
+          "user_message": "ok back to the canary, what happens if it starts throwing errors?",
+          "reference_answer": "If the error rate crosses an agreed limit, traffic returns to the old version automatically. With a model registry, rolling back means pointing to the previous version, which takes minutes rather than a new training run.",
+          "reference_contexts": [
+            "If error rate or latency crosses an agreed limit, traffic returns to the old version automatically.",
+            "Rolling back then means pointing to the previous version, which takes minutes rather than a new training run.",
+            "A model registry stores trained models with their version, metrics, data reference, owner and stage."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "it -> the canary release of the new model"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-013",
+      "pattern_type": "coreference_chain",
+      "primary_topic": "transfer_learning",
+      "secondary_topic": null,
+      "conversation_goal": "Entender qué es LoRA, cuánto ahorra y si afecta la inferencia, con esa última respuesta también en inglés.",
+      "reference_topics": [
+        "transfer_learning"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "qué es LoRA?",
+          "reference_answer": "Son adaptadores de bajo rango, publicados en 2021, para ajustar modelos grandes sin gastar tanta memoria, ya que un ajuste normal obliga a guardar gradientes y estadísticas de cada peso. Dejan fija la matriz original y aprenden una corrección formada por el producto de dos matrices delgadas.",
+          "reference_contexts": [
+            "Los adaptadores de bajo rango, conocidos por la sigla LoRA y publicados en 2021, dejan fija la matriz original y aprenden una corrección formada por el producto de dos matrices delgadas.",
+            "Un modelo grande ocupa mucha memoria durante el ajuste, porque hay que guardar gradientes y estadísticas de cada peso."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "y cuánto se ahorra con eso?",
+          "reference_answer": "Mucho: una matriz de 768 × 768 tiene 589.824 pesos, y con rango 8 la corrección usa solo 12.288, cerca del 2,1 %. Además, los adaptadores se guardan en archivos pequeños.",
+          "reference_contexts": [
+            "Una matriz de 768 × 768 tiene 589.824 pesos. Con rango 8, la corrección usa 2 × 768 × 8 = 12.288, cerca del 2,1 %. Además, los adaptadores se guardan en archivos pequeños"
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "eso -> LoRA"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "pero después esa corrección hace más lenta la inferencia?",
+          "reference_answer": "No tiene por qué: al terminar el ajuste, la corrección puede sumarse a la matriz original para que la inferencia no tenga costo adicional.",
+          "reference_contexts": [
+            "Al terminar, la corrección puede sumarse a la matriz original para que la inferencia no tenga costo adicional."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "esa corrección -> el producto de dos matrices delgadas que aprende LoRA"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "pásame esa respuesta al inglés porfa",
+          "reference_answer": "It doesn't have to: once fine-tuning is finished, the correction can be added to the original matrix so that inference has no extra cost.",
+          "reference_contexts": [
+            "Al terminar, la corrección puede sumarse a la matriz original para que la inferencia no tenga costo adicional."
+          ],
+          "reference_topics": [
+            "transfer_learning"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "esa respuesta -> la respuesta sobre el costo de la inferencia"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-014",
+      "pattern_type": "correction_clarification",
+      "primary_topic": "neural_architectures",
+      "secondary_topic": "bias_variance",
+      "conversation_goal": "Clear up whether larger models always overfit more and whether double descent is exclusive to neural networks.",
+      "reference_topics": [
+        "bias_variance",
+        "neural_architectures"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "the bigger the network, the more it overfits, right?",
+          "reference_answer": "Not always. The classical advice is that test error falls and then rises as a model grows, but large networks sometimes show double descent: error rises near the point where the model can barely fit the training set, then falls again as it becomes much larger.",
+          "reference_contexts": [
+            "Classical advice says that test error falls and then rises as a model grows. Large networks sometimes show double descent: error rises near the point where the model can barely fit the training set, then falls again as the model becomes much larger."
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "oh nice, so I should just go as big as I can",
+          "reference_answer": "No, bigger is not always better. Larger models cost more to train and serve, and the second decline may never beat a well-regularized smaller network on a modest dataset. Treat width and depth as settings to test within a budget.",
+          "reference_contexts": [
+            "This does not mean that bigger is always better. Larger models cost more to train and serve, and the second decline may never beat a well-regularized smaller network on a modest dataset. Treat width and depth as settings to test within a budget."
+          ],
+          "reference_topics": [
+            "neural_architectures"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "fair enough. and that double descent thing only happens with neural nets?",
+          "reference_answer": "No, it also appears in linear regression without a penalty, where the peak comes when the number of columns is close to the number of rows. A suitable penalty can flatten that peak entirely.",
+          "reference_contexts": [
+            "In linear regression without a penalty, the peak appears when the number of columns is close to the number of rows.",
+            "A suitable penalty can flatten the peak entirely."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "that double descent thing -> the double descent described in turn 1"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-015",
+      "pattern_type": "comparative",
+      "primary_topic": "ensemble_methods",
+      "secondary_topic": "bias_variance",
+      "conversation_goal": "Compare how random forests and ridge regression reduce variance and what each one costs in bias.",
+      "reference_topics": [
+        "bias_variance",
+        "ensemble_methods"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how does a random forest stop all its trees from looking the same?",
+          "reference_answer": "At every split, a tree may consider only a random subset of the columns, for example 5 candidates when there are 25. Without that restriction, one dominant column would open nearly every tree. This comes on top of the variety that bagging gets by resampling the training rows.",
+          "reference_contexts": [
+            "A random forest adds a second source of variety. At every split, the tree may consider only a random subset of the columns. For classification, a frequent default is the square root of the number of columns, so 5 candidates when there are 25. Without this restriction, one dominant column would open nearly every tree and the trees would look alike.",
+            "Bagging builds diversity by changing the training data. It applies bootstrap resampling"
+          ],
+          "reference_topics": [
+            "ensemble_methods"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "and ridge regression, how does that one avoid overfitting?",
+          "reference_answer": "It penalizes the squared size of the coefficients, which pulls the estimates toward zero and makes them move less from one sample to another. For a single centered column whose squares add up to 100, a penalty of 25 multiplies the ordinary estimate by 0.8.",
+          "reference_contexts": [
+            "Ridge regression penalizes the squared size of the coefficients. For a single centered column whose squares add up to 100, a penalty of 25 multiplies the ordinary estimate by 100 / (100 + 25) = 0.8. The estimate is pulled toward zero and moves less from one sample to another."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "do they both pay for it with more bias?",
+          "reference_answer": "Not necessarily. Ridge does: regularization accepts some bias in order to remove more variance. A forest relies on averaging many unstable trees, and averaging reduces variance without raising bias when all the models share the same expected prediction.",
+          "reference_contexts": [
+            "Regularization accepts some bias in order to remove more variance.",
+            "Averaging reduces variance without raising bias when all the models share the same expected prediction.",
+            "A deep decision tree can change completely when a few rows change, so averaging a hundred of them removes much of that instability."
+          ],
+          "reference_topics": [
+            "bias_variance",
+            "ensemble_methods"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "they both -> random forests and ridge regression",
+            "it -> the reduction in overfitting"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-016",
+      "pattern_type": "progressive_deepening",
+      "primary_topic": "model_evaluation",
+      "secondary_topic": null,
+      "conversation_goal": "Learn how to check whether a classifier's probabilities are reliable and how to fix an overconfident neural network.",
+      "reference_topics": [
+        "model_evaluation"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "how do I know if I can trust the probabilities my classifier gives?",
+          "reference_answer": "Draw a calibration curve: group the predictions into bins and compare the average predicted probability in each bin with the observed frequency of positives. Points on the diagonal mean that events predicted at 70 percent happen about 70 percent of the time, and points under it reveal overconfidence.",
+          "reference_contexts": [
+            "A calibration curve groups predictions into bins and compares the average predicted probability in each bin with the observed frequency of positives. Points on the diagonal mean that events predicted at 70 percent happen about 70 percent of the time. Points under the diagonal reveal overconfidence."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "can I get that as a single number?",
+          "reference_answer": "Yes, the expected calibration error, which is the weighted gap between predicted and observed frequencies. If 200 predictions average 0.70 but turn out positive 60 percent of the time, and 300 average 0.90 but turn out positive 85 percent of the time, it is 0.07.",
+          "reference_contexts": [
+            "Expected calibration error condenses the picture into one number. Suppose 200 predictions average 0.70 and turn out positive 60 percent of the time, while another 300 average 0.90 and turn out positive 85 percent of the time. The weighted gap is (200 × 0.10 + 300 × 0.05) / 500 = 0.07."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "that -> the calibration curve"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "mine's a neural net and it's way overconfident. how do I fix that?",
+          "reference_answer": "Try temperature scaling, which divides the logits by one fitted constant. It often repairs overconfident neural networks without altering which class is chosen.",
+          "reference_contexts": [
+            "Temperature scaling, which divides the logits by one fitted constant, often repairs overconfident neural networks without altering which class is chosen."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "mine -> the user's classifier"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "can you say that in simpler words?",
+          "reference_answer": "You take the raw scores the network produces and divide them all by one number that was fitted beforehand. That often makes its confidence more realistic, and it still picks the same class as before.",
+          "reference_contexts": [
+            "Temperature scaling, which divides the logits by one fitted constant, often repairs overconfident neural networks without altering which class is chosen."
+          ],
+          "reference_topics": [
+            "model_evaluation"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": [
+            "that -> the explanation of temperature scaling"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-017",
+      "pattern_type": "topic_drift_callback",
+      "primary_topic": "bias_variance",
+      "secondary_topic": "feature_engineering",
+      "conversation_goal": "Understand the cost of adding columns to a linear regression and decide whether a missing-value flag is worth it.",
+      "reference_topics": [
+        "bias_variance",
+        "feature_engineering"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "why would adding more columns make my linear regression worse?",
+          "reference_answer": "Because every extra column adds variance, whether or not it adds information. The average variance of the fitted values is p × s² / n, for p columns, n rows and noise variance s²: with 10 columns, 200 rows and s² = 1, it is 0.05.",
+          "reference_contexts": [
+            "With p columns, n rows and noise variance s², the average variance of the fitted values is p × s² / n. With 10 columns, 200 rows and s² = 1, it is 0.05. Every extra column adds variance, whether or not it adds information."
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "can I keep them all and still control that?",
+          "reference_answer": "Yes, with regularization, which accepts some bias in order to remove more variance; ridge regression, for example, penalizes the squared size of the coefficients. Choose the strength with validation data, because the training error always prefers the weakest penalty.",
+          "reference_contexts": [
+            "Regularization accepts some bias in order to remove more variance. Ridge regression penalizes the squared size of the coefficients.",
+            "the training error cannot identify the optimum, because it always prefers the weakest penalty.",
+            "Validation data decides. Try values on a logarithmic grid"
+          ],
+          "reference_topics": [
+            "bias_variance"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "them all -> the columns",
+            "that -> the added variance"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "another thing, what do I do with empty cells?",
+          "reference_answer": "Fill the gap with the median of the training rows and add a binary column that records the absence, so the model can use both signals. Compute the median from training rows only; otherwise the validation rows influence the fill value.",
+          "reference_contexts": [
+            "Fill the gap with the training median and add a binary column that records the absence, so the model can use both signals. Compute the median from training rows only; otherwise the validation rows influence the fill value."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 4,
+          "user_message": "hmm but that's one more column, and you said at the start those have a cost. when is it worth it?",
+          "reference_answer": "When the absence itself can be information: a missing income, for example, may mean that the applicant declined to answer. The cost is still there, since every extra column adds variance whether or not it adds information.",
+          "reference_contexts": [
+            "An empty cell can be information. A missing income may mean that the applicant declined to answer.",
+            "Every extra column adds variance, whether or not it adds information."
+          ],
+          "reference_topics": [
+            "bias_variance",
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            3
+          ],
+          "coreference_targets": [
+            "that -> the binary column that records missing values",
+            "those -> extra columns"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-018",
+      "pattern_type": "coreference_chain",
+      "primary_topic": "embeddings",
+      "secondary_topic": null,
+      "conversation_goal": "Understand HNSW, how it compares with an inverted file index and how to check that an index is not missing results.",
+      "reference_topics": [
+        "embeddings"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "what is an HNSW index?",
+          "reference_answer": "It is a graph index for approximate nearest neighbor search over vectors. It links each vector to some of its neighbors and walks the graph toward the query.",
+          "reference_contexts": [
+            "A graph index such as HNSW links each vector to some of its neighbors and walks the graph toward the query.",
+            "systems switch to approximate nearest neighbor search, which gives up a small amount of recall in exchange for much lower latency."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "is it better than an inverted file index?",
+          "reference_answer": "It depends on what you can afford. Graph indexes usually give better recall at the same speed, but they need more memory and take longer to build.",
+          "reference_contexts": [
+            "An inverted file index groups vectors into lists around centroids and scans only the closest lists",
+            "Graphs usually give better recall at the same speed, but they need more memory and take longer to build."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "it -> HNSW"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "and the other one, how much of the data does it scan?",
+          "reference_answer": "Only the closest lists. With one million vectors split into 1,000 lists and 10 lists scanned, a query examines about 10,000 candidates, or 1 percent of the data.",
+          "reference_contexts": [
+            "An inverted file index groups vectors into lists around centroids and scans only the closest lists: with one million vectors, 1,000 lists and 10 lists scanned, a query examines about 10,000 candidates, or 1 percent of the data."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            2
+          ],
+          "coreference_targets": [
+            "the other one -> the inverted file index"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "how can I check that either of them isn't missing stuff?",
+          "reference_answer": "Measure recall at k against exact search: if exact search returns 10 items and the index finds 9 of them, recall at 10 is 0.9. Track it next to latency, because an index can look very fast simply by missing results.",
+          "reference_contexts": [
+            "Recall at k tells you how much was lost. If exact search returns 10 items and the index finds 9 of them, recall at 10 is 0.9. Always track it next to latency, because an index can look very fast simply by missing results."
+          ],
+          "reference_topics": [
+            "embeddings"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "either of them -> HNSW and the inverted file index"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-019",
+      "pattern_type": "correction_clarification",
+      "primary_topic": "gradient_descent",
+      "secondary_topic": null,
+      "conversation_goal": "Aclarar qué hace el recorte de gradiente, qué limitaciones tiene y si es normal usarlo en una red recurrente.",
+      "reference_topics": [
+        "gradient_descent"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "el recorte de gradiente le cambia la dirección al gradiente, no?",
+          "reference_answer": "No, solo reduce su tamaño: fija una norma máxima y, cuando se supera, achica el vector sin cambiar su dirección. Por ejemplo, el gradiente (3, 4) tiene norma 5 y con un límite de 1 se convierte en (0,6, 0,8).",
+          "reference_contexts": [
+            "El recorte de gradiente fija una norma máxima y, cuando se supera, reduce el vector sin cambiar su dirección. Si el gradiente es (3, 4), su norma es 5; con un límite de 1 se convierte en (0,6, 0,8)."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "ah, ok. entonces lo activo y ya queda resuelto lo de los gradientes explosivos?",
+          "reference_answer": "No del todo: es una red de seguridad, no una cura. Si se activa en casi todos los pasos, probablemente la tasa de aprendizaje es excesiva o hay datos mal preparados.",
+          "reference_contexts": [
+            "El recorte es una red de seguridad, no una cura. Si se activa en casi todos los pasos, probablemente la tasa es excesiva o hay datos mal preparados."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1
+          ],
+          "coreference_targets": [
+            "lo -> el recorte de gradiente"
+          ]
+        },
+        {
+          "turn_number": 3,
+          "user_message": "no me expliqué bien, lo que quiero saber es si es normal usarlo en una red recurrente",
+          "reference_answer": "Sí, es una práctica habitual en redes recurrentes y también en modelos de lenguaje.",
+          "reference_contexts": [
+            "Es una práctica habitual en redes recurrentes y en modelos de lenguaje."
+          ],
+          "reference_topics": [
+            "gradient_descent"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "usarlo -> usar el recorte de gradiente"
+          ]
+        }
+      ]
+    },
+    {
+      "conversation_id": "mt-020",
+      "pattern_type": "comparative",
+      "primary_topic": "mlops_lifecycle",
+      "secondary_topic": "feature_engineering",
+      "conversation_goal": "Tell data drift apart from training-serving skew when a model performs badly in production.",
+      "reference_topics": [
+        "feature_engineering",
+        "mlops_lifecycle"
+      ],
+      "turns": [
+        {
+          "turn_number": 1,
+          "user_message": "why would a model in production get worse if nobody touched it?",
+          "reference_answer": "Because a learning system also changes when the data changes. This is called data drift: the distribution of the inputs moves away from a reference period, for example when prices rise or a partner sends dates in another format.",
+          "reference_contexts": [
+            "A learning system also changes when the data changes, so it can fail on a day when nobody touched anything.",
+            "The term data drift describes a change in the distribution of the inputs compared with a reference period. New phone models appear, prices rise, a partner starts sending dates in another format."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 2,
+          "user_message": "and if the features are computed one way in training and another way live, what's that called?",
+          "reference_answer": "That is training-serving skew. It has many small causes, for example the batch job rounds to days and the service rounds to hours, or one treats empty text as missing and the other as a category. The offline score is high, but live results disappoint.",
+          "reference_contexts": [
+            "The gap between the two paths is called training-serving skew, and it has many small causes: the batch job rounds to days and the service rounds to hours, or one treats empty text as missing and the other as a category. The model code is correct, the offline score is high, and live results disappoint."
+          ],
+          "reference_topics": [
+            "feature_engineering"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": null,
+          "coreference_targets": null
+        },
+        {
+          "turn_number": 3,
+          "user_message": "how do I tell which of the two I have?",
+          "reference_answer": "Look at the timing: skew gives weak live results from the first day, while drift usually grows over time and appears even when both paths agree. To test for skew directly, log the features used for live predictions, recompute them with the training pipeline and count the mismatches.",
+          "reference_contexts": [
+            "The symptom is a good offline score followed by weak live results from the first day.",
+            "A direct test is to log the features of a few hundred live requests, recompute them with the training pipeline and count mismatches. Drift, by contrast, usually grows over time and appears even when both paths agree."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": true,
+          "requires_context_from": [
+            1,
+            2
+          ],
+          "coreference_targets": [
+            "the two -> data drift and training-serving skew"
+          ]
+        },
+        {
+          "turn_number": 4,
+          "user_message": "too long, give me the short version",
+          "reference_answer": "Bad from day one: probably skew. Getting worse over time: probably drift. To confirm skew, recompute some logged live features with the training pipeline and count mismatches.",
+          "reference_contexts": [
+            "The symptom is a good offline score followed by weak live results from the first day.",
+            "A direct test is to log the features of a few hundred live requests, recompute them with the training pipeline and count mismatches. Drift, by contrast, usually grows over time and appears even when both paths agree."
+          ],
+          "reference_topics": [
+            "mlops_lifecycle"
+          ],
+          "expected_retrieval": false,
+          "requires_context_from": [
+            3
+          ],
+          "coreference_targets": null
+        }
+      ]
+    }
+  ]
+}

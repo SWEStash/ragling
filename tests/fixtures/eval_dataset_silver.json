@@ -1,0 +1,825 @@
+{
+  "pairs": [
+    {
+      "question": "En mi gráfico t-SNE hay dos grupos separadísimos y uno mucho más grande que el otro. ¿Puedo concluir algo de esas distancias y tamaños?",
+      "reference": "No conviene. El gráfico sirve para detectar grupos y elementos mal etiquetados, pero no es un mapa a escala: el tamaño de un grupo y la separación entre dos grupos pueden cambiar con la configuración.",
+      "reference_contexts": [
+        "A two-dimensional picture of embeddings is useful for spotting clusters and mislabeled items, but it should not be read as a map with a scale. The size of a cluster and the gap between two clusters in a t-SNE plot can change with the settings."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "Si minimizo (w − 3)² partiendo de w = 0, ¿qué ocurre al usar una tasa de 1? ¿Y si la subo un poco más, a 1,1?",
+      "reference": "Con una tasa de 1 el parámetro salta de 0 a 6 y vuelve a 0, sin acercarse nunca a 3. Con 1,1 cada salto es un 20 % más largo que el anterior y el proceso diverge.",
+      "reference_contexts": [
+        "En el mismo ejemplo, con η = 1 el parámetro salta de 0 a 6 y vuelve a 0, sin acercarse nunca a 3. Con η = 1,1 cada salto es un 20 % más largo que el anterior y el proceso diverge."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "Our clinic data has several visits per patient. How does that affect a forest's built-in error estimate, and the bootstrap interval I put around my test score?",
+      "reference": "The out-of-bag error becomes optimistic, because a tree may have seen other visits by the same patient; grouped sampling or a grouped split solves it. For the bootstrap interval, resample whole patients, since resampling individual rows treats related rows as independent and gives an interval that is too narrow.",
+      "reference_contexts": [
+        "The out-of-bag error predicts each row using only the trees that never saw it and then averages the mistakes.",
+        "If rows are related, for example several visits by one patient, a tree may have seen the patient's other visits and the estimate becomes optimistic. Grouped sampling or an ordinary grouped split solves the problem.",
+        "When rows are correlated, resample whole groups such as patients or users. Resampling individual rows would treat related rows as independent and return an interval that is too narrow."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "ensemble_methods",
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "How could I explain the area under the ROC curve to someone non-technical, and what do 0.5 and 1.0 stand for?",
+      "reference": "Pick one positive case and one negative case at random: the area is the chance that the positive one receives the higher score. A value of 0.5 means random ordering and 1.0 means perfect ordering.",
+      "reference_contexts": [
+        "The ROC curve plots recall against the false positive rate, and its area can be read as a ranking probability: pick one positive and one negative at random, and the area is the chance that the positive receives the higher score. A value of 0.5 means random ordering and 1.0 means perfect ordering."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "Can letting models vote backfire? Say each one is right only 40% of the time on a yes/no task.",
+      "reference": "Yes. If the members are correct only 40 percent of the time in a two-class problem, voting makes things worse, because an ensemble amplifies whatever tendency its members share.",
+      "reference_contexts": [
+        "If the members were correct only 40 percent of the time in a two-class problem, voting would make things worse. An ensemble amplifies whatever tendency its members share."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "¿Por qué se necesita tanta memoria para ajustar un modelo enorme con Adam, y qué técnica alivia el problema?",
+      "reference": "Durante el ajuste hay que guardar gradientes y estadísticas de cada peso, y Adam trabaja con dos promedios. Los adaptadores de bajo rango (LoRA) lo alivian: dejan fija la matriz original y aprenden solo una corrección formada por el producto de dos matrices delgadas.",
+      "reference_contexts": [
+        "Adam, publicado en 2014, combina esa idea con el momento. Sus valores habituales son 0,9 para el primer promedio, 0,999 para el segundo y 10⁻⁸ como constante de estabilidad.",
+        "Un modelo grande ocupa mucha memoria durante el ajuste, porque hay que guardar gradientes y estadísticas de cada peso. Los adaptadores de bajo rango, conocidos por la sigla LoRA y publicados en 2021, dejan fija la matriz original y aprenden una corrección formada por el producto de dos matrices delgadas."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "gradient_descent",
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Uso una red ya entrenada que me da 2.048 números por foto y quiero distinguir 5 tipos de pieza entrenando solo la capa final. ¿Cuántos parámetros son y necesito una GPU?",
+      "reference": "Son 2.048 × 5 + 5 = 10.245 parámetros. El entrenamiento puede hacerse sin una tarjeta gráfica, sobre todo si las características se calculan una vez y se guardan.",
+      "reference_contexts": [
+        "Si la red entrega 2.048 valores por imagen y hay 5 clases, la capa final tiene 2.048 × 5 + 5 = 10.245 parámetros. Con tan pocos pesos, el riesgo de sobreajuste es bajo y el entrenamiento puede hacerse sin una tarjeta gráfica, sobre todo si las características se calculan una vez y se guardan."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "My input is 32 pixels wide and I apply a convolution with filter size 5, padding 2 and stride 2. How wide is the result?",
+      "reference": "16. The rule is (W - K + 2P) / S + 1, rounded down, so (32 - 5 + 4) / 2 + 1 = 16.5, which becomes 16.",
+      "reference_contexts": [
+        "The output width follows a simple rule: (W - K + 2P) / S + 1, rounded down, with input width W, filter size K, padding P and stride S."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "My model does badly even on the rows it was trained on. Would more data or averaging several copies fix it?",
+      "reference": "Probably not. Poor performance even on training data means the model is too simple and underfits, which is a bias problem. More data and averaging are remedies for high variance; for high bias, add informative features, use a more flexible model or relax the constraints.",
+      "reference_contexts": [
+        "A model that is too simple underfits: it misses real structure and performs poorly even on training data.",
+        "With high bias, both lines flatten early at a similar high level, and doubling the data changes almost nothing.",
+        "For high bias, add informative features, use a more flexible model or relax the constraints. For high variance, gather more data, simplify the model, add constraints or average several models. Applying a remedy from the wrong list wastes effort, which is why diagnosis comes first."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "One billionaire in my income column makes everybody else look identical after I rescale to 0-1. What kind of scaling should I use instead?",
+      "reference": "Scale by the median and the interquartile range. With min-max scaling, a single extreme value can squeeze everything else into a corner, so this alternative is safer.",
+      "reference_contexts": [
+        "Min-max scaling maps the range to 0 and 1; with limits of 20 and 80, the value 50 becomes 0.5. A single extreme value can squeeze everything else into a corner, in which case scaling by the median and the interquartile range is safer."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "Half of our users were on mobile and half on desktop; now it's 60/40. How large is the population stability index, and is it alarming?",
+      "reference": "The index is about 0.04. A common rule of thumb treats values under 0.1 as stable, so it is not alarming, although these limits are conventions.",
+      "reference_contexts": [
+        "If a feature moves from 50 and 50 percent to 60 and 40 percent, the index is about 0.04. A common rule of thumb treats values under 0.1 as stable, values from 0.1 to 0.25 as worth a look, and larger values as a major shift. These limits are conventions, and large samples need judgment because even trivial differences become detectable."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "I'm building semantic search over help articles. What kind of transformer should I use, and how do I turn its per-token output into a single vector per article?",
+      "reference": "Use an encoder model, which reads the whole text in both directions and suits search. To get a single vector, either average the token vectors (mean pooling) or take the output of one special token as the summary, following the recipe the model was trained with.",
+      "reference_contexts": [
+        "Encoder models read the whole text in both directions and suit classification and search.",
+        "A simple recipe is mean pooling, which averages the token vectors. Another uses the output of one special token as the summary. Whichever recipe the model was trained with must also be used at inference time, since mixing them quietly degrades search quality."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "embeddings",
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "Our defect detector is wrong on 15% of the training images and 16% of the validation ones. Trained inspectors get about 14% wrong. Is there much left to squeeze out?",
+      "reference": "Probably not much. Errors of 15 and 16 percent would normally suggest high bias, but if skilled people also fail in 14 percent of the cases, the model is already close to the limit.",
+      "reference_contexts": [
+        "An illustrative training error of 15 percent with a validation error of 16 percent suggests high bias. A training error of 2 percent with a validation error of 12 percent suggests high variance. The comparison needs a reference: if skilled people also make mistakes in 14 percent of the cases, the first model is already close to the limit."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "What does the temperature do when a sentence encoder is trained with contrastive pairs, and what value is typical?",
+      "reference": "It controls how strongly the loss concentrates on the most confusing wrong answers. It is often near 0.05.",
+      "reference_contexts": [
+        "A temperature, often near 0.05, controls how strongly the loss concentrates on the most confusing wrong answers."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "New product codes that weren't in the training data keep showing up in production. Is there an encoding that won't break on them, and what should we be monitoring?",
+      "reference": "Feature hashing copes with them: a hash function assigns each level to one of a fixed number of columns, so unseen levels cause no error, although two levels can collide. Monitor the inputs for unseen categories, along with missing values and the range of each numeric field.",
+      "reference_contexts": [
+        "A second alternative is feature hashing. A hash function assigns each level to one of a fixed number of columns, for example 2 to the power of 18, or 262,144. No dictionary has to be stored and unseen levels cause no error.",
+        "Two levels can collide in the same column, and it becomes difficult to trace a coefficient back to a level.",
+        "Watch missing values, unseen categories and the range of each numeric field."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "feature_engineering",
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "Mi archivo trae primero todas las fotos de gatos y después todas las de perros. ¿Pasa algo si lo uso tal cual para entrenar?",
+      "reference": "Sí: si los ejemplos llegan ordenados por clase, el modelo oscila entre una clase y otra. Hay que mezclar los datos antes de cada época.",
+      "reference_contexts": [
+        "Es importante mezclar los datos antes de cada época: si los ejemplos llegan ordenados por clase, el modelo oscila entre una clase y otra."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "100 of my predictions average 0.80 but only 70% come true; another 400 average 0.60 and 55% come true. What is the expected calibration error?",
+      "reference": "It is 0.06. The gaps are 0.10 and 0.05, and weighting them by the number of predictions gives (100 × 0.10 + 400 × 0.05) / 500 = 0.06.",
+      "reference_contexts": [
+        "Expected calibration error condenses the picture into one number. Suppose 200 predictions average 0.70 and turn out positive 60 percent of the time, while another 300 average 0.90 and turn out positive 85 percent of the time. The weighted gap is (200 × 0.10 + 300 × 0.05) / 500 = 0.07."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "Out of 1,000 payments, 50 are fraud. What accuracy do I get by never flagging anything, and what average precision would a random ranking score?",
+      "reference": "Never raising an alert gives 95 percent accuracy, because 950 of the 1,000 transactions are legitimate. A random ranker has an average precision close to the share of positives, here 0.05.",
+      "reference_contexts": [
+        "Consider an illustrative test set with 1,000 transactions, of which 50 are fraudulent.",
+        "Accuracy is 970 / 1,000 = 97 percent, which sounds excellent until we notice that a model that never raises an alert reaches 95 percent.",
+        "The baseline also differs: a random ranker has an average precision close to the share of positives, here 0.05."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "With 25 input columns, how many does a random forest classifier normally look at when it decides a split, and what would happen if it could look at all of them?",
+      "reference": "A frequent default is the square root of the number of columns, so 5 candidates out of 25. Without that restriction, one dominant column would open nearly every tree and the trees would look alike.",
+      "reference_contexts": [
+        "For classification, a frequent default is the square root of the number of columns, so 5 candidates when there are 25. Without this restriction, one dominant column would open nearly every tree and the trees would look alike."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "¿Cuántas vueltas a los datos conviene dar al hacer fine-tuning si tengo pocos ejemplos? ¿Qué pasa si me excedo?",
+      "reference": "Con pocos datos, el mejor punto suele alcanzarse en menos de cinco épocas. Seguir después mejora la pérdida de entrenamiento, pero empeora la de validación.",
+      "reference_contexts": [
+        "Con pocos datos, un ajuste fino suele alcanzar su mejor punto en menos de cinco épocas. Seguir después de ese momento mejora la pérdida de entrenamiento y empeora la de validación."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "I'm seeing 15% error on training data and 16% on validation, far worse than a person would do. Should I reach for bagging or boosting?",
+      "reference": "Boosting. Errors of 15 and 16 percent suggest high bias, and boosting mainly reduces bias, while bagging mainly reduces variance. Watch it, because boosting can overfit if it runs for too long.",
+      "reference_contexts": [
+        "An illustrative training error of 15 percent with a validation error of 16 percent suggests high bias.",
+        "While bagging trains strong, unstable models in parallel, boosting trains weak, simple models one after another. The first mainly reduces variance. The second mainly reduces bias, and it can overfit if it runs for too long."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "bias_variance",
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "GRU or LSTM: which one is lighter, and do I lose much by choosing it?",
+      "reference": "The GRU is lighter: it has two gates and fewer parameters, while the usual LSTM has three gates. It reaches similar results on many tasks.",
+      "reference_contexts": [
+        "The LSTM, introduced in 1997 and refined in later years, adds a memory cell. In its usual form, three gates decide what to forget, what to store and what to reveal. The GRU, from 2014, reaches similar results on many tasks with two gates and fewer parameters."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "Is it OK to replace T-shirt sizes with 1, 2, 3? And could I do that with the customer's city too?",
+      "reference": "It is fine for sizes, because small, medium and large have an order that carries meaning. It is not for cities, because the numbers would invent an order that does not exist.",
+      "reference_contexts": [
+        "Sizes small, medium and large can be stored as 1, 2 and 3, since the order carries meaning. Doing the same with cities would invent an order that does not exist."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "Voy a entrenar un modelo desde cero con una tabla propia y, aparte, a adaptar una red ya entrenada con fotos. ¿De dónde saco los valores para normalizar en cada caso?",
+      "reference": "Para la tabla, la estandarización de las columnas se calcula solo con los datos de entrenamiento. Para las fotos hay que repetir la normalización de color que recibió el modelo de origen, porque los datos nuevos deben prepararse igual que los originales.",
+      "reference_contexts": [
+        "Estandarizar las columnas redondea ese valle y permite usar pasos mayores. Es una mejora casi gratuita, y debe calcularse solo con los datos de entrenamiento.",
+        "Los datos nuevos deben prepararse igual que los del origen. Si el modelo recibió imágenes de 224 × 224 con cierta normalización de color, hay que repetir esa normalización."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "gradient_descent",
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Prometimos un 99,9 % de disponibilidad para el servicio de predicción. ¿Cuánto tiempo puede estar caído en un mes de 30 días?",
+      "reference": "Como máximo 43,2 minutos en el mes.",
+      "reference_contexts": [
+        "Availability of 99.9 percent over a 30-day month allows 43.2 minutes of downtime."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "I'm running an ordinary linear regression with 10 predictors on 200 observations, and the noise variance is 1. How much variance should I expect in the fitted values on average?",
+      "reference": "On average 0.05. The formula is the number of columns times the noise variance divided by the number of rows, so 10 × 1 / 200 = 0.05.",
+      "reference_contexts": [
+        "With p columns, n rows and noise variance s², the average variance of the fitted values is p × s² / n. With 10 columns, 200 rows and s² = 1, it is 0.05."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "Before we swap the live model for a new one, what should the new one have to prove, and what simple reference should its score be shown next to?",
+      "reference": "It should beat the current model on a fixed test set, stay within the latency limit and show no important loss on any key customer segment. Its score should be reported next to a simple baseline, such as the majority class, last week's value or a short set of rules.",
+      "reference_contexts": [
+        "A simple gate demands that the candidate beat the current model on a fixed test set, stay within the latency limit and show no important loss on any key customer segment.",
+        "Report a simple reference next to the model: the majority class, last week's value or a short set of rules."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "mlops_lifecycle",
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "If I double every number in one embedding, what happens to its cosine similarity with another one, and to their raw dot product?",
+      "reference": "The cosine similarity stays the same, because it depends only on direction. The raw dot product doubles.",
+      "reference_contexts": [
+        "It ranges from -1 to 1 and depends only on direction. For the illustrative vectors a = (3, 4) and b = (4, 3), the dot product is 24 and both lengths are 5, so the score is 24 / 25 = 0.96. Doubling every entry of a leaves that score unchanged, whereas the raw dot product would double to 48."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "My loss is dropping, but painfully slowly and almost in a straight line. What does that tell me, and which learning rates should I try?",
+      "reference": "It suggests that the steps are too short. Try values separated by factors of 3 or 10, for example 0.1, 0.03, 0.01 and 0.003.",
+      "reference_contexts": [
+        "Una curva que baja casi en línea recta y muy despacio sugiere pasos demasiado cortos. Conviene probar valores separados por factores de 3 o de 10, por ejemplo 0,1, 0,03, 0,01 y 0,003."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "Which needs more parameters: a dense layer going from 784 pixels to 128 units, or a convolution with 16 filters of 3 × 3 on a color image? Does the picture's size change the second figure?",
+      "reference": "The dense layer needs far more: 784 × 128 + 128 = 100,480 parameters, against (3 × 3 × 3 + 1) × 16 = 448 for the convolution. The size of the image does not change the 448, because the convolution reuses the same weights everywhere.",
+      "reference_contexts": [
+        "A network that maps 784 pixels to 128 hidden units and then to 10 classes has 784 × 128 + 128 = 100,480 parameters in the first layer and 1,290 in the second, for a total of 101,770.",
+        "A convolution slides a small filter across the input and reuses the same weights everywhere. A layer with 16 filters of size 3 × 3 over an RGB image has (3 × 3 × 3 + 1) × 16 = 448 parameters, no matter how large the image is."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "A colleague keeps peeking at the final held-out data to decide which model to use. What's the harm?",
+      "reference": "The test set should be opened only once, at the end; choices such as model type belong to the validation set. If the test set influences any choice, its score becomes optimistic and nobody can say by how much.",
+      "reference_contexts": [
+        "The training set fits the parameters, the validation set guides choices such as model type or depth, and the test set is opened once, at the end. If the test set influences any choice, its score becomes optimistic and nobody can say by how much."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "How much say does AdaBoost give a weak learner whose weighted error is 20%, compared with one that is only guessing?",
+      "reference": "The learner with a weighted error of 0.20 gets a voting weight of 0.5 × ln(0.80 / 0.20) = 0.69. One with an error of 0.50 gets zero, because it is no better than a coin.",
+      "reference_contexts": [
+        "AdaBoost, from the 1990s, increases the weight of misclassified rows. A model with a weighted error of 0.20 receives a voting weight of 0.5 × ln(0.80 / 0.20) = 0.69; one with an error of 0.50 receives zero, because it is no better than a coin."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "I have 10 columns and 200 rows, and I want to add the product of every pair of columns to my linear regression. With a noise variance of 1, how much does the average variance of the fitted values grow?",
+      "reference": "It grows from 0.05 to 0.275. Ten columns generate 45 pairwise products, so the model goes from 10 to 55 columns, and the average variance is columns × noise variance / rows: 10 / 200 = 0.05 before and 55 / 200 = 0.275 after.",
+      "reference_contexts": [
+        "Polynomial terms and products are the direct approach, but they multiply quickly: 10 columns generate 45 pairwise products.",
+        "With p columns, n rows and noise variance s², the average variance of the fitted values is p × s² / n. With 10 columns, 200 rows and s² = 1, it is 0.05. Every extra column adds variance, whether or not it adds information."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "feature_engineering",
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "What learning rate do people usually fine-tune language models with, and why so tiny?",
+      "reference": "Values close to 0.00002 are common, far below those used when training from scratch. The rate is kept small so that the original weights do not lose what they already know.",
+      "reference_contexts": [
+        "Se actualizan también los pesos originales, con una tasa de aprendizaje pequeña para no borrar lo que ya saben. En modelos de texto son frecuentes valores cercanos a 0,00002, muy por debajo de los que se usan al entrenar desde cero."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Doesn't using 8 attention heads make a 512-wide model 8 times more expensive than using one?",
+      "reference": "No. Each of the 8 heads works with only 64 dimensions, so the total cost stays close to that of a single wide head.",
+      "reference_contexts": [
+        "A model of width 512 with 8 heads gives each head 64 dimensions, so the total cost stays close to that of one wide head."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "Tengo muchísimas señales de radar etiquetadas y un modelo que solo vio fotos comunes. ¿Qué riesgo corro al reutilizarlo y cómo debería proceder?",
+      "reference": "El riesgo es la transferencia negativa: que el modelo adaptado rinda peor que uno entrenado desde cero con los mismos datos, algo que aparece cuando origen y destino comparten poco. Con muchos datos y tareas distintas, vale la pena ajustar toda la red y compararla con una entrenada desde cero.",
+      "reference_contexts": [
+        "Con muchos datos y tareas distintas, vale la pena ajustar toda la red y compararla con una entrenada desde cero.",
+        "El segundo es la transferencia negativa: el modelo adaptado rinde peor que uno entrenado desde cero con los mismos datos. Aparece cuando origen y destino comparten poco, por ejemplo al pasar de fotografías cotidianas a señales de radar."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Daily visits per page go from 0 to many thousands. Can I take logs even though some pages had no visits, and what would 1,000 visits turn into?",
+      "reference": "Yes, by using log(1 + x), which keeps zeros valid: 0 stays 0 and 1,000 becomes about 6.91.",
+      "reference_contexts": [
+        "Skewed amounts such as income or page views benefit from a logarithm. Using log(1 + x) keeps zeros valid: 0 stays 0 and 1,000 becomes about 6.91."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "We'd like to undo a bad release quickly by keeping the old and the new setup both running and flipping everyone over at once. What's that called and what's the downside?",
+      "reference": "It is called blue-green deployment: two complete environments are kept and all traffic is switched at once. Switching back is fast, but running both environments costs more while they overlap.",
+      "reference_contexts": [
+        "Blue-green deployment keeps two complete environments and switches all traffic at once. The switch back is fast, but running both environments costs more while they overlap."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "We're comparing vector indexes for a search service and the vendor only quotes an average response time. Which figures should we ask for on quality and on speed?",
+      "reference": "For quality, ask for recall at k: the share of the exact search results that the index also finds, so 9 out of 10 is 0.9. For speed, ask for latency percentiles, because an average of 80 milliseconds can hide a 95th percentile of 900. Look at both together, since an index can seem fast simply by missing results.",
+      "reference_contexts": [
+        "Recall at k tells you how much was lost. If exact search returns 10 items and the index finds 9 of them, recall at 10 is 0.9. Always track it next to latency, because an index can look very fast simply by missing results.",
+        "Latency should be described with percentiles: an average of 80 milliseconds can hide a 95th percentile of 900, which is what one request in twenty experiences or exceeds."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "embeddings",
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "What penalty values are worth trying when I tune a regularized model, and how do I pick the winner?",
+      "reference": "Try values spaced on a logarithmic grid, for example 0.001, 0.01, 0.1, 1 and 10, and choose the one with the lowest cross-validated error. If several are practically tied, prefer the simpler model, since the difference is within the noise of the estimate.",
+      "reference_contexts": [
+        "Try values on a logarithmic grid, such as 0.001, 0.01, 0.1, 1 and 10, and pick the one with the lowest cross-validated error. When several values are practically tied, prefer the simpler model, since the difference is within the noise of the estimate."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "The encoder we downloaded was trained to use its special token as the summary of a passage. Would it be fine to average all the token vectors at query time instead?",
+      "reference": "No. The recipe used in training must also be used at inference time, because mixing the two quietly degrades search quality.",
+      "reference_contexts": [
+        "A simple recipe is mean pooling, which averages the token vectors. Another uses the output of one special token as the summary. Whichever recipe the model was trained with must also be used at inference time, since mixing them quietly degrades search quality."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "I want to combine several classifiers by averaging their probabilities. What has to be true of those probabilities, and what plot lets me check it?",
+      "reference": "They have to be well calibrated; otherwise using their confidence does not help. Check it with a calibration curve, which compares the average predicted probability in each bin with the observed frequency of positives. Points on the diagonal mean the predictions match reality, and points under it reveal overconfidence.",
+      "reference_contexts": [
+        "Soft voting uses confidence, which is helpful only when the probabilities are well calibrated.",
+        "A calibration curve groups predictions into bins and compares the average predicted probability in each bin with the observed frequency of positives. Points on the diagonal mean that events predicted at 70 percent happen about 70 percent of the time. Points under the diagonal reveal overconfidence."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "ensemble_methods",
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "Uso momento con un coeficiente de 0,9. Si el gradiente fuera siempre el mismo, ¿cuánto más grande terminaría siendo el paso? ¿Y qué pasa con las componentes que cambian de signo?",
+      "reference": "Con un gradiente constante, el paso efectivo termina siendo 10 veces mayor que el original. Las componentes que cambian de signo se cancelan.",
+      "reference_contexts": [
+        "Las componentes que cambian de signo se cancelan y las que apuntan siempre al mismo lado se refuerzan. Con un coeficiente de 0,9 y un gradiente constante, el paso efectivo termina siendo 10 veces mayor que el original."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "In 5-fold cross-validation, what fraction of the rows does each model learn from, and how often does a given row get used for checking?",
+      "reference": "Each model trains on 80 percent of the rows, and each row is used for validation exactly once.",
+      "reference_contexts": [
+        "K-fold cross-validation divides the data into k parts, trains k times and leaves a different part out each time. With k = 5, every model trains on 80 percent of the rows and each row is used for validation exactly once."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "My dataset is fairly small. Is a gigantic neural network a smart bet, and which techniques can keep whatever network I train from getting too flexible?",
+      "reference": "Not necessarily: larger models cost more to train and serve, and they may never beat a well-regularized smaller network on a modest dataset. To limit a network's flexibility you can use weight decay, dropout, data augmentation and early stopping.",
+      "reference_contexts": [
+        "This does not mean that bigger is always better. Larger models cost more to train and serve, and the second decline may never beat a well-regularized smaller network on a modest dataset.",
+        "Trees have their own dials: maximum depth, minimum rows per leaf and pruning. Neural networks use weight decay, dropout, data augmentation and early stopping. The names change, but the exchange is the same."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "neural_architectures",
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "I'm budgeting compute for a stacking setup with five folds. How many times will I end up fitting each base learner?",
+      "reference": "Six times: five fits to produce clean predictions for all rows, plus one more on the full training set for later use.",
+      "reference_contexts": [
+        "With five folds, each base model is trained five times to produce clean predictions for all rows, and once more on the full training set for later use."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "El modelo que voy a adaptar se entrenó con muy pocas fotos de personas mayores, pero mis propios datos sí están equilibrados. ¿Con eso queda resuelto?",
+      "reference": "No necesariamente. Si los datos de origen representan mal a un grupo, el modelo ajustado puede conservar ese defecto aunque los datos propios sean equilibrados.",
+      "reference_contexts": [
+        "Si los datos de origen representan mal a un grupo, el modelo ajustado puede conservar ese defecto aunque los datos propios sean equilibrados."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "¿Qué precauciones evitan que los primeros pasos hagan estragos, tanto al entrenar un modelo grande como al adaptar uno que ya sabe algo?",
+      "reference": "En un modelo grande se usa un calentamiento inicial: la tasa sube desde casi cero hasta su máximo, lo que evita movimientos bruscos mientras las estadísticas del optimizador son poco confiables. Al adaptar uno preentrenado, se entrena primero la capa nueva y luego se liberan de a poco las anteriores, para que los errores grandes de esa capa aleatoria no dañen los pesos preentrenados.",
+      "reference_contexts": [
+        "En modelos grandes se agrega un calentamiento inicial, conocido como learning rate warmup: la tasa sube desde casi cero hasta su valor máximo. Si el máximo es 0,001 y el calentamiento lineal dura 1.000 pasos, en el paso 250 la tasa vale 0,00025. Así se evitan movimientos bruscos mientras las estadísticas del optimizador todavía son poco confiables.",
+        "Primero se entrena la capa nueva y, cuando se estabiliza, se liberan de a poco las anteriores. Si se liberara todo desde el inicio, los errores grandes de la capa nueva, todavía aleatoria, dañarían los pesos preentrenados."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "gradient_descent",
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Can a transformer tell \"dog bites man\" from \"man bites dog\" just through attention?",
+      "reference": "Not through attention alone, because it has no sense of order. Position information must be added, either as extra vectors or by rotating queries and keys.",
+      "reference_contexts": [
+        "Since attention has no sense of order, position information must be added, either as extra vectors or by rotating queries and keys."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "Exam scores average 50 with a standard deviation of 10. What does a score of 65 become once the column is standardized?",
+      "reference": "It becomes 1.5: subtract the mean and divide by the standard deviation, so (65 - 50) / 10 = 1.5.",
+      "reference_contexts": [
+        "Standardization subtracts the mean and divides by the standard deviation, so a value of 65 in a column with mean 50 and deviation 10 becomes 1.5."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "I've got a table with columns on wildly different scales and no time for rescaling or tuning. How much of either would a random forest need?",
+      "reference": "Very little. Decision trees need no scaling, because they only ask whether a value is above or below a cut. Forests also need little tuning: several hundred trees is a reasonable starting point, and adding more does not cause overfitting the way adding depth does.",
+      "reference_contexts": [
+        "Models that rely on distances or gradients are sensitive to scale.",
+        "Decision trees do not need any of this. They only ask whether a value is above or below a cut, so a transformation that preserves order leaves the splits essentially unchanged.",
+        "Forests need little tuning. Adding trees does not cause overfitting in the way adding depth does; the error settles at a plateau, and beyond it more trees only cost time and memory. Several hundred trees is a reasonable starting point."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "feature_engineering",
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "My boss's brief for the project is just \"predict churn\". What's missing from it?",
+      "reference": "It is not a real goal. A clear one would be, for example, to contact 500 customers per week and keep at least 60 of them. A goal like that determines the metric, the acceptable latency and the budget, and tells the team when to stop improving.",
+      "reference_contexts": [
+        "\"Predict churn\" is not a goal; \"contact 500 customers per week and keep at least 60 of them\" is. A clear goal determines the metric, the acceptable latency and the budget, and it tells the team when to stop improving."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "my decision tree is basically memorizing the data, which knobs can I turn to rein it in?",
+      "reference": "The settings that control a tree's flexibility are its maximum depth, the minimum number of rows per leaf and pruning.",
+      "reference_contexts": [
+        "Trees have their own dials: maximum depth, minimum rows per leaf and pruning."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "We only learn the true outcomes about a month after each prediction. What kind of signal can trigger retraining before that, and what should happen before the retrained model goes live?",
+      "reference": "A change in the input data can trigger it: input checks are the earliest warning when labels arrive late, and a data trigger reacts early, with some false alarms, whereas a quality trigger depends on labels. Before going live, validate the new data, train a candidate, compare it with the current model and keep the old one if the candidate is not better.",
+      "reference_contexts": [
+        "Labels often arrive weeks late, so input checks are the earliest warning available.",
+        "A quality trigger is the most relevant, yet it depends on labels. A data trigger reacts early, with some false alarms.",
+        "The pipeline should validate the new data first, train a candidate, compare it with the current model and keep the old one if the candidate is not better."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "I only have around 20,000 vectors to search. Do I really need an approximate index?",
+      "reference": "Probably not. Comparing the query with every stored vector is exact and simple, and for a few tens of thousands of items it is often fast enough. Approximate search is for larger collections, where it gives up a small amount of recall in exchange for much lower latency.",
+      "reference_contexts": [
+        "Comparing a query with every stored vector is exact and simple, and for a few tens of thousands of items it is often fast enough. Beyond that, systems switch to approximate nearest neighbor search, which gives up a small amount of recall in exchange for much lower latency."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "Any rule of thumb for setting the learning rate and deciding when to stop adding trees in gradient boosting?",
+      "reference": "Fix a small learning rate, such as 0.05, and stop adding trees when the validation error has not improved for 50 rounds.",
+      "reference_contexts": [
+        "A smaller learning rate needs more trees and often generalizes better. Depths from 3 to 8 are typical. The practical recipe is to fix a small rate, such as 0.05, and stop adding trees when the validation error has not improved for 50 rounds."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "I checked two regularization strengths on 400 validation cases: the lighter one gets 90% accuracy and the stronger, simpler one 89%. Which should I go with?",
+      "reference": "The simpler one. An accuracy of 0.90 on 400 cases has a standard error near 0.015 and a 95 percent interval of about 0.87 to 0.93, so 0.89 is practically a tie. In a tie the simpler model is preferable, since the difference is within the noise of the estimate.",
+      "reference_contexts": [
+        "When several values are practically tied, prefer the simpler model, since the difference is within the noise of the estimate.",
+        "An accuracy of 0.90 measured on 400 cases has a standard error near 0.015, so the 95 percent interval spans about 0.87 to 0.93."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "bias_variance",
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "What do I gain and what do I give up by chopping customer age into groups before feeding it to a linear model?",
+      "reference": "Splitting age into quantile bins lets the linear model give each group its own effect. The price is artificial jumps at the edges of the groups.",
+      "reference_contexts": [
+        "Splitting age into quantile bins lets a linear model give each group its own effect, at the price of artificial jumps at the edges."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "Why can't I just choose the amount of shrinkage that gives the smallest loss on the data I fitted?",
+      "reference": "Because the training error always prefers the weakest penalty, so it cannot tell you where the optimum is.",
+      "reference_contexts": [
+        "Neither extreme is usually best, and the training error cannot identify the optimum, because it always prefers the weakest penalty."
+      ],
+      "metadata": {
+        "type": "single_hop",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "I have a 50,000-word vocabulary and a column with 10,000 postal codes. How wide does one yes/no column per value get in each case, and could I squeeze each word into a few hundred numbers and each postal code into just one?",
+      "reference": "The words would need 50,000 positions and the postal codes 10,000 binary columns. Yes to both: a dense embedding represents a word with a few hundred positions, and target encoding replaces each postal code with a single number, the average outcome seen for it in training.",
+      "reference_contexts": [
+        "A sparse one-of-many code for a vocabulary of 50,000 words needs 50,000 positions and says nothing about meaning, because any two words are equally far apart. A dense embedding of a few hundred positions can place \"car\" near \"truck\" and far from \"lullaby\".",
+        "A column with 10,000 postal codes would create 10,000 binary columns. One alternative is target encoding, which replaces each level with the average outcome seen for that level in training."
+      ],
+      "metadata": {
+        "type": "multi_hop",
+        "topics": [
+          "embeddings",
+          "feature_engineering"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,197 @@
+{
+  "questions": [
+    {
+      "question": "What values of M and efConstruction should I use when I build an HNSW index?",
+      "missing": "The documents explain how HNSW works and its trade-offs, but give no build parameters or recommended values.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "How many leaves per tree does LightGBM allow by default?",
+      "missing": "The documents say how LightGBM bins values and grows leaves, but never give its default number of leaves.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "Why does bagging improve a linear regression so dramatically?",
+      "missing": "The documents give no such improvement; they say the opposite, that a linear regression barely changes between samples and bagging it brings little.",
+      "metadata": {
+        "kind": "false_premise",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "¿Quiénes escribieron el artículo original de Adam?",
+      "missing": "Los documentos dicen que Adam se publicó en 2014 y cómo funciona, pero no nombran a sus autores.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "How long do I boil an egg if I want the yolk runny?",
+      "missing": "Cooking is not covered by any document.",
+      "metadata": {
+        "kind": "off_topic",
+        "topics": []
+      }
+    },
+    {
+      "question": "How does Platt scaling turn raw classifier scores into probabilities?",
+      "missing": "The documents describe calibration curves and temperature scaling, but never mention Platt scaling.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "What top-5 error did the 152-layer residual network reach on ImageNet?",
+      "missing": "The documents mention residual networks with 152 layers from 2015, but report no benchmark result for them.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "Since batch normalization works best with very small batches, should I go down to 2 examples per batch?",
+      "missing": "The documents never recommend a batch size for it and contradict the premise: batch normalization struggles when batches are very small, and layer normalization is the one unaffected by batch size.",
+      "metadata": {
+        "kind": "false_premise",
+        "topics": [
+          "neural_architectures"
+        ]
+      }
+    },
+    {
+      "question": "¿Con qué colección de textos se preentrenó BERT y cuántas palabras tenía?",
+      "missing": "Los documentos explican cómo BERT oculta piezas de texto para predecirlas, pero no dicen con qué textos se entrenó ni su tamaño.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "transfer_learning"
+        ]
+      }
+    },
+    {
+      "question": "Should we go with MLflow or Weights & Biases for our model registry?",
+      "missing": "The documents explain what a model registry stores and why it helps, but name and compare no registry products.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "Who won the football World Cup in 1998?",
+      "missing": "Sports are not covered by any document.",
+      "metadata": {
+        "kind": "off_topic",
+        "topics": []
+      }
+    },
+    {
+      "question": "How is the lambda of a Box-Cox transformation chosen?",
+      "missing": "The documents recommend log(1 + x) for skewed amounts, but never mention Box-Cox or its parameter.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "feature_engineering"
+        ]
+      }
+    },
+    {
+      "question": "Why is a population stability index of 0.40 considered a sign that the feature is stable?",
+      "missing": "The documents never say this and contradict it: only values under 0.1 are treated as stable, and anything above 0.25 is read as a major shift.",
+      "metadata": {
+        "kind": "false_premise",
+        "topics": [
+          "mlops_lifecycle"
+        ]
+      }
+    },
+    {
+      "question": "How many words of text was the original word2vec model trained on?",
+      "missing": "The documents date word2vec to 2013 and explain its negative sampling, but do not give the size of its training corpus.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "embeddings"
+        ]
+      }
+    },
+    {
+      "question": "¿Qué documentos necesito para renovar el pasaporte?",
+      "missing": "Ningún documento trata sobre trámites personales.",
+      "metadata": {
+        "kind": "off_topic",
+        "topics": []
+      }
+    },
+    {
+      "question": "What's the formula for how many users I need in each arm of an A/B test to get 80% power?",
+      "missing": "The documents say an A/B test needs random assignment and enough time, but give no sample size formula and do not discuss statistical power.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "mlops_lifecycle",
+          "model_evaluation"
+        ]
+      }
+    },
+    {
+      "question": "¿Por qué la dirección del gradiente es más ruidosa con el lote completo que con un solo ejemplo?",
+      "missing": "Los documentos no explican tal cosa; dicen lo contrario: con el lote completo la dirección es exacta y con un solo ejemplo los pasos son muy ruidosos.",
+      "metadata": {
+        "kind": "false_premise",
+        "topics": [
+          "gradient_descent"
+        ]
+      }
+    },
+    {
+      "question": "¿Cuál es la dimensión VC de un clasificador lineal y cómo limita el error de generalización?",
+      "missing": "Los documentos tratan la generalización mediante sesgo y varianza, pero nunca mencionan la dimensión VC ni cotas del error.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "bias_variance"
+        ]
+      }
+    },
+    {
+      "question": "Who came up with random forests, and in what year?",
+      "missing": "The documents explain how random forests work, but do not say who proposed them or when.",
+      "metadata": {
+        "kind": "near_miss",
+        "topics": [
+          "ensemble_methods"
+        ]
+      }
+    },
+    {
+      "question": "What's a good way to get red wine out of a white shirt?",
+      "missing": "Household cleaning is not covered by any document.",
+      "metadata": {
+        "kind": "off_topic",
+        "topics": []
+      }
+    }
+  ]
+}

@@ -55,7 +55,7 @@ _ROUTING_ACCURACY_THRESHOLD = 0.85
 _CRITICAL_FLOOR = 0.25
 
 # Maximum conversations to replay (cost control)
-_MAX_CONVERSATIONS = 15
+_MAX_CONVERSATIONS = 20
 
 # Max failure rate (fail test if more than 20% of scoring tasks fail)
 _MAX_SCORING_FAILURE_RATE = 0.20
@@ -543,8 +543,14 @@ class TestMultiTurnQuality:
         ]
         for t in wrong:
             logger.warning("Routed to %s: %s", t["route"], t["user_message"])
-        accuracy = 1 - len(wrong) / len(turns)
-        logger.info("Routing accuracy: %.3f (n=%d)", accuracy, len(turns))
+        # Few turns skip the search, so always searching must not score well.
+        by_kind = {
+            kind: [t not in wrong for t in turns if t["expected_retrieval"] is kind]
+            for kind in (True, False)
+        }
+        rates = {k: sum(v) / len(v) for k, v in by_kind.items() if v}
+        accuracy = sum(rates.values()) / len(rates)
+        logger.info("Routing accuracy: %.3f, by kind %s", accuracy, rates)
         if eval_csv_exporter:
             eval_csv_exporter.record_summary(
                 "multiturn", "routing_accuracy", accuracy, _ROUTING_ACCURACY_THRESHOLD
