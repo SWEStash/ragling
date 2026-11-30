@@ -109,7 +109,7 @@ return {
   classification. `RouterOutput` contains `decision` (`RouteDecision` enum),
   `reasoning` (short justification for observability), `retrieval_query`
   (optimised search query, populated only for `retrieve` decisions) and
-  `detected_language` (ISO 639-1, default `"es"`).
+  `detected_language` (ISO 639-1).
 - The router system prompt is fetched from Langfuse (`RAG_ROUTER_PROMPT_NAME`,
   default `"rag-router"`) using the environment label (§4d). Falls back to
   `_ROUTER_SYSTEM_PROMPT` on error.
@@ -163,7 +163,7 @@ can be argued with by the same instruction-override that triggered it; a constan
 cannot. It writes no `sources_index` entry, so `get_sources()` returns `[]`.
 
 The message is chosen by `blocked_reason` and localised by `detected_language`
-(`_REFUSAL_MESSAGES` for `"charter"`, `_SAFETY_MESSAGES` for `"safety"`), and carries
+(`FIXED_REPLIES` in `services/languages.py`), and carries
 an explicit id — `AIMessage` does not generate one, and without it `ResponseObject.id`,
 the conversations API and the feedback button all break.
 
@@ -298,7 +298,7 @@ WHERE
         dc.content_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
         OR ds.metadata_tsv @@ websearch_to_tsquery(:pg_fts_config, unaccent(:or_query))
     )
--- :pg_fts_config is 'spanish' or 'english', derived from detected_language
+-- :pg_fts_config, such as 'english', is derived from detected_language
 ORDER BY ts_rank(…) DESC, d.langchain_id
 LIMIT :candidates
 ```
@@ -306,9 +306,8 @@ LIMIT :candidates
 - Query words are OR-joined: `"decision trees"` → `"decision OR trees"`. OR maximizes
   recall for the candidate set; precision is handled in Stage 2.
 - `:pg_fts_config` is derived from `detected_language` (the ISO 639-1 code the router
-  LLM infers from the user's message) via `_LANG_TO_PG_FTS` (e.g. `"es"` → `"spanish"`).
-  Both sides apply the same Snowball stemmer — index time via `to_tsvector`, query time
-  via `websearch_to_tsquery` — so stemmed token forms match on both sides.
+  LLM infers from the user's message) in `services/languages.py`. Languages PostgreSQL
+  has no word forms for use `simple`, which matches whole words.
 - `unaccent()` wraps the query (and the indexed `metadata_tsv`) so author names with
   diacritics — `"García"` ↔ `"Garcia"` — match across accent variants.
 - **Metadata branch (`ds.metadata_tsv`)** — a per-document tsvector built at index
@@ -338,16 +337,10 @@ stemmed tokens on both sides. See `docs/indexing.md` §5 for the index-side deta
 
 ### Stage 2 — Python BM25 reranking
 
-```python
-tokenized_corpus = [_tokenize_for_language(row.page_content, lang) for row in rows]
-bm25 = PositiveBM25(tokenized_corpus)
-scores = bm25.get_scores(_tokenize_for_language(query, lang))
-```
+Stage 1 also returns the words PostgreSQL stored for each candidate, with their counts,
+and the query's words processed in the same way. BM25 scores those, so both stages agree on
+word forms in every language and no text is tokenized twice.
 
-- `_tokenize_for_language` strips diacritics and applies the same Snowball stemmer as PostgreSQL, ensuring
-  token forms are consistent between corpus and query. Without this, a document retrieved
-  by FTS via a stemmed match (e.g. query "cortar" → FTS finds "cortando") would receive
-  a BM25 score of 0 because "cortar" ≠ "cortando" as raw tokens.
 - `PositiveBM25` extends `BM25Okapi` with an IDF that is never negative. It computes IDF over the **candidate set**, not the full
   corpus. This is an approximation acceptable at current scale (hundreds–low thousands
   of chunks). For corpus-wide BM25, a dedicated search engine would be required.

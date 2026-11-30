@@ -219,9 +219,7 @@ class TestBM25SearchRealDB:
         )
 
         sources = [doc.metadata.get("source_url", "") for doc, _ in results]
-        gradient_hits = [
-            s for s in sources if "gradiente" in s
-        ]
+        gradient_hits = [s for s in sources if "gradiente" in s]
         assert len(gradient_hits) >= 1, (
             f"Expected gradient doc in results, got: {sources}"
         )
@@ -676,8 +674,7 @@ async def metadata_aware_seeded(
                 ),
                 {
                     "meta_text": (
-                        "Uso de Modelos García López "
-                        "validación, métricas 2023-05-15"
+                        "Uso de Modelos García López validación, métricas 2023-05-15"
                     ),
                     "id": doc_source_id,
                 },

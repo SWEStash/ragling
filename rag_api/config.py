@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar
 
 from pydantic import (
     AnyUrl,
@@ -141,8 +141,10 @@ class Settings(BaseSettings):
     # API PORT
     API_PORT: int = Field(8000)
 
-    # Language assumed when it cannot be detected: "en" or "es".
-    DEFAULT_LANGUAGE: Literal["en", "es"] = Field("en")
+    # Language assumed when it cannot be detected, as an ISO 639-1 code.
+    DEFAULT_LANGUAGE: str = Field("en", pattern="^[a-z]{2}$")
+    # Languages of scanned text, as Tesseract names joined by "+": "eng+fra".
+    OCR_LANGUAGES: str = Field("eng", pattern=r"^\w+(\+\w+)*$")
 
     # RAG_TUNING
     RAG_THRESHOLD_SCORE: float = Field(0.5)

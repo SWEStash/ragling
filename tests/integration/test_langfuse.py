@@ -727,9 +727,7 @@ class TestRealCallbackHandlerDisabled:
         }
 
         result = await real_handler_assistant.invoke("Hello", config=config)
-        assert (
-            result["messages"][-1].content == "Works with a disabled real handler."
-        )
+        assert result["messages"][-1].content == "Works with a disabled real handler."
 
     async def test_disabled_handler_retrieval_path(
         self,
@@ -749,7 +747,9 @@ class TestRealCallbackHandlerDisabled:
             "callbacks": [disabled_handler],
         }
 
-        result = await real_handler_assistant.invoke("What networks are there?", config=config)
+        result = await real_handler_assistant.invoke(
+            "What networks are there?", config=config
+        )
         assert result["messages"][-1].content == "Result with a real handler."
         assert "sources_index" in result
 

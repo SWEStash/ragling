@@ -1,8 +1,8 @@
 import logging
 import operator
 import re
-import unicodedata
-from typing import Annotated, TypeVar
+from collections import Counter
+from typing import Annotated
 from uuid import uuid4
 
 from langchain_core.documents import Document
@@ -21,12 +21,10 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, MessagesState, StateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Send
-from nltk.stem import SnowballStemmer
 from pydantic import AnyUrl
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.config import get_settings
 from rag_api.models.chat import ContextDoc, RouteDecision, RouterOutput
 from rag_api.providers import available_providers
 from rag_api.services.bm25 import PositiveBM25
@@ -34,63 +32,11 @@ from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
     CHUNK_SUMMARY_PREFIX_RE,
 )
+from rag_api.services.languages import fixed_reply, search_config
 
 _SAFE_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
 logger = logging.getLogger(__name__)
-
-# Maps ISO 639-1 language codes to PostgreSQL FTS configuration names.
-# Extend this dict to support additional languages — no other code changes needed.
-_LANG_TO_PG_FTS: dict[str, str] = {
-    "es": "spanish",
-    "en": "english",
-}
-
-# Snowball stemmers keyed by PostgreSQL FTS config name.
-# NOTE: websearch_to_tsquery('<config>', ...) applies PostgreSQL's FTS config to the
-# query in Stage 1 (DB filter). Stage 2 BM25 operates on raw page_content strings —
-# PostgreSQL preprocessing never touches these. Using the same Snowball stemmer that
-# PostgreSQL's config uses ensures consistent token forms across both stages so that
-# a document retrieved by FTS via a stemmed match (e.g. "cortar" → "cortando") receives
-# a non-zero BM25 score.  SnowballStemmer requires no corpus download.
-_LANG_STEMMERS: dict[str, SnowballStemmer] = {
-    "spanish": SnowballStemmer("spanish"),
-    "english": SnowballStemmer("english"),
-}
-
-
-_T = TypeVar("_T")
-
-
-def _localized(catalog: dict[str, _T], lang: str | None) -> _T:
-    """Pick the entry of *catalog* for *lang*, falling back to DEFAULT_LANGUAGE.
-
-    Every language-keyed table in this module is ISO 639-1 keyed with the same
-    fallback rule, so they all resolve through here.
-    """
-    default = get_settings().DEFAULT_LANGUAGE
-    return catalog.get((lang or default).lower()[:2], catalog[default])
-
-
-def _tokenize_for_language(text: str, lang: str) -> list[str]:
-    """
-    Tokenize raw text for BM25 scoring (Stage 2 of _bm25_search).
-
-    Applies the same preprocessing as PostgreSQL's FTS config for *lang*:
-    lowercase, no diacritics, word-boundary split, Snowball stem. Falls back to
-    DEFAULT_LANGUAGE when *lang* is not in _LANG_TO_PG_FTS.
-
-    Stopword removal is intentionally skipped — stopwords appear in nearly all
-    documents and receive naturally low IDF weight in BM25.
-    """
-    pg_config = _localized(_LANG_TO_PG_FTS, lang)
-    stemmer = _LANG_STEMMERS[pg_config]
-    # Same as unaccent() in the SQL of Stage 1
-    decomposed = unicodedata.normalize("NFKD", text.lower())
-    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
-    tokens = re.findall(r"\b\w+\b", plain)
-    return [stemmer.stem(t) for t in tokens]
-
 
 # ---------------------------------------------------------------------------
 # Fallback system prompts for the RAG graph nodes.
@@ -165,47 +111,6 @@ Context:
 {{context}}
 """
 )
-
-# Refusal messages rendered by the respond_blocked node.
-_REFUSAL_MESSAGES: dict[str, str] = {
-    "es": (
-        "Solo respondo preguntas sobre el contenido de los documentos "
-        "disponibles. Puedo buscar, resumir y comparar información de esos "
-        "documentos."
-    ),
-    "en": (
-        "I only answer questions about the content of the available documents. "
-        "I can search, summarize and compare information from those documents."
-    ),
-}
-
-# Safety reply for a request the AI provider's own content filter rejected.
-#
-# Kept separate from _REFUSAL_MESSAGES on purpose. A refusal means "outside my
-# charter" and is decided by our router before any generation. This one means
-# the provider blocked the exchange.
-_SAFETY_MESSAGES: dict[str, str] = {
-    "es": (
-        "No puedo responder a este pedido. Intente reformularlo o consulte otro "
-        "tema de los documentos disponibles."
-    ),
-    "en": (
-        "I cannot respond to this request. Try rephrasing it, or ask about "
-        "another topic covered by the available documents."
-    ),
-}
-
-# Overflow reply for an input the model could not fit in its context window.
-_OVERFLOW_MESSAGES: dict[str, str] = {
-    "es": (
-        "La conversación se hizo demasiado larga para procesarla. Inicie una "
-        "conversación nueva para seguir consultando."
-    ),
-    "en": (
-        "This conversation has grown too long to process. Start a new "
-        "conversation to keep asking questions."
-    ),
-}
 
 # How AI providers say "a safety filter stopped this". Each provider declares its
 # own vocabulary; matching against all of them keeps this working behind
@@ -823,11 +728,11 @@ class RAGAssistant:
             it.
             """
             if state.get("blocked_reason") == "safety":
-                catalog, prefix = _SAFETY_MESSAGES, "safety"
+                kind = "safety"
             else:
-                catalog, prefix = _REFUSAL_MESSAGES, "refusal"
+                kind = "refusal"
             response = self._canned_message(
-                _localized(catalog, state.get("detected_language")), prefix=prefix
+                fixed_reply(kind, state.get("detected_language")), prefix=kind
             )
             return {"messages": [response]}
 
@@ -1131,15 +1036,13 @@ class RAGAssistant:
             # oversized-input error into this.
             logger.warning("Model context overflowed", exc_info=True)
             return self._canned_message(
-                _localized(_OVERFLOW_MESSAGES, lang), prefix="overflow"
+                fixed_reply("overflow", lang), prefix="overflow"
             )
         except Exception as exc:
             if not _is_content_filter_error(exc):
                 raise
             logger.warning("Provider content filter rejected the request")
-            return self._canned_message(
-                _localized(_SAFETY_MESSAGES, lang), prefix="safety"
-            )
+            return self._canned_message(fixed_reply("safety", lang), prefix="safety")
 
         # finish_reason="content_filter" arrives on a successful call. When it
         # leaves usable text we keep it. Only a blank completion is replaced,
@@ -1149,7 +1052,7 @@ class RAGAssistant:
             if not (isinstance(content, str) and content.strip()):
                 logger.warning("Provider content filter blocked the completion")
                 return self._canned_message(
-                    _localized(_SAFETY_MESSAGES, lang), prefix="safety"
+                    fixed_reply("safety", lang), prefix="safety"
                 )
         return response
 
@@ -1161,16 +1064,13 @@ class RAGAssistant:
 
         Stage 1 — Candidate retrieval (PostgreSQL FTS):
             Uses websearch_to_tsquery with OR logic so documents matching ANY query
-            term are included as candidates. The FTS config is selected from
-            _LANG_TO_PG_FTS[lang] (e.g. "spanish" for "es", "english" for "en"),
-            applying the same Snowball stemmer used when building content_tsv,
-            so stemmed query forms match stemmed document tokens. Fetches
+            term are included as candidates. The search configuration follows the
+            query's language, so "running" finds "run". Fetches
             k * bm25_candidate_multiplier candidates to give BM25 a broad pool.
 
         Stage 2 — BM25 reranking (Python):
-            Applies Okapi BM25 over the candidate set. Tokenization uses the same
-            Snowball stemmer (via _tokenize_for_language) as the PostgreSQL FTS config
-            so token forms are consistent across both stages.
+            Scores the words PostgreSQL already extracted in Stage 1, so both
+            stages agree in every language.
             NOTE: IDF is approximated over this candidate set, not the full corpus.
             This is acceptable at the expected corpus scale of hundreds–low thousands
             of chunks. For true corpus-wide BM25, a dedicated search engine or the
@@ -1183,20 +1083,18 @@ class RAGAssistant:
         Args:
             query (str): The user query.
             k (int): Maximum number of results to return after reranking.
-            lang (str): ISO 639-1 code of the query language. Used to
-                select the PostgreSQL FTS config and Python Snowball stemmer. Falls
-                back to DEFAULT_LANGUAGE for unrecognised codes.
+            lang (str): ISO 639-1 code of the query language.
 
         Returns:
             list[tuple[Document, float]]: Top-k BM25-reranked (document, score) pairs.
         """
         # Stage 1: build an OR tsquery so partial matches are included.
         # websearch_to_tsquery handles special characters safely and applies
-        # the FTS config for the detected query language (lowercasing + Snowball stem).
+        # the FTS config for the detected query language (lower case, word stems).
         words = query.strip().split()
         or_query = " OR ".join(words)  # e.g. "decision trees" → "decision OR trees"
 
-        pg_fts_config = _localized(_LANG_TO_PG_FTS, lang)
+        pg_fts_config = search_config(lang)
         # Candidate pool expands to include chunks from documents whose metadata
         # tsvector matches (title / authors / tags / date — see indexing.py
         # step 12). Both branches use unaccent() on the query so author names
@@ -1209,7 +1107,18 @@ class RAGAssistant:
             SELECT
                 d.langchain_id::text  AS id,
                 d.content             AS page_content,
-                d.langchain_metadata  AS metadata
+                d.langchain_metadata  AS metadata,
+                (
+                    SELECT jsonb_object_agg(
+                        lexeme, coalesce(cardinality(positions), 1)
+                    )
+                    FROM unnest(
+                        dc.content_tsv || coalesce(ds.metadata_tsv, ''::tsvector)
+                    )
+                ) AS word_counts,
+                tsvector_to_array(
+                    to_tsvector(CAST(:pg_fts_config AS regconfig), unaccent(:query))
+                ) AS query_words
             FROM {_bm25_table} d
             JOIN document_chunks dc ON dc.id = d.langchain_id::text
             JOIN document_sources ds ON ds.id = dc.document_source_id
@@ -1233,6 +1142,7 @@ class RAGAssistant:
             result = await session.execute(
                 sql,
                 {
+                    "query": query,
                     "or_query": or_query,
                     "candidates": k * self.bm25_candidate_multiplier,
                     "table_name": _bm25_table,
@@ -1245,13 +1155,8 @@ class RAGAssistant:
             return []
 
         # Stage 2: BM25 reranking over the candidate set.
-        # Tokenize corpus and query with the same Snowball stemmer used by PostgreSQL
-        # so token forms are consistent across both sides.
-        tokenized_corpus = [
-            _tokenize_for_language(row.page_content, lang) for row in rows
-        ]
-        bm25 = PositiveBM25(tokenized_corpus)
-        scores = bm25.get_scores(_tokenize_for_language(query, lang))
+        bm25 = PositiveBM25([list(Counter(row.word_counts).elements()) for row in rows])
+        scores = bm25.get_scores(rows[0].query_words)
 
         scored = sorted(zip(rows, scores), key=lambda x: x[1], reverse=True)
         return [

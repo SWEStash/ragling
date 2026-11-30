@@ -22,9 +22,13 @@ models vary a lot here; try yours with `make run-eval-adversarial`.
 ## Models that reason first
 
 Some models think before answering, and that hidden text is billed as output. The router
-gains little from it. `AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_OPTIONS` pass JSON
-to the provider's client, for example `{"reasoning_effort": "minimal"}` with OpenAI. The
+needs only a little of it. `AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_OPTIONS` pass JSON
+to the provider's client, for example `{"reasoning_effort": "low"}` with OpenAI. The
 names and values depend on the provider and the model.
+
+In our tests `low` cut cost by about a third and response time almost by half. `minimal`
+made the router unreliable: it sent some requests down the wrong path. Run
+`make run-eval-adversarial` after changing this.
 
 ## Mixing providers
 

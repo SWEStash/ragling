@@ -545,7 +545,9 @@ class TestGeneratePrompt:
             db_session_factory=empty_factory,
             score_threshold=0.3,
         )
-        _setup_retrieval_path(mock_router_model, mock_chat_model, final_answer="I do not know.")
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="I do not know."
+        )
         config = {"configurable": {"thread_id": "gen-empty-ctx"}}
 
         await assistant.invoke("Quantum physics?", config=config)

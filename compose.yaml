@@ -19,6 +19,7 @@ services:
       context: .
       args:
         EXTRAS: ${EXTRAS:-}
+        OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
     env_file: .env
     environment:
       POSTGRES_HOST: db

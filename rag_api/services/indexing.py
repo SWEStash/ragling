@@ -31,10 +31,10 @@ from sqlalchemy import and_, delete, exists, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
-from youtube_transcript_api import NoTranscriptFound, YouTubeTranscriptApi
+from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api.formatters import TextFormatter
 
-from rag_api.config import Settings
+from rag_api.config import Settings, get_settings
 from rag_api.models.db import (
     DocumentChunk,
     DocumentSource,
@@ -45,6 +45,7 @@ from rag_api.models.db import (
     IndexingQueue,
 )
 from rag_api.services.ai import generate_summary, generate_summary_with_language
+from rag_api.services.languages import normalize_language, search_config
 from rag_api.services.storage import UploadStore
 
 logger = logging.getLogger(__name__)
@@ -112,10 +113,6 @@ async def seed_active_embedding_model(
 # ---------------------------------------------------------------------------
 
 _YOUTUBE_RE = re.compile(r"(youtu\.be/|youtube\.com/watch\?.*v=)([\w-]+)")
-
-# PostgreSQL FTS configuration per content language. Must stay in sync with
-# _LANG_TO_PG_FTS in chat.py.
-_CONTENT_FTS_CONFIG = {"es": "spanish", "en": "english"}
 
 # Summaries read at most this much of a source.
 _MAX_SUMMARY_TOKENS = 16000
@@ -323,27 +320,30 @@ def _extract_youtube_id(url: str) -> str | None:
 
 
 async def _fetch_youtube_transcript(url: str) -> str:
-    """Fetch transcript in priority order: manual ES → auto ES → manual EN → auto EN.
+    """Fetch the transcript in the language spoken in the video.
 
-    Raises RuntimeError if no transcript is available in any supported language.
+    One written by a person is preferred over an automatic one. Raises
+    RuntimeError if the video has no transcript.
     """
     vid_id = _extract_youtube_id(url)
     loop = asyncio.get_running_loop()
 
     def _get() -> str:
-        transcript_list = YouTubeTranscriptApi().list(vid_id)
-        candidates = [
-            (transcript_list.find_manually_created_transcript, ["es"]),
-            (transcript_list.find_generated_transcript, ["es"]),
-            (transcript_list.find_manually_created_transcript, ["en"]),
-            (transcript_list.find_generated_transcript, ["en"]),
-        ]
-        for finder, langs in candidates:
-            try:
-                return TextFormatter().format_transcript(finder(langs).fetch())
-            except NoTranscriptFound:
-                continue
-        raise RuntimeError(f"No transcript available for video {vid_id}")
+        transcripts = list(YouTubeTranscriptApi().list(vid_id))
+        if not transcripts:
+            raise RuntimeError(f"No transcript available for video {vid_id}")
+        # Only the spoken language gets an automatic transcript. Without one,
+        # there is no way to tell translations from the original.
+        spoken = next((t.language_code for t in transcripts if t.is_generated), None)
+        spoken = normalize_language(spoken)
+        best = min(
+            transcripts,
+            key=lambda t: (
+                normalize_language(t.language_code) != spoken,
+                t.is_generated,
+            ),
+        )
+        return TextFormatter().format_transcript(best.fetch())
 
     return await loop.run_in_executor(None, _get)
 
@@ -378,7 +378,9 @@ async def _load_with_docling(
 
         pdf_options = PdfPipelineOptions(do_ocr=enable_ocr)
         if enable_ocr:
-            pdf_options.ocr_options = TesseractCliOcrOptions(lang=["spa", "eng"])
+            pdf_options.ocr_options = TesseractCliOcrOptions(
+                lang=get_settings().OCR_LANGUAGES.split("+")
+            )
         converter = DocumentConverter(
             format_options={
                 InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
@@ -1007,11 +1009,7 @@ class IndexingService:
 
     def _content_language(self, declared: str | None, detected: str | None) -> str:
         """What the client declared wins, then detection, then the default."""
-        for candidate in (declared, detected):
-            code = (candidate or "").lower()[:2]
-            if code in _CONTENT_FTS_CONFIG:
-                return code
-        return self.settings.DEFAULT_LANGUAGE
+        return normalize_language(declared or detected)
 
     async def _handle_index(self, job: IndexingQueue) -> None:
         """
@@ -1134,7 +1132,7 @@ class IndexingService:
                 ]
             )
             doc_source.metadata_tsv = func.to_tsvector(
-                _CONTENT_FTS_CONFIG[content_language], func.unaccent(metadata_text)
+                search_config(content_language), func.unaccent(metadata_text)
             )
             await self.db.commit()
         except BaseException:
@@ -1217,7 +1215,7 @@ class IndexingService:
         if not chunks_data:
             return
 
-        fts_config = _CONTENT_FTS_CONFIG[language]
+        fts_config = search_config(language)
 
         rows = []
         for idx, (chunk_id, content) in enumerate(chunks_data):

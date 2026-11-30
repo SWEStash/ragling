@@ -67,8 +67,8 @@ Indexing runs in the background: `GET /api/v1/documents` shows when the document
   files, web pages and YouTube transcripts.
 - Uses titles, authors, tags and dates when searching, if you provide them.
 - Keeps conversations, remembers facts about each user, and streams its answers.
-- Answers in the user's language. Keyword search is tuned for English and Spanish; other
-  languages rely on semantic search.
+- Works in any language the models know, and answers in the user's, whichever language the
+  documents are in. English is the default.
 - Optionally records traces, prompts and user feedback in Langfuse.
 - Includes an evaluation suite you can [run on your own documents](docs/evaluation.md).
 

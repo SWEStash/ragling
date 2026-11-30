@@ -98,7 +98,7 @@ def upgrade() -> None:
         sa.Column("source_id", sa.String(255), nullable=False),
         sa.Column("source_url", sa.Text, nullable=True),
         sa.Column("title", sa.Text, nullable=True),
-        sa.Column("language", sa.String(10), nullable=False, server_default="es"),
+        sa.Column("language", sa.String(10), nullable=False, server_default="en"),
         sa.Column("status", sa.String(20), nullable=False, server_default="pending"),
         sa.Column("content_hash", sa.String(64), nullable=True),
         sa.Column("char_count", sa.Integer, nullable=True),

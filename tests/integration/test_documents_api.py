@@ -491,6 +491,24 @@ class TestKeywordSearch:
         [(_, score)] = await self._search(api, "nanduzyx", lang="es")
         assert score > 0
 
+    @pytest.mark.parametrize(
+        ("lang", "text", "query"),
+        [
+            ("en", "Zyx models are running faster.", "run"),
+            ("es", "Zyx: las redes aprendieron rápido.", "aprender"),
+            ("fr", "Zyx : les modèles sont rapides.", "modèle"),
+            ("de", "Zyx: die Modelle sind schnell.", "Modell"),
+            ("pt", "Zyx: as redes aprenderam rápido.", "aprender"),
+            ("ru", "Зикс: модели обучаются быстро.", "модель"),
+            ("pl", "Zyx: sieci uczą się szybko.", "szybko"),
+        ],
+    )
+    async def test_other_forms_of_a_word_are_found(self, api, lang, text, query):
+        await api.submit(lang, text=text, language=lang)
+        await api.work()
+        [(name, score)] = await self._search(api, query, lang=lang)
+        assert name == lang and score > 0
+
     async def test_best_match_survives_the_candidate_cut(self, api):
         api.settings.INDEXING_SUMMARIES_ENABLED = False
         for i in range(12):

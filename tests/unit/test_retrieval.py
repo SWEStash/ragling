@@ -7,7 +7,7 @@ Tests cover:
 - Edge cases (missing context key, thread reset)
 - RRF fusion logic (_rrf_fusion) — now returns (Document, float) tuples
 - BM25 search (_bm25_search) — now returns (Document, float) tuples
-- Language-aware BM25: _tokenize_for_language, pg_fts_config param, detected_language propagation
+- Language-aware BM25: pg_fts_config param, detected_language propagation
 - Hybrid retrieve: BM25 always runs (no vector-only mode)
 - rank_filter node (active_context population, turn counter increment)
 - dense_retrieve / sparse_retrieve nodes (state field population)
@@ -17,6 +17,7 @@ Tests cover:
 All external services (Azure OpenAI, PostgreSQL) are mocked.
 """
 
+from collections import Counter
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -75,7 +76,9 @@ class TestRAGAssistantRetrieve:
 
     async def test_invoke_returns_messages(self, rag_assistant):
         config = {"configurable": {"thread_id": "test-thread-1"}}
-        result = await rag_assistant.invoke("What neural networks are there?", config=config)
+        result = await rag_assistant.invoke(
+            "What neural networks are there?", config=config
+        )
         assert "messages" in result
         assert len(result["messages"]) > 0
 
@@ -549,6 +552,8 @@ class TestBM25Search:
             row.id = f"id-{i}"
             row.page_content = content
             row.metadata = {}
+            row.word_counts = Counter(content.lower().split())
+            row.query_words = ["kernel"]
             rows.append(row)
 
         mock_result = MagicMock()
@@ -911,67 +916,6 @@ class TestBM25MinScoreFilter:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 9. TOKENIZE FOR LANGUAGE
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class TestTokenizeForLanguage:
-    """Unit tests for _tokenize_for_language() — the language-aware BM25 tokenizer."""
-
-    def test_spanish_stems_correctly(self):
-        """Spanish Snowball stemmer reduces morphological variants to a common stem."""
-        from rag_api.services.chat import _tokenize_for_language
-
-        tokens = _tokenize_for_language("cortando árboles neuronales", "es")
-        # "cortando" → Spanish stem (e.g. "cort"), "neuronales" → "neuronal"
-        assert len(tokens) > 0
-        # All tokens should be lowercase strings
-        assert all(isinstance(t, str) and t == t.lower() for t in tokens)
-
-    def test_english_stems_correctly(self):
-        """English Snowball stemmer reduces morphological variants to a common stem."""
-        from rag_api.services.chat import _tokenize_for_language
-
-        tokens = _tokenize_for_language("running trees neural", "en")
-        # "running" → "run", "trees" → "tree", "neural" → "neural"
-        assert "run" in tokens
-        assert "tree" in tokens
-
-    def test_spanish_and_english_produce_different_stems(self):
-        """The same word stemmed with different language configs produces different tokens."""
-        from rag_api.services.chat import _tokenize_for_language
-
-        # "cortando" is a Spanish word; the English stemmer should produce a different stem
-        es_tokens = _tokenize_for_language("cortando", "es")
-        en_tokens = _tokenize_for_language("cortando", "en")
-        # They may or may not differ, but both should be non-empty
-        assert len(es_tokens) == 1
-        assert len(en_tokens) == 1
-
-    def test_unknown_language_falls_back_to_spanish(self):
-        """An unrecognised language code falls back to the Spanish Snowball stemmer."""
-        from rag_api.services.chat import _LANG_TO_PG_FTS, _tokenize_for_language
-
-        assert "fr" not in _LANG_TO_PG_FTS  # confirm "fr" is not registered
-        # Should not raise; falls back to Spanish
-        tokens = _tokenize_for_language("test text", "fr")
-        assert len(tokens) > 0
-
-    def test_empty_string_returns_empty_list(self):
-        from rag_api.services.chat import _tokenize_for_language
-
-        assert _tokenize_for_language("", "es") == []
-        assert _tokenize_for_language("", "en") == []
-
-    def test_punctuation_is_stripped(self):
-        """Punctuation and special chars are not returned as tokens."""
-        from rag_api.services.chat import _tokenize_for_language
-
-        tokens = _tokenize_for_language("hello, world! foo-bar.", "en")
-        assert all(t.isalnum() or "_" in t for t in tokens)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
 # 10. LANGUAGE-AWARE BM25 SEARCH
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -1015,14 +959,13 @@ class TestBM25LanguageAwareness:
         params = mock_session.execute.call_args[0][1]
         assert params["pg_fts_config"] == "english"
 
-    async def test_unknown_lang_falls_back_to_default(
+    async def test_unknown_lang_matches_whole_words(
         self, rag_hybrid, mock_db_session_factory
     ):
-        """An unregistered language code falls back to the default FTS config."""
-        await rag_hybrid._bm25_search("query", k=5, lang="fr")
+        await rag_hybrid._bm25_search("query", k=5, lang="pl")
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value
         params = mock_session.execute.call_args[0][1]
-        assert params["pg_fts_config"] == "english"
+        assert params["pg_fts_config"] == "simple"
 
     async def test_sql_includes_metadata_tsv_branch_with_unaccent(
         self, rag_hybrid, mock_db_session_factory

@@ -19,6 +19,7 @@ BEFORE importing those modules, or must mock the relevant objects.
 # dev config or the values integration tests need.
 # ---------------------------------------------------------------------------
 import os as _os
+from collections import Counter
 from pathlib import Path as _Path
 
 from dotenv import dotenv_values as _dotenv_values
@@ -234,6 +235,8 @@ def mock_db_session_factory(sample_documents):
         row.id = f"chunk-id-{i}"
         row.page_content = doc.page_content
         row.metadata = doc.metadata
+        row.word_counts = Counter(doc.page_content.lower().split())
+        row.query_words = list(row.word_counts)
         mock_rows.append(row)
 
     mock_result = MagicMock()

@@ -88,7 +88,11 @@ class TestMemoryCRUDEndpoints:
 
         await e2e_client.put(
             f"{prefix}/memory/name",
-            json={"key": "name", "content": "Their name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "Their name is Sam",
+                "category": "identity",
+            },
         )
         await e2e_client.put(
             f"{prefix}/memory/name",
@@ -106,7 +110,11 @@ class TestMemoryCRUDEndpoints:
 
         await e2e_client.put(
             f"{prefix}/memory/name",
-            json={"key": "name", "content": "Their name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "Their name is Sam",
+                "category": "identity",
+            },
         )
         resp = await e2e_client.delete(f"{prefix}/memory/name")
         assert resp.status_code == 204
@@ -166,7 +174,9 @@ class TestMemoryInfluencesResponse:
 
         resp = await e2e_client.post(
             f"{prefix}/responses/",
-            json={"input": "Can you give me an example of data leakage in my line of work?"},
+            json={
+                "input": "Can you give me an example of data leakage in my line of work?"
+            },
         )
         assert resp.status_code == 200
         answer = resp.json()["output_text"].lower()

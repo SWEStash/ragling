@@ -24,7 +24,7 @@ def upgrade() -> None:
     # 1. Add language column to indexing_queue
     op.add_column(
         "indexing_queue",
-        sa.Column("language", sa.String(10), nullable=False, server_default="es"),
+        sa.Column("language", sa.String(10), nullable=False, server_default="en"),
     )
 
     # 2. Drop old deduplication index on (source_type, source_id),

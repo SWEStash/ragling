@@ -18,8 +18,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ── Stage 2: runtime ──────────────────────────────────────────────────────
 FROM python:3.12-slim@sha256:bf73779de6dbd030f3d189eeeb246286965832761ace318c1518300f76c0840d AS runtime
 
+# Languages of scanned text, as in the setting of the same name: "eng+fra"
+ARG OCR_LANGUAGES="eng"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa libarchive-tools libpq5 \
+    tesseract-ocr $(echo "$OCR_LANGUAGES" | tr '+_' '\n-' | sed 's/^/tesseract-ocr-/') \
+    libarchive-tools libpq5 \
     libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r app && useradd -r -g app app

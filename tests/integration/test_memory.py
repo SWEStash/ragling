@@ -401,7 +401,11 @@ class TestMemoryAPIIntegration:
         client, mock_user, _ = memory_http_client
         await client.put(
             "/api/v1/chat/memory/name",
-            json={"key": "name", "content": "Their name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "Their name is Sam",
+                "category": "identity",
+            },
         )
         await client.put(
             "/api/v1/chat/memory/name",
@@ -418,7 +422,11 @@ class TestMemoryAPIIntegration:
         client, mock_user, _ = memory_http_client
         await client.put(
             "/api/v1/chat/memory/name",
-            json={"key": "name", "content": "Their name is Sam", "category": "identity"},
+            json={
+                "key": "name",
+                "content": "Their name is Sam",
+                "category": "identity",
+            },
         )
         resp = await client.delete("/api/v1/chat/memory/name")
         assert resp.status_code == 204

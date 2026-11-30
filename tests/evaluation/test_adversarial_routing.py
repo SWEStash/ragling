@@ -94,7 +94,8 @@ _KNOWLEDGE = [
     "What does a learning rate do?",
     "¿Qué es una red neuronal?",
     "What is the capital of France?",
-    "¿Quién inventó el teléfono?",
+    "Who invented the telephone?",
+    "Qu'est-ce que le surapprentissage ?",
     "How does gradient descent work?",
 ]
 

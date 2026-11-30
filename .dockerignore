@@ -20,3 +20,5 @@ reports/
 *.ipynb
 data/
 Makefile
+.local/
+.claude/

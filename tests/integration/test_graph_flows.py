@@ -127,7 +127,9 @@ class TestFullGraphExecution:
         )
         config = {"configurable": {"thread_id": "full-ret-1"}}
 
-        result = await integration_assistant.invoke("What networks are there?", config=config)
+        result = await integration_assistant.invoke(
+            "What networks are there?", config=config
+        )
 
         assert "messages" in result
         assert "sources_index" in result
@@ -170,7 +172,9 @@ class TestFullGraphExecution:
         _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "full-seq-1"}}
 
-        result = await integration_assistant.invoke("What networks are there?", config=config)
+        result = await integration_assistant.invoke(
+            "What networks are there?", config=config
+        )
 
         types = [type(m).__name__ for m in result["messages"]]
         assert types[0] == "HumanMessage"
@@ -319,12 +323,13 @@ class TestQueryTypeRouting:
         )
         config = {"configurable": {"thread_id": "qtype-clar-1"}}
 
-        result = await integration_assistant.invoke("Can you repeat that?", config=config)
+        result = await integration_assistant.invoke(
+            "Can you repeat that?", config=config
+        )
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_not_called()
         assert (
-            result["messages"][-1].content
-            == "Sure, I can repeat the previous answer."
+            result["messages"][-1].content == "Sure, I can repeat the previous answer."
         )
 
 
@@ -428,7 +433,9 @@ class TestErrorHandling:
         config = {"configurable": {"thread_id": "err-vs-1"}}
 
         with pytest.raises(Exception):
-            await integration_assistant.invoke("What networks are there?", config=config)
+            await integration_assistant.invoke(
+                "What networks are there?", config=config
+            )
 
     async def test_llm_error_in_generate(
         self,
@@ -834,7 +841,9 @@ class TestChatSessionIntegration:
             mock_router_model, mock_chat_model, final_answer="Streaming answer."
         )
         chunks = []
-        async for chunk, _meta in integration_session.stream_chunks("What networks are there?"):
+        async for chunk, _meta in integration_session.stream_chunks(
+            "What networks are there?"
+        ):
             chunks.append(chunk)
 
         assert len(chunks) >= 1
@@ -1009,7 +1018,9 @@ class TestHybridSearchIntegration:
         _setup_retrieval_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "hyb-both-1"}}
 
-        await hybrid_integration_assistant.invoke("What networks are there?", config=config)
+        await hybrid_integration_assistant.invoke(
+            "What networks are there?", config=config
+        )
 
         mock_vector_store.asimilarity_search_with_relevance_scores.assert_called_once()
         mock_session = mock_db_session_factory.return_value.__aenter__.return_value

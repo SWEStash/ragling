@@ -36,11 +36,11 @@ def downgrade() -> None:
         "document_sources",
         "language",
         nullable=False,
-        server_default="es",
+        server_default="en",
     )
     op.alter_column(
         "indexing_queue",
         "language",
         nullable=False,
-        server_default="es",
+        server_default="en",
     )

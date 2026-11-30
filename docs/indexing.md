@@ -36,7 +36,8 @@ At least one file, URL or non-empty text is required.
 
 Accepted files: PDF, DOCX, PPTX, XLSX, HTML, Markdown, plain text, images (OCR) and
 ZIP or RAR archives of those. The exact list is `UPLOAD_EXTENSIONS` in
-`rag_api/services/indexing.py`. YouTube URLs are indexed from their transcript.
+`rag_api/services/indexing.py`. YouTube URLs are indexed from their transcript,
+in the language spoken in the video when it can be told.
 
 ## 2. Tables
 
@@ -94,11 +95,15 @@ space: `scripts/cleanup_orphan_chunks.py` finds and removes them.
 
 ## 5. Keyword index
 
-`content_tsv` uses PostgreSQL's `english` or `spanish` configuration, chosen in this
-order: the `language` sent by the client, the detected one, `DEFAULT_LANGUAGE`. Text in
-other languages is indexed with the default configuration, so keyword search on it is
-weaker; semantic search does not depend on this. To add a language, extend
-`_CONTENT_FTS_CONFIG` in `indexing.py` and `_LANG_TO_PG_FTS` in `chat.py` together.
+Each document is indexed in one language, chosen in this order: the `language` sent by the
+client, the detected one, `DEFAULT_LANGUAGE` (English). PostgreSQL knows the word forms of
+about 30 languages, so "running" finds "run", and the same in French or Russian. In other
+languages keyword search matches whole words only. In languages written without spaces, such
+as Chinese or Japanese, it finds little, and semantic search does the work. The table is in
+`rag_api/services/languages.py`.
+
+A question only matches keywords in its own language. Questions in one language about
+documents in another rely on semantic search.
 
 `document_sources.metadata_tsv` indexes title, authors, tags and date the same way. Both
 sides go through `unaccent`, so `Garcia` finds `García`.
@@ -139,5 +144,6 @@ scans the whole collection.
 PDF and image parsing uses Docling's layout and table models. The Docker image downloads
 them while building, so the running container needs no access to Hugging Face. Outside
 Docker they are downloaded on first use. OCR uses Tesseract, which has to be installed
-with the language packs you need; the image includes English and Spanish. RAR archives need
+with the language packs you need. English is the default; for others set `OCR_LANGUAGES`, for
+example `eng+fra`, and rebuild the image. RAR archives need
 `bsdtar` (package `libarchive-tools`), also included.

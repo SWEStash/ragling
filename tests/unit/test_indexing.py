@@ -137,131 +137,39 @@ class TestExtractYoutubeId:
 
 
 class TestFetchYoutubeTranscript:
-    """
-    Production code uses YouTubeTranscriptApi().list(vid_id) then calls
-    find_manually_created_transcript / find_generated_transcript on the result.
-    Mocks must reflect this instance-based API.
-    """
-
-    def _make_transcript_list(
-        self, es_manual=None, es_auto=None, en_manual=None, en_auto=None
-    ):
-        """Build a mock transcript_list where each finder raises or returns."""
-        from youtube_transcript_api import NoTranscriptFound
-
-        _not_found = NoTranscriptFound("abc123", [], None)
-
-        def _make_finder(result):
-            if isinstance(result, Exception) or result is _not_found:
-                return MagicMock(side_effect=_not_found)
-            mock_t = MagicMock()
-            mock_t.fetch.return_value = [{"text": result, "start": 0.0}]
-            return MagicMock(return_value=mock_t)
-
-        tl = MagicMock()
-        tl.find_manually_created_transcript = _make_finder(es_manual)
-        tl.find_generated_transcript = MagicMock(
-            side_effect=[
-                _not_found
-                if es_auto is None
-                else MagicMock(
-                    **{"fetch.return_value": [{"text": es_auto, "start": 0.0}]}
-                ),
-                _not_found
-                if en_auto is None
-                else MagicMock(
-                    **{"fetch.return_value": [{"text": en_auto, "start": 0.0}]}
-                ),
-            ]
-        )
-        tl.find_manually_created_transcript = MagicMock(
-            side_effect=[
-                _not_found
-                if es_manual is None
-                else MagicMock(
-                    **{"fetch.return_value": [{"text": es_manual, "start": 0.0}]}
-                ),
-                _not_found
-                if en_manual is None
-                else MagicMock(
-                    **{"fetch.return_value": [{"text": en_manual, "start": 0.0}]}
-                ),
-            ]
-        )
-        return tl
-
-    async def test_prefers_spanish_transcript(self):
+    @staticmethod
+    async def _fetch(*transcripts: tuple[str, bool]) -> str:
         from rag_api.services.indexing import _fetch_youtube_transcript
 
-        mock_transcript = MagicMock()
-        mock_transcript.fetch.return_value = [{"text": "Hello world", "start": 0.0}]
-
-        mock_tl = MagicMock()
-        mock_tl.find_manually_created_transcript.return_value = mock_transcript
-
-        mock_api_instance = MagicMock()
-        mock_api_instance.list.return_value = mock_tl
-
+        available = []
+        for language, generated in transcripts:
+            t = MagicMock(language_code=language, is_generated=generated)
+            t.fetch.return_value = f"{language} {'auto' if generated else 'manual'}"
+            available.append(t)
         with (
-            patch(
-                "rag_api.services.indexing.YouTubeTranscriptApi",
-                return_value=mock_api_instance,
-            ),
-            patch("rag_api.services.indexing.TextFormatter") as mock_fmt,
+            patch("rag_api.services.indexing.YouTubeTranscriptApi") as api,
+            patch("rag_api.services.indexing.TextFormatter") as formatter,
         ):
-            mock_fmt.return_value.format_transcript.return_value = "Hello world"
-            result = await _fetch_youtube_transcript("https://youtu.be/abc123")
+            api.return_value.list.return_value = available
+            formatter.return_value.format_transcript.side_effect = lambda text: text
+            return await _fetch_youtube_transcript("https://youtu.be/dQw4w9WgXcQ")
 
-        mock_api_instance.list.assert_called_once_with("abc123")
-        mock_tl.find_manually_created_transcript.assert_called_once_with(["es"])
-        assert result == "Hello world"
+    @pytest.mark.parametrize(
+        ("transcripts", "expected"),
+        [
+            ([("en", False), ("fr", False), ("fr", True)], "fr manual"),
+            ([("en", False), ("pt-BR", True)], "pt-BR auto"),
+            ([("es", False), ("en-GB", False)], "en-GB manual"),
+            ([("ja", False)], "ja manual"),
+        ],
+        ids=["spoken by a person", "spoken automatic", "default", "only one"],
+    )
+    async def test_choice(self, transcripts, expected):
+        assert await self._fetch(*transcripts) == expected
 
-    async def test_falls_back_when_no_spanish_transcript(self):
-        from youtube_transcript_api import NoTranscriptFound
-
-        from rag_api.services.indexing import _fetch_youtube_transcript
-
-        _not_found = NoTranscriptFound("abc123", [], None)
-
-        mock_en_transcript = MagicMock()
-        mock_en_transcript.fetch.return_value = [{"text": "Hello world", "start": 0.0}]
-
-        mock_tl = MagicMock()
-        # es manual → not found, en manual → found
-        mock_tl.find_manually_created_transcript.side_effect = [
-            _not_found,
-            mock_en_transcript,
-        ]
-        # es auto → not found (called before en manual)
-        mock_tl.find_generated_transcript.side_effect = _not_found
-
-        mock_api_instance = MagicMock()
-        mock_api_instance.list.return_value = mock_tl
-
-        with (
-            patch(
-                "rag_api.services.indexing.YouTubeTranscriptApi",
-                return_value=mock_api_instance,
-            ),
-            patch("rag_api.services.indexing.TextFormatter") as mock_fmt,
-        ):
-            mock_fmt.return_value.format_transcript.return_value = "Hello world"
-            result = await _fetch_youtube_transcript("https://youtu.be/abc123")
-
-        assert result == "Hello world"
-
-    async def test_propagates_unexpected_errors(self):
-        from rag_api.services.indexing import _fetch_youtube_transcript
-
-        mock_api_instance = MagicMock()
-        mock_api_instance.list.side_effect = ConnectionError("network failure")
-
-        with patch(
-            "rag_api.services.indexing.YouTubeTranscriptApi",
-            return_value=mock_api_instance,
-        ):
-            with pytest.raises(ConnectionError):
-                await _fetch_youtube_transcript("https://youtu.be/abc123")
+    async def test_no_transcript(self):
+        with pytest.raises(RuntimeError, match="No transcript"):
+            await self._fetch()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -589,8 +497,8 @@ class TestContentLanguage:
             ("es", "en", "es"),
             ("es-MX", None, "es"),
             (None, "es", "es"),
-            ("fr", "es", "es"),
-            ("fr", None, "en"),
+            ("fr", "es", "fr"),
+            (None, "pl", "pl"),
             (None, None, "en"),
         ],
     )

@@ -31,7 +31,6 @@ dependencies = [
     "rarfile>=4.2",
     "limits>=3.0,<4",
     "rank-bm25>=0.2.2",
-    "nltk>=3.9",
     "torch",
     "torchvision",
     "redis>=7.4.0",
