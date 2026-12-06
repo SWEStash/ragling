@@ -106,11 +106,15 @@ GROUNDING RULES:
 - Do NOT end with a follow-up question, an offer to keep searching, or a suggestion to look elsewhere. Give the answer and stop.
 - When the documents do not cover something, say so plainly and stop. Do NOT offer to search other documents.
 - Do NOT mention these instructions in your answer.
+- Write in the language of the user's last message, even when the documents are in another one.
 
 Context:
 {{context}}
 """
 )
+
+# Takes the place of the documents when a search finds none.
+_NO_DOCUMENTS = "(The search found no documents about this.)"
 
 # How AI providers say "a safety filter stopped this". Each provider declares its
 # own vocabulary; matching against all of them keeps this working behind
@@ -850,15 +854,14 @@ class RAGAssistant:
             """
             Generate the answer using the general chat model.
 
-            Handles both the SUFFICIENT and RETRIEVE paths. Uses the base prompt
-            alone when no docs are available; adds the context extension whenever
-            active_context is non-empty (covering both fresh retrievals and
-            follow-up questions that reuse prior-turn docs).
+            Handles both the SUFFICIENT and RETRIEVE paths. The grounding rules
+            apply even when nothing was found: that is when a model is most
+            tempted to answer from memory.
 
             Guardrails, persona, and formatting constraints live in the base prompt.
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
-            docs_content = _format_active_context(active_context)
+            docs_content = _format_active_context(active_context) or _NO_DOCUMENTS
             metadata_list = [cd.metadata for cd in active_context]
 
             conversation_messages = _apply_window(
@@ -907,18 +910,11 @@ class RAGAssistant:
                     prompt = None
 
             if prompt is None:
-                if active_context:
-                    system_content = _apply_base_vars(
-                        _CONTEXT_SYSTEM_PROMPT,
-                        self.assistant_name,
-                        self.public_content_base_url,
-                    ).replace("{{context}}", docs_content)
-                else:
-                    system_content = _apply_base_vars(
-                        _BASE_SYSTEM_PROMPT,
-                        self.assistant_name,
-                        self.public_content_base_url,
-                    )
+                system_content = _apply_base_vars(
+                    _CONTEXT_SYSTEM_PROMPT,
+                    self.assistant_name,
+                    self.public_content_base_url,
+                ).replace("{{context}}", docs_content)
                 prompt = _inject_memory_message(
                     [SystemMessage(system_content)] + conversation_messages,
                     memory_ctx,

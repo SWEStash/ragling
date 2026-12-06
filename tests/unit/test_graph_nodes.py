@@ -32,6 +32,7 @@ from rag_api.services.chat import (
     _ANSWER_NODES,
     _BASE_SYSTEM_PROMPT,
     _CONTEXT_SYSTEM_PROMPT,
+    _NO_DOCUMENTS,
     _PROMPT_CACHE_TTL,
     _ROUTER_SYSTEM_PROMPT,
     RAGAssistant,
@@ -414,10 +415,10 @@ class TestGenerateNode:
                 "AI messages with tool_calls should be filtered out"
             )
 
-    async def test_sufficient_path_uses_base_prompt_only(
+    async def test_grounding_rules_apply_without_documents(
         self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """SUFFICIENT path with empty active_context should use base prompt only."""
+        """Otherwise the model answers from memory when nothing was found."""
         _setup_sufficient_path(mock_router_model, mock_chat_model)
         config = {"configurable": {"thread_id": "gen-sufficient-1"}}
 
@@ -426,8 +427,8 @@ class TestGenerateNode:
         generate_call_args = mock_chat_model.ainvoke.call_args[0][0]
         system_msg = generate_call_args[0]
         assert isinstance(system_msg, SystemMessage)
-        # No docs in active_context on a fresh thread → no context extension
-        assert "retrieved context" not in system_msg.content
+        assert "GROUNDING RULES" in system_msg.content
+        assert _NO_DOCUMENTS in system_msg.content
 
 
 # ---------------------------------------------------------------------------
