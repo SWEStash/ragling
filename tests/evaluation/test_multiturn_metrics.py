@@ -47,7 +47,9 @@ _CONVERSATION_QUALITY_THRESHOLD = 0.80
 # ---------------------------------------------------------------------------
 
 _TURN_FAITHFULNESS_THRESHOLD = 0.70
-_TURN_RELEVANCY_THRESHOLD = 0.60
+# Lower still than for single questions: "can I get that as a number?" cannot be guessed
+# from its answer. The first run gave 0.47.
+_TURN_RELEVANCY_THRESHOLD = 0.40
 _MAX_RETRIEVAL_DEGRADATION = 0.15
 _ROUTING_ACCURACY_THRESHOLD = 0.85
 

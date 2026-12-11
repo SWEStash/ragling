@@ -261,8 +261,11 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 
 - **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) on `text-embedding-3-small` vectors
   (1536 dimensions).
-- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.5) are dropped
-  before entering `rank_filter`.
+- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped
+  before entering `rank_filter`. The right value depends on the embedding model. With
+  `text-embedding-3-small`, 0.5 dropped useful passages, above all when the question and
+  the document were in different languages. `tests/evaluation/test_retrieval.py` measures
+  this for the cost of a few embedding calls.
 - **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
 - **Availability filter**: unlike the sparse path, the vector search cannot join
@@ -401,14 +404,11 @@ than from state.
 2. **Select prompt template**:
    - **Langfuse path**: fetches `RAG_CONTEXT_PROMPT_NAME` only. That prompt already
      contains the base prompt composed with the grounding rules, and `{{context}}`
-     simply renders empty when the pool is. There is no branch here.
-   - **Fallback path** (Langfuse unavailable): `_CONTEXT_SYSTEM_PROMPT` when
-     `active_context` is non-empty — covering both `retrieve` turns (fresh docs) and
-     `sufficient` turns (prior-turn docs still in pool) — and `_BASE_SYSTEM_PROMPT`
-     alone when it is empty, which happens on a `sufficient` turn at the very start of
-     a conversation. Note `_CONTEXT_SYSTEM_PROMPT` is literally
-     `_BASE_SYSTEM_PROMPT + grounding rules`, so the role, scope and safety locks
-     reach `generate` either way.
+     is filled in.
+   - **Fallback path** (Langfuse unavailable): `_CONTEXT_SYSTEM_PROMPT`, which is
+     `_BASE_SYSTEM_PROMPT` plus the grounding rules.
+   - When nothing was found, both say so in place of the documents (`_NO_DOCUMENTS`).
+     Without the grounding rules, models tend to answer from memory in that case.
 3. **Build conversation**: filter `state["messages"]` to chat-visible messages
    (`human`, `system`, `ai` without `tool_calls`), then apply `_apply_window` to cap
    at `CONVERSATION_MESSAGE_WINDOW`.
@@ -537,7 +537,7 @@ All settings are in `rag_api/config.py` (`Settings` class):
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `RAG_THRESHOLD_SCORE` | `0.5` | Cosine similarity floor for dense results |
+| `RAG_THRESHOLD_SCORE` | `0.3` | Cosine similarity floor for dense results |
 | `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0 = no filter) |
 | `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
 | `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |

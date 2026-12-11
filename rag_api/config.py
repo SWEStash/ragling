@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     OCR_LANGUAGES: str = Field("eng", pattern=r"^\w+(\+\w+)*$")
 
     # RAG_TUNING
-    RAG_THRESHOLD_SCORE: float = Field(0.5)
+    RAG_THRESHOLD_SCORE: float = Field(0.3)
     RAG_ASSISTANT_NAME: str = Field("Assistant")
     # Name of the Langfuse text prompt used by the router node.
     RAG_ROUTER_PROMPT_NAME: str = Field("rag-router")
