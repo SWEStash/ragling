@@ -13,7 +13,7 @@ message queue.
 ## How it keeps costs down
 
 - **It only searches when it needs to.** A small model reads each message first. Greetings
-  and follow-ups the conversation already answers skip the search.
+  never reach the main model, and rewording an answer does not search again.
 - **Small model for small jobs.** Routing, titles and summaries can use a cheaper model
   than the answers.
 - **Two searches, no paid reranker.** Meaning (vectors) and exact words (BM25) are combined
@@ -24,6 +24,21 @@ message queue.
   your budget as a free writing assistant. Each user also has a rate limit.
 - **Any provider, or none.** OpenAI, Azure, Anthropic, Google, Bedrock, Mistral, or local
   models through Ollama.
+
+**What it cost us:**
+
+| | Cost per 1,000 | Median time |
+|---|---|---|
+| New questions | $2.25 | 6 s |
+| Follow-up questions | $2.86 | 6 s |
+| Greetings | $0.14 | 3 s |
+| Documents indexed (about 2,000 tokens each) | $0.58 | |
+
+Measured in December 2026 on the nine sample documents with GPT-5 mini for answers, GPT-5
+nano for the small jobs and `text-embedding-3-small`, all through Azure, with reasoning set to
+low. Dollars come from the tokens used and OpenAI's list prices, not from a bill. Hosting is
+extra. [Measure your own](docs/evaluation.md#measuring-cost), and see
+[how good the answers were](docs/evaluation.md#results-on-the-samples).
 
 ## Quick start
 

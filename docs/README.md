@@ -9,7 +9,7 @@ Developer and operator documentation.
 | [providers.md](providers.md) | Everyone | Choosing, mixing and adding AI providers |
 | [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M ), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |
 | [testing.md](testing.md) | Devs | Four-tier test pyramid, fixtures, patterns, endpoint coverage matrix, test-data architecture |
-| [evaluation.md](evaluation.md) | Devs | Ragas evaluation lifecycle, dataset generation, seeding, Langfuse integration, thresholds, LLM cost budget |
+| [evaluation.md](evaluation.md) | Devs | Ragas evaluation lifecycle, dataset generation, seeding, Langfuse integration, thresholds, results and what a run costs |
 | [observability_backend.md](observability_backend.md) | Devs | How to add a feedback/observability backend (protocol pattern, step-by-step) |
 
 ## Diagrams

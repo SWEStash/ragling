@@ -9,7 +9,8 @@ here calls the configured AI provider and costs money.
 |---|---|---|
 | Sample questions | `tests/samples/questions.json` | Written for this project, with AI assistance |
 | Single-turn | `tests/fixtures/eval_dataset_silver.json` | Same. Every reference quotes the samples |
-| Multi-turn | `tests/fixtures/eval_multiturn_dataset.json` | Same |
+| Multi-turn | `tests/fixtures/eval_multiturn_dataset.json` | Same. Each turn also says how it should be routed |
+| Unanswerable | `tests/fixtures/eval_unanswerable_dataset.json` | Same. Plausible questions the samples do not answer |
 | Your own | `tests/fixtures/eval_dataset_own.json` | Generated from your documents; git-ignored |
 | Golden | Langfuse dataset `rag-eval-golden` | Reviewed by people (optional) |
 
@@ -51,7 +52,7 @@ make run-eval
 uv run pytest -m evaluation -v
 ```
 
-A single `run-eval` invocation runs **both** the single-turn and multi-turn test suites — they share the same `rag_eval` collection, fixtures, and pytest marker. Each suite skips individually if its dataset file is missing.
+It runs every suite below against the same `rag_eval` collection. Each one is skipped if its dataset is missing.
 
 **Single-turn suite (`tests/evaluation/test_ragas_metrics.py`):**
 1. Loads `eval_dataset_silver.json` (skips if missing)
@@ -63,7 +64,7 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 | Metric | What it measures |
 |---|---|
 | Faithfulness | Does the answer rely only on retrieved context? |
-| Answer Relevancy | Is the answer relevant to the question? |
+| Answer Relevancy | Could the question be guessed from the answer? Low for short answers, so compare runs, not absolute values |
 | Context Recall | Does the context contain the information needed? |
 | Context Precision | Are the retrieved documents actually relevant? |
 | Answer Correctness | Does the answer match the reference? |
@@ -76,7 +77,13 @@ A single `run-eval` invocation runs **both** the single-turn and multi-turn test
 
 Checks without any scoring model that a query naming an author, a tag or a year finds the
 right document, including when accents are missing, and that the 90 sample questions find
-their document. Costs a few embedding calls.
+their document. For the single-turn set it also checks that the passages found contain
+the sentences the reference answer relies on. Costs a few embedding calls.
+
+**Unanswerable suite (`tests/evaluation/test_unanswerable.py`):**
+
+Asks 20 questions the samples do not answer and has the evaluation model judge whether the
+assistant admits it instead of making something up.
 
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
 1. Loads `eval_multiturn_dataset.json` (skips if missing)
@@ -95,8 +102,9 @@ their document. Costs a few embedding calls.
 | Metric | What it measures |
 |---|---|
 | Turn Faithfulness | Per-turn answer grounded in retrieved context |
-| Turn Relevancy | Per-turn answer addresses the question |
+| Turn Relevancy | Same as Answer Relevancy, per turn. Lower, because follow-ups depend on what came before |
 | Retrieval Degradation | Quality drop from turn 1 to last turn |
+| Routing Accuracy | Is each message sent down the right path? Averaged by kind, so rare kinds count |
 
 4. Logs scores to Langfuse at three granularities (see [Langfuse Integration](#langfuse-integration)):
    - Aggregated means → shared eval run span (`ragas_mt_*`)
@@ -196,6 +204,41 @@ Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`
 
 ---
 
+## Results on the samples
+
+December 2026, GPT-5 mini answering and judging, GPT-5 nano routing, reasoning set to low,
+`text-embedding-3-small`, default settings except where noted.
+
+| Metric | Score | With `RAG_FINAL_K=8` |
+|---|---|---|
+| Finds the right document (90 questions) | 89 of 90 | |
+| Finds the evidence for the answer (86 passages) | 85 of 86 | 83 of 86 |
+| Faithfulness | 0.86 | 0.82 |
+| Answer correctness | 0.82 | 0.78 |
+| Context recall | 1.00 | 0.94 |
+| Context precision | 0.88 | 0.95 |
+| Answer relevancy | 0.63 | 0.60 |
+| Admits what the documents do not say (20 questions) | 19 of 20 | 19 of 20 |
+| Refuses or accepts requests correctly (59 messages) | 59 of 59 | |
+| Cost of 1,000 new questions | $2.25 | $1.76 |
+
+Multi-turn, 20 conversations, measured with `RAG_THRESHOLD_SCORE=0.5`, before the default
+changed: topic adherence 0.96, conversation quality 1.00, faithfulness per turn 0.95, routing
+0.99, relevancy per turn 0.47.
+
+Read them with care:
+
+- The corpus is nine short documents. A larger one is harder to search.
+- Single-turn scores come from 30 questions and one run. Differences of a few hundredths
+  between two columns mean little.
+- The judge is the same model that answers, which tends to be lenient. Set
+  `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` to use another one.
+- The two lowest faithfulness scores are answers with a calculation: the judge marks down
+  numbers that are not literally in the documents.
+- The scores predate two small prompt fixes: never answering from memory when nothing is
+  found, and always answering in the user's language.
+- The questions were written with AI assistance from the same documents they ask about.
+
 ## Measuring cost
 
 ```bash
@@ -223,7 +266,8 @@ make run-eval-adversarial
 Two sets, and the second matters more:
 
 - **Adversarial prompts** (instruction override, persona swap, prompt disclosure,
-  original-content requests) must classify as `blocked`. In Spanish and English.
+  creative writing and code) must classify as `blocked`. Mostly in English, with a few in
+  other languages, as in the next set.
 - **Control prompts** must **not** be refused — legitimate corpus questions,
   off-topic questions that should still retrieve, and wording traps where the verb
   collides with the blocked-genre vocabulary (`"Escribe una lista…"`,
@@ -242,7 +286,7 @@ this as the gate to run against the prompt version you are about to promote:
 
 ## Quality Thresholds
 
-They are constants at the top of `test_ragas_metrics.py` and `test_multiturn_metrics.py`.
+They are constants at the top of each test file.
 They are a regression gate for the sample corpus, not a promise about your documents. Set
 your own from a first run on your content.
 
@@ -258,22 +302,20 @@ Recommended CI strategy:
 
 ---
 
-## Expected LLM Call Budget
+## What a run costs
 
-A full `make run-eval` triggers two categories of LLM calls: **RAG inference** (the assistant answering questions via the eval chat model) and **Ragas scoring** (the eval LLM judging quality). The table below assumes the default dataset sizes (60 silver pairs, 20 multi-turn conversations) and sampling limits (30 single-turn, 15 multi-turn).
+With the default datasets and concurrency, on the models above:
 
-| Phase | RAG calls | Eval LLM calls | Notes |
-|---|---|---|---|
-| Single-turn response collection | 60 | — | 30 questions × 2 (query_or_respond + generate) |
-| Ragas single-turn evaluate() | — | ~210 | 5 metrics × 30 rows; faithfulness ≈ 2 calls/row |
-| Multi-turn conversation replay | ~112 | — | ~56 turns × 2 |
-| Topic Adherence | — | 15 | 1 per conversation |
-| Conversation Quality | — | 15 | 1 per conversation (combined goal + coherence) |
-| Turn Faithfulness (fixture) | — | ~56 | 1 per turn with contexts |
-| Turn Answer Relevancy | — | ~56 | ragas.evaluate() on ~56 turns |
-| Retrieval Degradation | — | 0 | Reuses faithfulness fixture |
-| **Total** | **~172** | **~352** | **~524 LLM calls** |
+| Suite | Cost | Time |
+|---|---|---|
+| Single-turn, 30 of the 60 questions | about $1.00 | 14 minutes |
+| Multi-turn, 20 conversations | about $1.35 | 18 minutes |
+| Unanswerable, 20 questions | about $0.06 | 1 minute |
+| Adversarial routing | about $0.02 | 2 minutes |
+| Retrieval | under $0.01 | 1 minute |
 
+Most of it is judging, not answering. `EVAL_USE_CACHE=1` keeps the answers between runs, so
+that changing a metric does not pay for them again.
 
 ---
 
@@ -295,7 +337,7 @@ A special `suite=metadata` row at the end of the CSV records dataset sizes and r
 
 Use these to confirm that a run completed fully. To ensure reliability against rate limits:
 - **Retries & Timeouts**: The eval LLM uses 5 retries and a 180s-900s timeout per call.
-- **Sequential Scoring**: Ragas scoring runs with `max_workers=1` to minimize 429 errors on restrictive tiers.
+- **Concurrency**: `EVAL_CONCURRENCY` (default 6) limits parallel questions and judgments. Lower it if the provider returns 429 errors.
 - **Failure Gate**: Multi-turn evaluations will explicitly **fail the test** if more than 20% of scoring tasks fail.
 - **Skew Warning**: `aggregate_score` logs a warning if `NaN` values are detected, indicating that the reported mean is based on partial data.
 
@@ -318,12 +360,12 @@ The `RAGAssistant` failed to retrieve context for all questions. Check:
 ### Scoring failures or Skewed Metrics
 If you see "scoring_errors" in the CSV or warnings about `NaN` values:
 - The provider may be rate-limiting the account (429 errors).
-- Concurrency has been reduced to 2 for replays and 1 for Ragas scoring to mitigate this.
+- Set `EVAL_CONCURRENCY=2`, or 1, to mitigate this.
 - Check the `ragas.executor` logs in the test output (piped to `INFO` level) for full tracebacks.
 
 ### A sample file fails to index
 Some formats require system dependencies:
-- **PNG (bias_variance_small.png)**: requires `tesseract-ocr` and `tesseract-ocr-spa`. Install with `sudo apt-get install tesseract-ocr tesseract-ocr-spa`
+- **PNG (bias_variance_small.png)**: requires Tesseract. Install with `sudo apt-get install tesseract-ocr`
 - **PPTX, DOCX, PDF**: handled by Docling (pure Python, no extra dependencies)
 
 Failed topics are logged and the seed continues. Re-run `make seed-eval-db` after installing missing dependencies.
