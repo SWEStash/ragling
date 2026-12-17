@@ -45,7 +45,7 @@ extra. [Measure your own](docs/evaluation.md#measuring-cost), and see
 You need Docker and an API key from an AI provider.
 
 ```bash
-git clone <this repository> ragling && cd ragling
+git clone https://github.com/SWEStash/ragling.git && cd ragling
 cp .env.example .env
 ```
 
