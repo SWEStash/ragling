@@ -73,7 +73,7 @@ It runs every suite below against the same `rag_eval` collection. Each one is sk
 7. Logs scores to Langfuse (if credentials are real): per-question scores to each question's trace (`ragas_*`) and aggregated means to the shared eval run span
 8. Generates a per-question-type breakdown (single-hop vs multi-hop)
 
-**Retrieval suite (`tests/evaluation/test_retrieval.py`):**
+**Retrieval suite (`tests/evaluation/test_retrieval_quality.py`):**
 
 Checks without any scoring model that a query naming an author, a tag or a year finds the
 right document, including when accents are missing, and that the 90 sample questions find

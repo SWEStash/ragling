@@ -264,7 +264,7 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 - **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped
   before entering `rank_filter`. The right value depends on the embedding model. With
   `text-embedding-3-small`, 0.5 dropped useful passages, above all when the question and
-  the document were in different languages. `tests/evaluation/test_retrieval.py` measures
+  the document were in different languages. `tests/evaluation/test_retrieval_quality.py` measures
   this for the cost of a few embedding calls.
 - **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
