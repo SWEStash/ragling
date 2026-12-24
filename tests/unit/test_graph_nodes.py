@@ -998,8 +998,8 @@ class TestBlockedPath:
     ):
         """AIMessage does not generate an id on its own.
 
-        Without an explicit id, ResponseObject.id, the conversations API and the
-        web UI feedback button (which keys on message_id) all break.
+        Without an explicit id, ResponseObject.id, the conversations API and
+        feedback (which keys on message_id) all break.
         """
         _setup_blocked_path(mock_router_model)
         config = {"configurable": {"thread_id": "blocked-id"}}
@@ -1365,7 +1365,7 @@ class TestContentFilterHandling:
 
     Three shapes reach us: the router call blocked, the answer call blocked
     (HTTP 400), and the completion blocked (HTTP 200 + finish_reason). All three
-    must produce a normal AIMessage so the web UI and the Trusted service render it
+    must produce a normal AIMessage so every caller renders it
     like any other answer — not a 500, and not an empty bubble.
     """
 
@@ -1516,7 +1516,7 @@ class TestContentFilterHandling:
     async def test_safety_message_streams_to_the_client(
         self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """Must reach the web UI, which renders text only from text.delta."""
+        """Must reach clients that render text only from text.delta."""
         from rag_api.services.chat import ChatSession
 
         _setup_sufficient_path(mock_router_model, mock_chat_model)

@@ -340,7 +340,7 @@ class TestMultiTurnQuality:
         return replayed
 
     # -------------------------------------------------------------------
-    # Conversation-level metrics (Phase 3)
+    # Conversation-level metrics
     # -------------------------------------------------------------------
 
     async def test_topic_adherence(
@@ -564,7 +564,7 @@ class TestMultiTurnQuality:
         assert accuracy >= _ROUTING_ACCURACY_THRESHOLD
 
     # -------------------------------------------------------------------
-    # Per-turn decomposed metrics (Phase 4)
+    # Per-turn decomposed metrics
     # -------------------------------------------------------------------
 
     @pytest.fixture(scope="class")

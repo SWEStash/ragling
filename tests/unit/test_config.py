@@ -255,7 +255,7 @@ class TestProductionSecretValidation:
 
 
 class TestAuthDisabledFailClosed:
-    """OVERRIDE_AUTH_DISABLED=True outside dev/testing must raise."""
+    """OVERRIDE_AUTH_DISABLED=True outside dev/testing has no effect."""
 
     def test_dev_allows_auth_disabled(self):
         s = fake_settings(ENV="development", OVERRIDE_AUTH_DISABLED=True)
@@ -281,7 +281,7 @@ class TestAuthDisabledFailClosed:
 
 
 class TestCORSHardening:
-    """reject '*' anywhere; require https in production (empty list allowed)."""
+    """Reject '*' anywhere; require https in production (empty list allowed)."""
 
     def test_wildcard_rejected_in_dev(self):
         with pytest.raises(ValueError, match=r"\*"):

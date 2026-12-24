@@ -81,7 +81,7 @@ class TestFeedbackInputLengthBounds:
 
 
 class TestChatModelLengthBounds:
-    """chat input bounds."""
+    """Chat input bounds."""
 
     def test_oversized_input_string_rejected(self):
         from rag_api.models.chat import CreateResponseRequest
@@ -110,7 +110,7 @@ class TestChatModelLengthBounds:
 
 
 class TestMemoryItemLengthBounds:
-    """memory bounds."""
+    """Memory bounds."""
 
     def test_oversized_content_rejected(self):
         from rag_api.models.memory import MemoryItem

@@ -206,8 +206,7 @@ The AI provider's own content filter fails in two shapes, and both used to surfa
 | Context overflow | `langchain_core.exceptions.ContextOverflowError` | Canned `_OVERFLOW_MESSAGES` reply ("start a new conversation") |
 
 All three return a **normal `AIMessage`**, so the canned text flows through `ask()` and
-`stream_answer()` identically and both the web UI and the Trusted service render it like
-any other answer.
+`stream_answer()` identically and callers render it like any other answer.
 
 Detection is vendor-agnostic by design — the chat model is pluggable, so
 `_CONTENT_FILTER_STOP_REASONS`, `_STOP_REASON_KEYS` and `_CONTENT_FILTER_ERROR_MARKERS`

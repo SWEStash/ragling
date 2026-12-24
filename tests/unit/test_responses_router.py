@@ -225,7 +225,7 @@ class TestStreamV2Events:
 
     async def test_canned_answer_streams_as_single_delta(self):
         """A refusal arrives as one pair and must reach the client intact:
-        the web UI renders text only from response.text.delta."""
+        some render text only from response.text.delta."""
         session = self._make_session([("Solo respondo preguntas.", "refusal-abc")])
         events = await self._collect_events(session)
 
