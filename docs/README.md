@@ -7,7 +7,7 @@ Developer and operator documentation.
 | [rag_architecture.md](rag_architecture.md) | Devs, architects | LangGraph topology, state schema, each node, hybrid retrieval + RRF, active-context pool, provider abstraction, full tuning-config table |
 | [indexing.md](indexing.md) | Devs | Indexing data model, worker loop, loaders (OCR/PDF/HTML), chunking, BM25 shadow + `metadata_tsv`, config |
 | [providers.md](providers.md) | Everyone | Choosing, mixing and adding AI providers |
-| [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M ), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |
+| [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |
 | [testing.md](testing.md) | Devs | Four-tier test pyramid, fixtures, patterns, endpoint coverage matrix, test-data architecture |
 | [evaluation.md](evaluation.md) | Devs | Ragas evaluation lifecycle, dataset generation, seeding, Langfuse integration, thresholds, results and what a run costs |
 | [observability_backend.md](observability_backend.md) | Devs | How to add a feedback/observability backend (protocol pattern, step-by-step) |
@@ -44,7 +44,6 @@ Some reference tables mirror code and must be updated **in the same change** as 
 |---|---|
 | Tuning-config defaults (`RAG_*`, `INDEXING_*`) in `rag_architecture.md`, `indexing.md`, `README.md`, `.env.example` | `rag_api/config.py` (`Settings`) |
 | API endpoint tables in `README.md` | `rag_api/routers/*` decorators + `base.py` prefixes |
-| Migration chain table in `README.md` | `alembic/versions/` |
 | LangGraph node names in `diagrams/runtime-rag-query.puml` | `rag_api/services/chat.py` (`RAGAssistant`) |
 | Python version in `README.md` | `pyproject.toml` / CI image |
 

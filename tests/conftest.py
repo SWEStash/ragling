@@ -11,7 +11,7 @@ BEFORE importing those modules, or must mock the relevant objects.
 # Hermetic test-config bootstrap — MUST run before any rag_api import.
 #
 # Settings (pydantic-settings) has required fields with no defaults
-# (POSTGRES_PASSWORD, AI_SERVICE_*, CMS_*). The app builds Settings() at
+# (POSTGRES_PASSWORD, AI_SERVICE_*). The app builds Settings() at
 # import time and fixtures construct it directly, so without those values the
 # suite fails to even import. When no ambient .env is present (CI, fresh
 # clones), seed them from the committed tests/.env.test. setdefault means a real
