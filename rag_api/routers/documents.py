@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from rag_api.dependencies import (
+    KeyBeforeBodyRoute,
     check_m2m_rate_limit,
     get_document_service,
     get_vector_store,
@@ -41,7 +42,8 @@ from rag_api.services.documents import (
 from rag_api.services.storage import UploadTooLarge
 
 router = APIRouter(
-    dependencies=[Depends(require_api_key), Depends(check_m2m_rate_limit)]
+    route_class=KeyBeforeBodyRoute,
+    dependencies=[Depends(require_api_key), Depends(check_m2m_rate_limit)],
 )
 
 MAX_FILES = 20

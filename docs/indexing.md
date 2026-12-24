@@ -118,7 +118,8 @@ URLs come from API clients and are fetched by the server, so:
 - downloads, archive members and extracted size are capped
   (`INDEXING_MAX_DOWNLOAD_MB`, `INDEXING_MAX_ARCHIVE_MEMBERS`,
   `INDEXING_MAX_DECOMPRESSED_MB`, `INDEXING_MEMORY_LIMIT_MB`);
-- archive members that would be written outside the temporary folder are rejected.
+- archives with links, or with members that would be written outside the temporary folder,
+  are rejected.
 
 Pages that need JavaScript, or sit behind a bot challenge, cannot be read. Download them
 and upload the file.

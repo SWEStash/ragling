@@ -13,6 +13,26 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def require_own_conversation(
+    db: AsyncSession, body: FeedbackInput, user: User
+) -> None:
+    """404 unless the conversation is the user's and the message is not in another."""
+    owned = await db.scalar(
+        select(Conversation.id).where(
+            cast(Conversation.id, String) == body.thread_id,
+            Conversation.user_id == user.id,
+        )
+    )
+    existing_thread = await db.scalar(
+        select(Feedback.thread_id).where(Feedback.message_id == body.message_id)
+    )
+    if owned is None or existing_thread not in (None, body.thread_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Message '{body.message_id}' not found in this conversation",
+        )
+
+
 # ---------------------------------------------------------------------------
 # User authenticated endpoints
 # ---------------------------------------------------------------------------
@@ -30,6 +50,7 @@ async def create_feedback(
     Idempotent: posting the same message_id again updates score and comment.
     If trace_id is provided, the score is forwarded to Langfuse asynchronously.
     """
+    await require_own_conversation(db, body, current_user)
     feedback = await upsert_feedback(db, body)
     if feedback.trace_id:
         background_tasks.add_task(

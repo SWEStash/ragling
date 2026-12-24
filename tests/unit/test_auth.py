@@ -393,6 +393,11 @@ class TestValidateApiKey:
 
         assert validate_api_key("wrong", ["key-a", "key-b"]) is False
 
+    def test_non_ascii_key_returns_false(self):
+        from rag_api.services.auth import validate_api_key
+
+        assert validate_api_key("clé", ["key"]) is False
+
     def test_empty_list_returns_false(self):
         from rag_api.services.auth import validate_api_key
 

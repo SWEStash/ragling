@@ -44,7 +44,7 @@ ENV HF_HOME=/app/.cache/huggingface
 # The venv and the docling model download are the two expensive layers, and both
 # depend only on dependencies (not application source). Keep them BEFORE the source
 # COPYs so editing rag_api/ or alembic/ doesn't bust the 900s+ model-download cache.
-COPY --chown=app:app --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/.venv /app/.venv
 
 # Entrypoint requires root to write /usr/local/bin + chmod; it rarely changes, so
 # placing it here keeps it out of the way of the frequently-changing source layers.
@@ -68,10 +68,10 @@ RUN python -c "from pathlib import Path; from docling.utils.model_downloader imp
 
 # Application source — copied LAST so day-to-day code edits only re-run these cheap
 # layers and reuse every cached layer above (venv + model download).
-COPY --chown=app:app rag_api/ ./rag_api/
-COPY --chown=app:app alembic/ ./alembic/
-COPY --chown=app:app alembic.ini ./
-COPY --chown=app:app LICENSE ./
+# Owned by root: the app must not be able to change its own code.
+COPY rag_api/ ./rag_api/
+COPY alembic/ ./alembic/
+COPY alembic.ini LICENSE ./
 
 VOLUME /app/data
 

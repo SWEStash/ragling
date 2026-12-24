@@ -26,21 +26,20 @@ _SENSITIVE_HEADER_RE = re.compile(
 
 class _SensitiveHeaderFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", record.msg)
-        if record.args:
-            redacted = []
-            for arg in (
-                record.args if isinstance(record.args, tuple) else (record.args,)
-            ):
-                if isinstance(arg, str):
-                    arg = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", arg)
-                redacted.append(arg)
-            record.args = tuple(redacted)
+        message = record.getMessage()
+        redacted = _SENSITIVE_HEADER_RE.sub(r"\1: [REDACTED]", message)
+        if redacted != message:
+            record.msg, record.args = redacted, None
         return True
 
 
-logging.getLogger().addFilter(_SensitiveHeaderFilter())
+def redact_credentials() -> None:
+    # On the handlers: a logger's own filters skip records from child loggers.
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(_SensitiveHeaderFilter())
+
+
+redact_credentials()
 
 if settings.AUTH_DISABLED:
     logging.getLogger(__name__).critical(
@@ -91,7 +90,9 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
+    # The API docs load their scripts from a CDN. They are off in production.
+    if request.url.path not in (docs_url, redoc_url):
+        response.headers["Content-Security-Policy"] = "default-src 'self'"
     if settings.IS_PRODUCTION:
         response.headers["Strict-Transport-Security"] = (
             "max-age=63072000; includeSubDomains"

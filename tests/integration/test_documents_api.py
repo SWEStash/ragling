@@ -101,7 +101,12 @@ async def api(
     from rag_api import dependencies as deps
     from rag_api.routers.documents import router
 
-    settings = fake_settings(UPLOAD_DIR=tmp_path, PUBLIC_CONTENT_BASE_URL=None)
+    settings = fake_settings(
+        UPLOAD_DIR=tmp_path,
+        PUBLIC_CONTENT_BASE_URL=None,
+        OVERRIDE_AUTH_DISABLED=False,
+        M2M_API_KEYS="test-key",
+    )
     factory = async_sessionmaker(bind=pg_async_engine, expire_on_commit=False)
 
     async def get_db():
@@ -114,14 +119,15 @@ async def api(
         deps.get_async_db: get_db,
         deps.get_vector_store: lambda: indexing_vector_store,
         deps.get_settings: lambda: settings,
-        deps.require_api_key: lambda: None,
         deps.check_m2m_rate_limit: lambda: None,
         deps.get_indexing_service: None,
     }
     del app.dependency_overrides[deps.get_indexing_service]
     transport = ASGITransport(app=app)
     summary = SummaryWithLanguage(summary="About optimization.", language="en")
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(
+        transport=transport, base_url="http://test", headers={"X-API-Key": "test-key"}
+    ) as client:
         harness = Harness(client, factory, indexing_vector_store, settings)
         with (
             patch(SUMMARIZE, AsyncMock(return_value=summary)) as harness.summarize,

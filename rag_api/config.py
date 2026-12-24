@@ -27,7 +27,8 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def IS_PRODUCTION(self) -> bool:
-        return self.ENV == "production"
+        # Any other name (staging, a typo) gets the production checks.
+        return self.ENV not in ("development", "testing")
 
     # Comma-separated list of allowed CORS origins.
     # e.g: 'http://localhost:3000,http://localhost:3001,https://example.com'
@@ -310,16 +311,6 @@ class Settings(BaseSettings):
         if bad:
             raise ValueError(
                 f"BACKEND_CORS_ORIGINS must use https in production, got: {bad}"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _validate_auth_disabled(self) -> "Settings":
-        """Fail-closed: AUTH_DISABLED only allowed in development or testing envs."""
-        if self.AUTH_DISABLED and self.ENV not in ("development", "testing"):
-            raise ValueError(
-                f"OVERRIDE_AUTH_DISABLED=True is not allowed when ENV={self.ENV!r}. "
-                "Authentication can only be disabled in ENV in {'development', 'testing'}."
             )
         return self
 

@@ -120,6 +120,12 @@ class TestComputedFields:
         s = fake_settings(ENV="production", **_PROD_SECRETS)
         assert s.IS_PRODUCTION is True
 
+    def test_unknown_env_is_treated_as_production(self):
+        """A typo must not switch the production checks off."""
+        assert fake_settings(ENV="prod", **_PROD_SECRETS).IS_PRODUCTION is True
+        with pytest.raises(ValueError, match="Insecure production config"):
+            fake_settings(ENV="prod", **{**_PROD_SECRETS, "M2M_API_KEYS": "short"})
+
     def test_is_production_false_when_env_testing(self):
         s = fake_settings(ENV="testing")
         assert s.IS_PRODUCTION is False
@@ -259,9 +265,9 @@ class TestAuthDisabledFailClosed:
         s = fake_settings(ENV="testing", OVERRIDE_AUTH_DISABLED=True)
         assert s.AUTH_DISABLED is True
 
-    def test_staging_rejects_auth_disabled(self):
-        with pytest.raises(ValueError, match="OVERRIDE_AUTH_DISABLED"):
-            fake_settings(ENV="staging", OVERRIDE_AUTH_DISABLED=True)
+    def test_staging_ignores_auth_disabled(self):
+        s = fake_settings(ENV="staging", OVERRIDE_AUTH_DISABLED=True, **_PROD_SECRETS)
+        assert s.AUTH_DISABLED is False
 
     def test_production_silently_forces_auth_enabled(self):
         # production computed_field forces AUTH_DISABLED=False before the validator

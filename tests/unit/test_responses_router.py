@@ -218,7 +218,9 @@ class TestStreamV2Events:
         events = await self._collect_events(session)
 
         assert events[-1][0] == "response.error"
-        assert "graph failed" in events[-1][1]["error"]
+        # The cause may name hosts or hold SQL: it belongs in the log only.
+        assert events[-1][1]["error"]
+        assert "graph failed" not in events[-1][1]["error"]
         assert [n for n, _ in events if n == "response.done"] == []
 
     async def test_canned_answer_streams_as_single_delta(self):

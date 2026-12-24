@@ -6,7 +6,8 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.routing import APIRoute
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_postgres import PGVectorStore
 from langfuse import Langfuse
@@ -249,7 +250,7 @@ async def get_current_user(
             if not settings.TRUSTED_SERVICE_KEY:
                 raise HTTPException(
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="service key not configured",
+                    detail="Trusted service key not configured",
                 )
             if not validate_api_key(service_key, [settings.TRUSTED_SERVICE_KEY]):
                 raise HTTPException(
@@ -325,6 +326,23 @@ async def require_api_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid API key",
         )
+
+
+class KeyBeforeBodyRoute(APIRoute):
+    """Check the API key before FastAPI reads the request body.
+
+    Dependencies run after the body is parsed, so without this anyone could fill
+    the disk with uploads that end in a 401.
+    """
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def check_key_first(request: Request) -> Response:
+            await require_api_key(request, get_settings())
+            return await handler(request)
+
+        return check_key_first
 
 
 # ---------------------------------------------------------------------------

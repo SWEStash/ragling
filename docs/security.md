@@ -41,6 +41,7 @@ Machines that manage content authenticate with static API keys.
 - No key scoping — all M2M keys grant identical access to all M2M endpoints
 - Raises `401 Unauthorized` if the header is missing or the key is not in the list
 - Raises `500 Internal Server Error` if `M2M_API_KEYS` is not configured
+- The document endpoints check the key before reading the request body
 
 ### 2.4 User Identity and Lazy Creation
 
@@ -56,7 +57,7 @@ same row.
 
 Setting `OVERRIDE_AUTH_DISABLED=True` (via environment variable or `.env`) disables all
 authentication and returns a fixed `"dev-user"` identity. This bypass is only active when
-`ENV != "production"` — the computed field `AUTH_DISABLED` is always `False` in production
+`ENV` is `development` or `testing` — the computed field `AUTH_DISABLED` is always `False` in production
 regardless of the override.
 
 Rate limiting is also disabled for user and M2M tiers when `AUTH_DISABLED=True`, since no
@@ -70,7 +71,8 @@ Authorization is enforced at the resource level, not at the route level.
 
 All conversation and response endpoints verify `conv.user_id == current_user.id` before
 returning data. Mismatches return `403 Forbidden`. This includes
-continuing a conversation through `conversation_id`.
+continuing a conversation through `conversation_id`. Feedback on a message of someone
+else's conversation returns `404 Not Found`.
 
 Memory endpoints are namespaced by user: the LangGraph store namespace is
 `("memory", user.id)`, so users cannot read or modify each other's memories.
@@ -158,6 +160,8 @@ The indexing pipeline enforces explicit resource limits when downloading and pro
 external documents, see [Loading URLs safely](indexing.md#6-loading-urls-safely). Uploaded
 files are stored under random names, and client file names are never used in a path.
 
+Only uploads have a size limit inside the service. Set a request body limit in the proxy.
+
 Indexed text reaches the model, so a document can contain instructions meant for it. The
 prompts tell the model to treat documents as information, which reduces the risk but does
 not remove it. Index only content you trust.
@@ -178,8 +182,8 @@ Two extra rules are enforced by the config validator:
   otherwise. An empty list is allowed and is the strictest setting (no cross-origin
   browser access) — the right choice when the API is only called by other servers.
 
-OpenAPI documentation endpoints (`/docs`, `/redoc`, `/openapi.json`) are disabled when
-`ENV=production` (`IS_PRODUCTION=True`). They are only accessible in development.
+OpenAPI documentation endpoints (`/docs`, `/redoc`, `/openapi.json`) are only available
+when `ENV` is `development` or `testing`. Any other value counts as production.
 
 The `X-Process-Time` response header exposes the wall-clock duration of each request in
 seconds. This is acceptable for internal use. If the API is ever exposed more broadly,

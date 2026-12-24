@@ -247,8 +247,13 @@ def _validate_url(
     first_ip: str | None = None
     for _family, _, _, _, sockaddr in addrinfos:
         ip = ipaddress.ip_address(sockaddr[0])
+        # is_global also excludes shared address space (100.64.0.0/10), where some
+        # clouds serve credentials.
         if not allow_loopback and (
-            ip.is_private or ip.is_reserved or ip.is_loopback or ip.is_link_local
+            not ip.is_global
+            or ip.is_reserved
+            or ip.is_multicast
+            or getattr(ip, "is_site_local", False)
         ):
             raise ValueError(f"URL resolves to private/reserved IP ({ip}): {url}")
         if first_ip is None:
@@ -290,7 +295,7 @@ class _PinnedIPTransport(httpx.AsyncHTTPTransport):
 
 
 def _safe_extract(archive, dest: str, *, max_members: int, max_bytes: int) -> None:
-    """Extract archive members, rejecting zip bombs and paths that escape *dest*.
+    """Extract archive members, rejecting zip bombs, links and escaping paths.
 
     Works with both zipfile.ZipFile and rarfile.RarFile (both expose
     .infolist() and .extractall()).
@@ -311,6 +316,11 @@ def _safe_extract(archive, dest: str, *, max_members: int, max_bytes: int) -> No
             and target != dest_path
         ):
             raise ValueError(f"Archive member escapes target directory: {name!r}")
+        # rarfile creates links, and a later member could be written through one.
+        # zipfile writes them as plain files and has no is_symlink.
+        is_symlink = getattr(member, "is_symlink", None)
+        if is_symlink is not None and is_symlink():
+            raise ValueError(f"Archive member is a link: {name!r}")
     archive.extractall(dest)
 
 

@@ -86,6 +86,22 @@ class TestValidateUrl:
             with pytest.raises(ValueError, match="private/reserved"):
                 self.validate("http://metadata.internal/", ["http", "https"])
 
+    @pytest.mark.parametrize(
+        "ip", ["100.100.100.200", "100.64.0.1", "224.0.0.1", "0.0.0.0"]
+    )
+    def test_rejects_other_non_public_ranges(self, ip):
+        """Shared address space, multicast and unspecified addresses."""
+        with patch("socket.getaddrinfo", return_value=_addrinfo(ip)):
+            with pytest.raises(ValueError, match="private/reserved"):
+                self.validate("http://example.com/", ["http", "https"])
+
+    @pytest.mark.parametrize("ip", ["fec0::1", "ff02::1", "::ffff:127.0.0.1"])
+    def test_rejects_non_public_ipv6(self, ip):
+        addrinfo = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (ip, 0, 0, 0))]
+        with patch("socket.getaddrinfo", return_value=addrinfo):
+            with pytest.raises(ValueError, match="private/reserved"):
+                self.validate("http://example.com/", ["http", "https"])
+
     def test_rejects_ipv6_loopback(self):
         addrinfo_v6 = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0))]
         with patch("socket.getaddrinfo", return_value=addrinfo_v6):

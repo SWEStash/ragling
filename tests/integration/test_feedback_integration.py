@@ -282,9 +282,12 @@ class TestFeedbackHTTPEndpoint:
         mock_feedback.feedback_scope = "message"
         mock_feedback.comment = None
 
-        with patch(
-            "rag_api.routers.feedback.upsert_feedback",
-            AsyncMock(return_value=mock_feedback),
+        with (
+            patch("rag_api.routers.feedback.require_own_conversation", AsyncMock()),
+            patch(
+                "rag_api.routers.feedback.upsert_feedback",
+                AsyncMock(return_value=mock_feedback),
+            ),
         ):
             response = await async_client.post(
                 "/api/v1/feedback/",
@@ -319,7 +322,7 @@ class TestFeedbackHTTPEndpoint:
 
 
 class TestFeedbackOwnershipIDOR:
-    """Regression: GET /feedback/{message_id} must not leak feedback to non-owners."""
+    """Feedback can only be read and written by the owner of the conversation."""
 
     async def test_get_feedback_returns_404_for_non_owner(self, fb_session):
         from fastapi import HTTPException
@@ -356,3 +359,44 @@ class TestFeedbackOwnershipIDOR:
         with pytest.raises(HTTPException) as exc:
             await get_feedback(message_id=msg_id, db=fb_session, current_user=attacker)
         assert exc.value.status_code == 404
+
+    async def test_only_the_owner_can_write_feedback(self, fb_session):
+        from fastapi import BackgroundTasks, HTTPException
+        from sqlalchemy import select
+
+        from rag_api.models.db import Conversation, Feedback, User
+        from rag_api.routers.feedback import create_feedback
+
+        owner = User(external_id=f"owner-{uuid4().hex[:8]}")
+        other = User(external_id=f"other-{uuid4().hex[:8]}")
+        fb_session.add_all([owner, other])
+        await fb_session.flush()
+        mine = Conversation(user_id=owner.id, title="owner's")
+        theirs = Conversation(user_id=other.id, title="other's")
+        fb_session.add_all([mine, theirs])
+        await fb_session.flush()
+        message_id = f"msg-{uuid4().hex[:8]}"
+
+        async def post(user, conversation_id, score):
+            return await create_feedback(
+                body=FeedbackInput(
+                    message_id=message_id, thread_id=str(conversation_id), score=score
+                ),
+                background_tasks=BackgroundTasks(),
+                db=fb_session,
+                current_user=user,
+            )
+
+        assert (await post(owner, mine.id, 1)).score == 1
+
+        # Neither naming the owner's conversation nor passing off one's own works.
+        for conversation in (mine, theirs):
+            with pytest.raises(HTTPException) as exc:
+                await post(other, conversation.id, 0)
+            assert exc.value.status_code == 404
+
+        stored = await fb_session.scalar(
+            select(Feedback).where(Feedback.message_id == message_id)
+        )
+        assert stored.score == 1
+        assert stored.thread_id == str(mine.id)

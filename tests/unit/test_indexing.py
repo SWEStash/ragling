@@ -471,6 +471,21 @@ class TestSafeExtract:
         assert not list(out.iterdir())
         assert not (tmp_path / "evil.txt").exists()
 
+    def test_rejects_links(self, tmp_path):
+        """A RAR can hold a link and then a file to write through it."""
+        from rarfile import RarInfo
+
+        from rag_api.services.indexing import _safe_extract
+
+        assert callable(RarInfo.is_symlink)
+        link = MagicMock(filename="x", file_size=0)
+        link.is_symlink.return_value = True
+        archive = MagicMock()
+        archive.infolist.return_value = [link]
+        with pytest.raises(ValueError, match="link"):
+            _safe_extract(archive, str(tmp_path), **self.LIMITS)
+        archive.extractall.assert_not_called()
+
 
 class TestMetadataHeader:
     def test_all_fields(self):

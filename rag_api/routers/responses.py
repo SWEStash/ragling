@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
@@ -23,6 +24,7 @@ from rag_api.models.chat import (
 from rag_api.models.db import Conversation, User
 from rag_api.services.chat import ChatSession, RAGAssistant
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -117,10 +119,14 @@ async def _stream_v2_events(
                     "delta": chunk_text,
                 },
             )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Streaming failed (run_id=%s)", run_id)
         yield _sse_event(
             "response.error",
-            {"type": "response.error", "error": str(exc)},
+            {
+                "type": "response.error",
+                "error": "The answer could not be generated. Try again.",
+            },
         )
         return
 
