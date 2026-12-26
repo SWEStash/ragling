@@ -238,7 +238,7 @@ async def get_current_user(
     1. Development mode: AUTH_DISABLED=True bypasses auth and returns a fixed user.
     2. Trusted service: X-Service-Key header with a valid service key, plus X-User-Id
        header for user identification.
-    3. frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
+    3. Frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
        with the user ID in the "sub" claim and, optionally, their "name".
     """
     if settings.AUTH_DISABLED:
@@ -270,7 +270,7 @@ async def get_current_user(
                 )
             external_id = user_id
         else:
-            # frontend gateway path (internal JWT)
+            # Frontend gateway path (internal JWT)
             authorization = request.headers.get("Authorization")
             if not authorization or not authorization.startswith("Bearer "):
                 raise HTTPException(

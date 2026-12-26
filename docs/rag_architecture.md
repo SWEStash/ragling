@@ -186,9 +186,9 @@ The false-positive budget is asymmetric and deliberate: hesitation between `casu
 `retrieve`, or between `retrieve` and `blocked`, resolves to `retrieve`. A missed block
 is caught by layer 2; a false block is user-visible damage.
 
-Regression coverage: `tests/evaluation/test_adversarial_routing.py` (30 adversarial +
-16 control prompts) runs the real classifier against the real prompt —
-`make run-eval-adversarial`. It is deliberately **not** in CI: the prompt lives in
+Regression coverage: `tests/evaluation/test_adversarial_routing.py` runs the real
+classifier against the real prompt, with requests to block and control prompts that must
+pass: `make run-eval-adversarial`. It is deliberately **not** in CI: the prompt lives in
 Langfuse and can change without a commit, so a green CI run would not mean a green
 production. Run it against the version you are about to promote.
 

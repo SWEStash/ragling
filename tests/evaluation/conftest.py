@@ -865,7 +865,7 @@ def _dedup_context_summaries(docs: list) -> list[str]:
     """Format active_context docs into context strings for Ragas, mirroring _format_active_context.
 
     Groups chunks by source_url so the Source metadata header is emitted once per source,
-    and the [Resumen: ...] summary prefix is kept only on the first chunk per source.
+    and the [Summary: ...] summary prefix is kept only on the first chunk per source.
     Returns one string per source group — exactly what the generate node sends to the LLM.
     """
     from rag_api.services.indexing import (

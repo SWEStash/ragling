@@ -33,7 +33,7 @@ def _disable_langfuse_tracing_for_integration():
     """Keep the integration suite off the network and out of the Langfuse project.
 
     test_langfuse.py builds a *real* v4 CallbackHandler on every
-    ChatSession.ask() (rag_api/services/chat.py:1093-1096 is not patched there).
+    ChatSession.ask() (rag_api/services/chat.py is not patched there).
     With real LANGFUSE_* credentials in .env that would ship integration traffic
     into the live project, tagged with the same environment as real dev traffic.
 

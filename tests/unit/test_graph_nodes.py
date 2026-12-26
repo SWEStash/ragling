@@ -1537,7 +1537,7 @@ class TestContentFilterHandling:
     async def test_safety_message_returned_by_ask_for_the_bot(
         self, rag_assistant, mock_router_model, mock_chat_model
     ):
-        """The Trusted service uses the non-streaming endpoint and reads
+        """Trusted backends use the non-streaming endpoint and read
         output_text, so ask() must return the message, not raise."""
         from rag_api.services.chat import ChatSession
 

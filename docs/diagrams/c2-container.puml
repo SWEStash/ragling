@@ -7,7 +7,7 @@ LAYOUT_WITH_LEGEND()
 title Container — Ragling
 
 System_Ext(rag_ui, "RAG UI", "Web assistant")
-System_Ext(bot, "Trusted service", "Service interface")
+System_Ext(bot, "Trusted service", "Backend that identifies users itself")
 System_Ext(client, "Content client", "Manages documents")
 System_Ext(llm, "LLM Provider", "Chat & embeddings")
 System_Ext(langfuse, "Langfuse", "Prompts & tracing")

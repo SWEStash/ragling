@@ -239,7 +239,7 @@ class Settings(BaseSettings):
 
     # Shared secret for HS256 user JWTs, minted by your frontend or gateway
     ASSISTANT_JWT_SECRET: str | None = Field(None)
-    # Service key for Trusted service (X-Service-Key header)
+    # Key for a trusted backend that identifies users itself (X-Service-Key header)
     TRUSTED_SERVICE_KEY: str | None = Field(None)
 
     # Rate limiting (LLM generation and M2M endpoints only)

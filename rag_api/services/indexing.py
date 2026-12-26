@@ -1199,7 +1199,7 @@ class IndexingService:
         return [str(chunk_id) for chunk_id in result.scalars().all()]
 
     async def _delete_vectors(self, ids: list[str], source_id: str) -> None:
-        """Remove superseded vectors. A failure leaves orphans, not wrong data loss."""
+        """Remove superseded vectors. A failure leaves orphans, never wrong answers."""
         if not ids:
             return
         try:

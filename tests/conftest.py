@@ -224,7 +224,7 @@ def mock_db_session_factory(sample_documents):
     """
     Mock async_sessionmaker for BM25 search tests.
 
-    Simulates the document_chunks + rag_documents join that
+    Simulates the document_chunks + vector table join that
     RAGAssistant._bm25_search() executes.  Each row mirrors a sample document
     with a unique chunk ID so the RRF fusion treats them as distinct from the
     vector-search results (which have id=None).
@@ -307,7 +307,7 @@ def mock_langfuse_handler():
 
     Mirrors the v4 handler surface: `last_trace_id` is the only Langfuse-specific
     attribute it exposes, and it is what ChatSession.get_last_trace_id() reads
-    (rag_api/services/chat.py:1106, :1139). Setting it keeps that method returning
+    (rag_api/services/chat.py). Setting it keeps that method returning
     a real `str` under test instead of an auto-created MagicMock.
     """
     handler = MagicMock()
