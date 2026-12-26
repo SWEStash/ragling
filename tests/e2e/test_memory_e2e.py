@@ -157,8 +157,15 @@ class TestMemoryInfluencesResponse:
             f"Expected 'Sam' in greeting response, got: {resp.json()['output_text'][:200]}"
         )
 
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "Can you give me an example of data leakage in my line of work?",
+            "Give me an example of overfitting in my field.",
+        ],
+    )
     async def test_field_of_work_aware_response(
-        self, e2e_client, e2e_settings, e2e_memory_cleanup
+        self, e2e_client, e2e_settings, e2e_memory_cleanup, question
     ):
         """Seed the field of work → ask for an example → the answer should use it."""
         prefix = _chat_prefix(e2e_settings)
@@ -174,13 +181,11 @@ class TestMemoryInfluencesResponse:
 
         resp = await e2e_client.post(
             f"{prefix}/responses/",
-            json={
-                "input": "Can you give me an example of data leakage in my line of work?"
-            },
+            json={"input": question},
         )
         assert resp.status_code == 200
         answer = resp.json()["output_text"].lower()
-        field_keywords = ["sensor", "industrial", "machine"]
+        field_keywords = ["sensor", "industr", "machine", "equipment", "maintenance"]
         assert any(kw in answer for kw in field_keywords), (
             f"Expected a reference to the field of work in answer, got: {resp.json()['output_text'][:300]}"
         )

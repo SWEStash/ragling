@@ -1094,6 +1094,12 @@ class TestPromptLockContract:
         assert "SAFETY:" in _BASE_SYSTEM_PROMPT
         assert "enable serious harm" in _BASE_SYSTEM_PROMPT
 
+    def test_applying_documents_to_the_user_is_not_refused(self):
+        """The refusal of poems and code used to spread to "an example in my field"."""
+        assert "If asked for one of these, and only then" in _BASE_SYSTEM_PROMPT
+        assert "the user's own work, data or situation" in _BASE_SYSTEM_PROMPT
+        assert "which part is your illustration" in _CONTEXT_SYSTEM_PROMPT
+
     def test_safety_clause_permits_reporting_document_content(self):
         """The corpus contains security, medical and other sensitive-sounding
         inputs. Without this carve-out the safety wording causes false refusals
