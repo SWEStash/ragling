@@ -22,7 +22,7 @@ from rag_api.dependencies import (
     check_m2m_rate_limit,
     get_document_service,
     get_vector_store,
-    require_api_key,
+    require_content_access,
 )
 from rag_api.models.db import DocumentSource, DocumentSourceStatus
 from rag_api.models.documents import (
@@ -43,7 +43,7 @@ from rag_api.services.storage import UploadTooLarge
 
 router = APIRouter(
     route_class=KeyBeforeBodyRoute,
-    dependencies=[Depends(require_api_key), Depends(check_m2m_rate_limit)],
+    dependencies=[Depends(require_content_access), Depends(check_m2m_rate_limit)],
 )
 
 MAX_FILES = 20

@@ -242,6 +242,32 @@ class TestProductionSecretValidation:
         with pytest.raises(ValueError, match="M2M_API_KEYS"):
             fake_settings(**kwargs)
 
+    @pytest.mark.parametrize(
+        "alternative",
+        [{"AUTH_PROVIDER": "oidc"}, {"TRUSTED_SERVICE_KEY": "x" * 32}],
+        ids=str,
+    )
+    def test_shared_secret_is_optional_with_another_way_in(self, alternative):
+        kwargs = {**self._prod_base(), "ASSISTANT_JWT_SECRET": None, **alternative}
+        assert fake_settings(**kwargs).IS_PRODUCTION
+
+    def test_api_keys_are_optional_when_tokens_can_manage_content(self):
+        kwargs = {**self._prod_base(), "M2M_API_KEYS": None}
+        assert fake_settings(**kwargs, AUTH_CONTENT_SCOPE="docs").IS_PRODUCTION
+
+    @pytest.mark.parametrize("scope", ["openid", "profile", "docs write"])
+    def test_content_scope_cannot_be_one_everybody_has(self, scope):
+        with pytest.raises(ValueError, match="AUTH_CONTENT_SCOPE"):
+            fake_settings(AUTH_CONTENT_SCOPE=scope)
+
+    def test_empty_auth_settings_mean_unset(self):
+        s = fake_settings(AUTH_PROVIDER="", AUTH_CONTENT_SCOPE="")
+        assert (s.AUTH_PROVIDER, s.AUTH_CONTENT_SCOPE) == ("shared_secret", None)
+
+    def test_oidc_settings_without_choosing_it_are_an_error(self):
+        with pytest.raises(ValueError, match="AUTH_PROVIDER=oidc"):
+            fake_settings(AUTH_OIDC_ISSUER="https://id.example.org")
+
     def test_production_rejects_weak_token_in_csv(self):
         kwargs = self._prod_base()
         kwargs["M2M_API_KEYS"] = f"{self._strong},postgres"

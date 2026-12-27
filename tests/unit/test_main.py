@@ -61,3 +61,37 @@ async def test_body_is_not_read_without_a_valid_key(
     )
     assert response.status_code == 401
     assert read <= 1
+
+
+async def test_body_is_not_read_without_the_permission(
+    async_client, fake_settings, monkeypatch
+):
+    """A user's own token must not be enough to upload documents."""
+    from unittest.mock import AsyncMock
+
+    from rag_api import dependencies
+    from rag_api.auth import Identity
+    from rag_api.main import app
+
+    settings = fake_settings(OVERRIDE_AUTH_DISABLED=False, AUTH_CONTENT_SCOPE="docs")
+    monkeypatch.setattr(dependencies, "get_settings", lambda: settings)
+    authenticate = AsyncMock(return_value=Identity(user_id="ada"))
+    monkeypatch.setattr(app.state, "authenticate", authenticate, raising=False)
+    read = 0
+
+    async def body():
+        nonlocal read
+        for _ in range(100):
+            read += 1
+            yield b"x" * 1000
+
+    response = await async_client.post(
+        "/api/v1/documents",
+        content=body(),
+        headers={
+            "Authorization": "Bearer token",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+    )
+    assert response.status_code == 403
+    assert read <= 1

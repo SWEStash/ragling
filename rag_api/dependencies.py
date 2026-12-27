@@ -16,9 +16,17 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from psycopg_pool import AsyncConnectionPool
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from rag_api.auth import (
+    AuthUnavailable,
+    Identity,
+    InvalidToken,
+    build_authenticator,
+)
+from rag_api.auth.keys import validate_api_key
 from rag_api.config import Settings, get_settings
 from rag_api.database import AsyncSessionDB, SessionDB, engine_async
 from rag_api.models.chat import CreateResponseRequest
@@ -28,10 +36,6 @@ from rag_api.services.ai import (
     chat_model_nano,
     embedding_model,
     generate_title,
-)
-from rag_api.services.auth import (
-    validate_api_key,
-    validate_internal_jwt,
 )
 from rag_api.services.chat import CHECKPOINT_SERDE, ChatSession, RAGAssistant
 from rag_api.services.documents import DocumentService
@@ -102,6 +106,7 @@ async def lifespan(app: FastAPI):
     Shutdown: drain the pool cleanly.
     """
     settings = get_settings()
+    app.state.authenticate = build_authenticator(settings)
 
     vector_store = await open_vector_store(
         engine_async,
@@ -224,112 +229,153 @@ def get_vector_store(request: Request) -> PGVectorStore:
 # ---------------------------------------------------------------------------
 
 
+logger = logging.getLogger(__name__)
+
+_MAX_USER_ID_CHARS = 255
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _bearer_token(request: Request) -> str | None:
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else None
+
+
+async def _verify_token(request: Request, token: str) -> Identity:
+    try:
+        identity = await request.app.state.authenticate(token)
+    except InvalidToken as exc:
+        logger.info("Token refused: %s", exc)
+        raise _unauthorized("Invalid or expired token")
+    except AuthUnavailable as exc:
+        logger.error("Tokens cannot be verified: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Tokens cannot be verified at the moment",
+        )
+    user_id = identity.user_id
+    if not isinstance(user_id, str) or not 0 < len(user_id) <= _MAX_USER_ID_CHARS:
+        logger.info("Token refused: its user id is empty or too long")
+        raise _unauthorized("Invalid or expired token")
+    return identity
+
+
 async def get_current_user(
     request: Request,
     db: AsyncSession = Depends(get_async_db),
     settings: Settings = Depends(get_settings),
 ) -> User:
     """
-    Extracts and validates the JWT from the Authorization header,
-    then looks up or creates the corresponding User in the database.
-    First time a user authenticates, a local User record is created (lazy upsert).
-    If AUTH_DISABLED=True, returns a fixed dev user.
-    Supports three authentication paths:
-    1. Development mode: AUTH_DISABLED=True bypasses auth and returns a fixed user.
-    2. Trusted service: X-Service-Key header with a valid service key, plus X-User-Id
-       header for user identification.
-    3. Frontend gateway: Bearer token with an internal JWT signed with ASSISTANT_JWT_SECRET,
-       with the user ID in the "sub" claim and, optionally, their "name".
+    Identifies the caller and returns their User, created the first time.
+
+    1. Development: AUTH_DISABLED=True returns a fixed user.
+    2. Trusted service: X-Service-Key, plus X-User-Id to say who the user is.
+    3. Bearer token, verified by the method in AUTH_PROVIDER (see rag_api/auth).
     """
     if settings.AUTH_DISABLED:
         external_id = "dev-user"
+    elif service_key := request.headers.get("X-Service-Key", "").strip():
+        if not settings.TRUSTED_SERVICE_KEY:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Trusted service key not configured",
+            )
+        if not validate_api_key(service_key, [settings.TRUSTED_SERVICE_KEY]):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid service key",
+            )
+        external_id = request.headers.get("X-User-Id", "").strip()
+        if not external_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Missing X-User-Id header",
+            )
+        if len(external_id) > _MAX_USER_ID_CHARS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="X-User-Id is too long",
+            )
     else:
-        service_key = request.headers.get("X-Service-Key", "").strip()
-        if service_key:
-            # Trusted service path
-            if not settings.TRUSTED_SERVICE_KEY:
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Trusted service key not configured",
-                )
-            if not validate_api_key(service_key, [settings.TRUSTED_SERVICE_KEY]):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid service key",
-                )
-            user_id = request.headers.get("X-User-Id", "").strip()
-            if not user_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Missing X-User-Id header",
-                )
-            if len(user_id) > 255:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="X-User-Id is too long",
-                )
-            external_id = user_id
-        else:
-            # Frontend gateway path (internal JWT)
-            authorization = request.headers.get("Authorization")
-            if not authorization or not authorization.startswith("Bearer "):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Authentication required",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-            token = authorization[len("Bearer ") :].strip()
-            payload = validate_internal_jwt(token, settings)
-            external_id = str(payload["sub"])
-            request.state.claims = payload
+        token = _bearer_token(request)
+        if not token:
+            raise _unauthorized("Authentication required")
+        identity = await _verify_token(request, token)
+        external_id = identity.user_id
+        request.state.identity = identity
 
-    result = await db.execute(select(User).where(User.external_id == external_id))
-    user = result.scalar_one_or_none()
+    query = select(User).where(User.external_id == external_id)
+    user = (await db.execute(query)).scalar_one_or_none()
     if user is None:
         user = User(external_id=external_id)
         db.add(user)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            # Another first request of the same user got there before.
+            await db.rollback()
+            return (await db.execute(query)).scalar_one()
         await db.refresh(user)
     return user
 
 
 # ---------------------------------------------------------------------------
-# M2M authentication dependencies
+# Content management authentication
 # ---------------------------------------------------------------------------
 
 
-async def require_api_key(
+async def require_content_access(
     request: Request,
     settings: Settings = Depends(get_settings),
 ) -> None:
     """
-    Validates the X-API-Key header for machine-to-machine requests.
-    Accepted keys are drawn from the M2M_API_KEYS setting (comma-separated).
-    Bypassed when AUTH_DISABLED=True.
+    Lets through whoever may manage documents and the indexing queue: an X-API-Key
+    from M2M_API_KEYS or, when AUTH_CONTENT_SCOPE is set, a bearer token with that
+    scope. Bypassed when AUTH_DISABLED=True.
     """
     if settings.AUTH_DISABLED:
         return
-    if not settings.M2M_API_KEYS:
+    valid_keys = [
+        k.strip() for k in (settings.M2M_API_KEYS or "").split(",") if k.strip()
+    ]
+    if not valid_keys and not settings.AUTH_CONTENT_SCOPE:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="M2M API keys not configured",
         )
-    api_key = request.headers.get("X-API-Key", "")
-    if not api_key:
+    if api_key := request.headers.get("X-API-Key", ""):
+        if not validate_api_key(api_key, valid_keys):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key",
+            )
+        key_hash = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+        request.state.content_client = key_hash
+        return
+    token = _bearer_token(request)
+    if not settings.AUTH_CONTENT_SCOPE or not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing X-API-Key header",
         )
-    valid_keys = [k.strip() for k in settings.M2M_API_KEYS.split(",") if k.strip()]
-    if not validate_api_key(api_key, valid_keys):
+    identity = await _verify_token(request, token)
+    if settings.AUTH_CONTENT_SCOPE not in identity.scopes:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid API key",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This token cannot manage content",
+            headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'},
         )
+    request.state.content_client = f"token:{identity.user_id}"
 
 
 class KeyBeforeBodyRoute(APIRoute):
-    """Check the API key before FastAPI reads the request body.
+    """Check the credentials before FastAPI reads the request body.
 
     Dependencies run after the body is parsed, so without this anyone could fill
     the disk with uploads that end in a 401.
@@ -339,7 +385,7 @@ class KeyBeforeBodyRoute(APIRoute):
         handler = super().get_route_handler()
 
         async def check_key_first(request: Request) -> Response:
-            await require_api_key(request, get_settings())
+            await require_content_access(request, get_settings())
             return await handler(request)
 
         return check_key_first
@@ -353,12 +399,11 @@ _MEMORY_NS_PREFIX = "memory"
 _MAX_NAME_CHARS = 100
 
 
-async def _remember_user_name(store, user: User, claims: dict) -> None:
-    """Keep the name from the token's optional ``name`` claim, once per user.
+async def _remember_user_name(store, user: User, name: str | None) -> None:
+    """Keep the name that came with the token, if any, once per user.
 
     Non-fatal: the assistant works without it.
     """
-    name = claims.get("name")
     if store is None or not isinstance(name, str) or not name.strip():
         return
     # One line, bounded: this text ends up in the prompt.
@@ -370,9 +415,7 @@ async def _remember_user_name(store, user: User, claims: dict) -> None:
                 namespace, "user_name", {"content": f"The user's name is {name}"}
             )
     except Exception:
-        logging.getLogger(__name__).warning(
-            "Could not store the name of user %s", user.id, exc_info=True
-        )
+        logger.warning("Could not store the name of user %s", user.id, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -391,9 +434,9 @@ async def get_chat_session(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ) -> ChatSession:
-    await _remember_user_name(
-        assistant.store, current_user, getattr(request.state, "claims", {})
-    )
+    identity = getattr(request.state, "identity", None)
+    if identity is not None:
+        await _remember_user_name(assistant.store, current_user, identity.name)
 
     if body.previous_response_id and not body.conversation_id:
         raise HTTPException(
@@ -536,13 +579,11 @@ async def check_llm_rate_limit(
 
 async def check_m2m_rate_limit(
     request: Request,
-    _: None = Depends(require_api_key),
+    _: None = Depends(require_content_access),
     limiter: RateLimiterService = Depends(get_rate_limiter),
     settings: Settings = Depends(get_settings),
 ) -> None:
-    """Enforce M2M rate limits (per-minute) per hashed API key."""
+    """Enforce M2M rate limits (per-minute) per hashed API key or token owner."""
     if settings.AUTH_DISABLED or not settings.RATE_LIMIT_ENABLED:
         return
-    api_key = request.headers.get("X-API-Key", "")
-    key_hash = hashlib.sha256(api_key.encode()).hexdigest()[:16]
-    limiter.check("m2m", key_hash)
+    limiter.check("m2m", request.state.content_client)

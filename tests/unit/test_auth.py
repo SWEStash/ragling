@@ -2,16 +2,16 @@
 Unit tests for authentication helpers and dependencies.
 
 Tests cover:
-- validate_internal_jwt: valid HS256 token, expired, tampered, missing sub, missing secret
+- Tokens signed with the shared secret
 - get_current_user: missing header, malformed header, AUTH_DISABLED bypass,
   valid JWT → user creation, valid JWT → existing user returned,
   X-Service-Key path (valid, missing X-User-Id, invalid key, unconfigured)
 - validate_api_key: key present/absent in allowed list
-- require_api_key: dependency raises 401/500 or passes; AUTH_DISABLED bypass
+- require_content_access: dependency raises 401/500 or passes; AUTH_DISABLED bypass
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import jwt
 import pytest
@@ -21,93 +21,40 @@ pytestmark = pytest.mark.unit
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1. validate_internal_jwt
+# 1. Shared secret tokens
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-class TestValidateInternalJWT:
-    """Tests for rag_api.services.auth.validate_internal_jwt."""
+class TestSharedSecret:
+    """Tokens signed with ASSISTANT_JWT_SECRET. Selection is in test_auth_providers."""
 
     _SECRET = "test-secret-key-with-enough-length-32b"
 
-    def _make_token(self, payload: dict, secret: str = _SECRET) -> str:
-        return jwt.encode(payload, secret, algorithm="HS256")
+    async def _verify(self, payload: dict, secret: str = _SECRET):
+        from rag_api.auth.shared_secret import SPEC
 
-    def _make_settings(self, secret=_SECRET) -> MagicMock:
-        s = MagicMock()
-        s.ASSISTANT_JWT_SECRET = secret
-        return s
+        settings = MagicMock(ASSISTANT_JWT_SECRET=self._SECRET)
+        return await SPEC.build(settings)(jwt.encode(payload, secret, "HS256"))
 
-    def test_valid_token_returns_payload(self):
-        from rag_api.services.auth import validate_internal_jwt
-
+    async def test_valid_token(self):
         exp = datetime.now(UTC) + timedelta(hours=1)
-        token = self._make_token({"sub": "42", "email": "u@x.com", "exp": exp})
-        result = validate_internal_jwt(token, self._make_settings())
+        identity = await self._verify({"sub": "42", "name": "Ada", "exp": exp})
+        assert (identity.user_id, identity.name) == ("42", "Ada")
 
-        assert result["sub"] == "42"
-        assert result["email"] == "u@x.com"
+    async def test_bad_tokens_are_refused(self):
+        from rag_api.auth import InvalidToken
 
-    def test_expired_token_raises_401(self):
-        from rag_api.services.auth import validate_internal_jwt
-
-        exp = datetime.now(UTC) - timedelta(seconds=1)
-        token = self._make_token({"sub": "42", "exp": exp})
-
-        with pytest.raises(HTTPException) as exc_info:
-            validate_internal_jwt(token, self._make_settings())
-
-        assert exc_info.value.status_code == 401
-        assert "expired" in exc_info.value.detail.lower()
-
-    def test_tampered_signature_raises_401(self):
-        from rag_api.services.auth import validate_internal_jwt
-
-        exp = datetime.now(UTC) + timedelta(hours=1)
-        token = self._make_token(
-            {"sub": "42", "exp": exp}, secret="other-secret-key-with-enough-len-32b"
-        )
-
-        with pytest.raises(HTTPException) as exc_info:
-            validate_internal_jwt(token, self._make_settings())
-
-        assert exc_info.value.status_code == 401
-        assert "invalid" in exc_info.value.detail.lower()
-
-    def test_missing_sub_claim_raises_401(self):
-        from rag_api.services.auth import validate_internal_jwt
-
-        exp = datetime.now(UTC) + timedelta(hours=1)
-        # sub is missing
-        token = self._make_token({"email": "u@x.com", "exp": exp})
-
-        with pytest.raises(HTTPException) as exc_info:
-            validate_internal_jwt(token, self._make_settings())
-
-        assert exc_info.value.status_code == 401
-
-    def test_missing_exp_claim_raises_401(self):
-        from rag_api.services.auth import validate_internal_jwt
-
-        # exp is missing
-        token = self._make_token({"sub": "42"})
-
-        with pytest.raises(HTTPException) as exc_info:
-            validate_internal_jwt(token, self._make_settings())
-
-        assert exc_info.value.status_code == 401
-
-    def test_unconfigured_secret_raises_500(self):
-        from rag_api.services.auth import validate_internal_jwt
-
-        settings = self._make_settings(secret=None)
-        exp = datetime.now(UTC) + timedelta(hours=1)
-        token = self._make_token({"sub": "42", "exp": exp})
-
-        with pytest.raises(HTTPException) as exc_info:
-            validate_internal_jwt(token, settings)
-
-        assert exc_info.value.status_code == 500
+        later = datetime.now(UTC) + timedelta(hours=1)
+        earlier = datetime.now(UTC) - timedelta(hours=1)
+        for payload in (
+            {"sub": "42", "exp": earlier},
+            {"sub": "42"},
+            {"exp": later},
+        ):
+            with pytest.raises(InvalidToken):
+                await self._verify(payload)
+        with pytest.raises(InvalidToken):
+            await self._verify({"sub": "42", "exp": later}, secret="another" * 6)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -123,8 +70,10 @@ class TestGetCurrentUser:
         authorization: str | None = None,
         service_key: str | None = None,
         user_id: str | None = None,
+        authenticate: AsyncMock | None = None,
     ) -> MagicMock:
         request = MagicMock()
+        request.app.state.authenticate = authenticate
         headers = {}
         if authorization is not None:
             headers["Authorization"] = authorization
@@ -219,58 +168,78 @@ class TestGetCurrentUser:
 
         assert exc_info.value.status_code == 401
 
-    async def test_valid_jwt_returns_existing_user(self):
+    async def test_valid_token_returns_existing_user(self):
+        from rag_api.auth import Identity
         from rag_api.dependencies import get_current_user
-        from rag_api.models.db import User
 
-        existing_user = MagicMock(spec=User)
-        existing_user.external_id = "42"
+        identity = Identity(user_id="42", name="Ada")
+        authenticate = AsyncMock(return_value=identity)
+        request = self._make_request("Bearer token", authenticate=authenticate)
+        existing = MagicMock(external_id="42")
+        db = self._make_db(existing_user=existing)
 
-        request = self._make_request(authorization="Bearer valid-jwt")
-        db = self._make_db(existing_user=existing_user)
-        settings = self._make_settings()
+        user = await get_current_user(request, db, self._make_settings())
 
-        with patch(
-            "rag_api.dependencies.validate_internal_jwt",
-            return_value={"sub": "42", "email": "u@x.com"},
-        ):
-            result = await get_current_user(request=request, db=db, settings=settings)
-
-        assert result.external_id == "42"
+        assert user is existing
+        assert request.state.identity is identity
+        authenticate.assert_awaited_once_with("token")
         db.add.assert_not_called()
 
-    async def test_valid_jwt_creates_new_user(self):
+    async def test_valid_token_creates_new_user(self):
+        from rag_api.auth import Identity
         from rag_api.dependencies import get_current_user
 
-        request = self._make_request(authorization="Bearer new-user-jwt")
+        authenticate = AsyncMock(return_value=Identity(user_id="99"))
+        request = self._make_request("bearer token", authenticate=authenticate)
         db = self._make_db(existing_user=None)
-        settings = self._make_settings()
 
-        with patch(
-            "rag_api.dependencies.validate_internal_jwt",
-            return_value={"sub": "99"},
-        ):
-            await get_current_user(request=request, db=db, settings=settings)
+        await get_current_user(request, db, self._make_settings())
 
-        db.add.assert_called_once()
+        assert db.add.call_args.args[0].external_id == "99"
         db.commit.assert_called_once()
-        db.refresh.assert_called_once()
 
-    async def test_invalid_jwt_propagates_401(self):
+    async def test_two_first_requests_at_once_share_the_user(self):
+        from sqlalchemy.exc import IntegrityError
+
+        from rag_api.auth import Identity
         from rag_api.dependencies import get_current_user
 
-        request = self._make_request(authorization="Bearer bad-token")
+        authenticate = AsyncMock(return_value=Identity(user_id="99"))
+        request = self._make_request("Bearer token", authenticate=authenticate)
+        winner = MagicMock(external_id="99")
         db = self._make_db()
-        settings = self._make_settings()
+        db.execute.return_value.scalar_one_or_none.side_effect = [None, winner]
+        db.execute.return_value.scalar_one.return_value = winner
+        db.commit.side_effect = IntegrityError("insert", {}, Exception("duplicate"))
 
-        with patch(
-            "rag_api.dependencies.validate_internal_jwt",
-            side_effect=HTTPException(status_code=401, detail="Invalid token"),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await get_current_user(request=request, db=db, settings=settings)
+        assert await get_current_user(request, db, self._make_settings()) is winner
+        db.rollback.assert_awaited_once()
 
+    @pytest.mark.parametrize("user_id", ["", "x" * 256, None])
+    async def test_unusable_user_id_is_refused(self, user_id):
+        """Plugins decide the id, so its limits are checked here."""
+        from rag_api.auth import Identity
+        from rag_api.dependencies import get_current_user
+
+        authenticate = AsyncMock(return_value=Identity(user_id=user_id))
+        request = self._make_request("Bearer token", authenticate=authenticate)
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request, self._make_db(), self._make_settings())
         assert exc_info.value.status_code == 401
+
+    @pytest.mark.parametrize(
+        "error, expected", [("InvalidToken", 401), ("AuthUnavailable", 503)]
+    )
+    async def test_failures_become_responses(self, error, expected):
+        from rag_api import auth
+        from rag_api.dependencies import get_current_user
+
+        authenticate = AsyncMock(side_effect=getattr(auth, error)("internal detail"))
+        request = self._make_request("Bearer token", authenticate=authenticate)
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(request, self._make_db(), self._make_settings())
+        assert exc_info.value.status_code == expected
+        assert "internal detail" not in str(exc_info.value.detail)
 
     # --- X-Service-Key (Trusted service) path ---
 
@@ -376,58 +345,59 @@ class TestGetCurrentUser:
 
 
 class TestValidateApiKey:
-    """Tests for rag_api.services.auth.validate_api_key."""
+    """Tests for rag_api.auth.keys.validate_api_key."""
 
     def test_key_present_in_single_element_list(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("secret", ["secret"]) is True
 
     def test_key_present_in_multi_element_list(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("key-b", ["key-a", "key-b", "key-c"]) is True
 
     def test_key_absent_returns_false(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("wrong", ["key-a", "key-b"]) is False
 
     def test_non_ascii_key_returns_false(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("clé", ["key"]) is False
 
     def test_empty_list_returns_false(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("any-key", []) is False
 
     def test_partial_key_does_not_match(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("secret-ke", ["secret-key"]) is False
 
     def test_key_with_extra_suffix_does_not_match(self):
-        from rag_api.services.auth import validate_api_key
+        from rag_api.auth.keys import validate_api_key
 
         assert validate_api_key("secret-key-extra", ["secret-key"]) is False
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 4. require_api_key dependency
+# 4. require_content_access dependency
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-class TestRequireApiKey:
-    """Tests for rag_api.dependencies.require_api_key."""
+class TestRequireContentAccess:
+    """Tests for rag_api.dependencies.require_content_access."""
 
     def _make_settings(
-        self, auth_disabled: bool = False, m2m_api_keys=None
+        self, auth_disabled: bool = False, m2m_api_keys=None, content_scope=None
     ) -> MagicMock:
         s = MagicMock()
         s.AUTH_DISABLED = auth_disabled
         s.M2M_API_KEYS = m2m_api_keys
+        s.AUTH_CONTENT_SCOPE = content_scope
         return s
 
     def _make_request(self, api_key=None) -> MagicMock:
@@ -439,66 +409,103 @@ class TestRequireApiKey:
         return request
 
     async def test_valid_key_passes(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key="valid-key")
         settings = self._make_settings(m2m_api_keys="valid-key")
 
-        await require_api_key(request=request, settings=settings)  # no exception
+        await require_content_access(request=request, settings=settings)  # no exception
 
     async def test_key_matched_among_multiple(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key="key-2")
         settings = self._make_settings(m2m_api_keys="key-1,key-2,key-3")
 
-        await require_api_key(request=request, settings=settings)  # no exception
+        await require_content_access(request=request, settings=settings)  # no exception
 
     async def test_missing_header_raises_401(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key=None)
         settings = self._make_settings(m2m_api_keys="some-key")
 
         with pytest.raises(HTTPException) as exc_info:
-            await require_api_key(request=request, settings=settings)
+            await require_content_access(request=request, settings=settings)
 
         assert exc_info.value.status_code == 401
 
     async def test_invalid_key_raises_401(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key="wrong-key")
         settings = self._make_settings(m2m_api_keys="correct-key")
 
         with pytest.raises(HTTPException) as exc_info:
-            await require_api_key(request=request, settings=settings)
+            await require_content_access(request=request, settings=settings)
 
         assert exc_info.value.status_code == 401
 
     async def test_missing_config_raises_500(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key="any-key")
         settings = self._make_settings(m2m_api_keys=None)
 
         with pytest.raises(HTTPException) as exc_info:
-            await require_api_key(request=request, settings=settings)
+            await require_content_access(request=request, settings=settings)
 
         assert exc_info.value.status_code == 500
 
     async def test_auth_disabled_bypasses_all_checks(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key=None)
         settings = self._make_settings(auth_disabled=True, m2m_api_keys=None)
 
-        await require_api_key(request=request, settings=settings)  # no exception
+        await require_content_access(request=request, settings=settings)  # no exception
 
     async def test_keys_with_whitespace_still_match(self):
-        from rag_api.dependencies import require_api_key
+        from rag_api.dependencies import require_content_access
 
         request = self._make_request(api_key="my-key")
         settings = self._make_settings(m2m_api_keys=" my-key , other-key ")
 
-        await require_api_key(request=request, settings=settings)  # no exception
+        await require_content_access(request=request, settings=settings)  # no exception
+
+    async def _with_token(self, scopes, **settings):
+        from rag_api.auth import Identity
+        from rag_api.dependencies import require_content_access
+
+        request = MagicMock(headers={"Authorization": "Bearer token"})
+        request.app.state.authenticate = AsyncMock(
+            return_value=Identity(user_id="robot", scopes=frozenset(scopes))
+        )
+        await require_content_access(request, self._make_settings(**settings))
+        return request
+
+    async def test_token_with_the_permission_passes(self):
+        request = await self._with_token({"docs", "x"}, content_scope="docs")
+        assert request.state.content_client == "token:robot"
+
+    async def test_token_without_the_permission_is_403(self):
+        with pytest.raises(HTTPException) as exc_info:
+            await self._with_token({"docs-read"}, content_scope="docs")
+        assert exc_info.value.status_code == 403
+
+    async def test_tokens_do_not_manage_content_unless_enabled(self):
+        with pytest.raises(HTTPException) as exc_info:
+            await self._with_token({"docs"}, m2m_api_keys="key")
+        assert exc_info.value.status_code == 401
+
+    async def test_a_bad_key_is_not_rescued_by_a_token(self):
+        from rag_api.dependencies import require_content_access
+
+        request = MagicMock(
+            headers={"X-API-Key": "wrong", "Authorization": "Bearer token"}
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await require_content_access(
+                request, self._make_settings(m2m_api_keys="k", content_scope="docs")
+            )
+        assert exc_info.value.status_code == 401

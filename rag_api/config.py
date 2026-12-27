@@ -8,6 +8,7 @@ from pydantic import (
     Field,
     PostgresDsn,
     TypeAdapter,
+    ValidationInfo,
     computed_field,
     field_validator,
     model_validator,
@@ -237,7 +238,20 @@ class Settings(BaseSettings):
     # Comma-separated static API keys for machine-to-machine access
     M2M_API_KEYS: str | None = Field(None)
 
-    # Shared secret for HS256 user JWTs, minted by your frontend or gateway
+    # How bearer tokens are verified: shared_secret, oidc, or a method registered by
+    # another package (see rag_api/auth).
+    AUTH_PROVIDER: str = Field("shared_secret")
+    # For oidc. The issuer exactly as it appears in the tokens.
+    AUTH_OIDC_ISSUER: str | None = Field(None)
+    # Comma-separated. Tokens issued for anything else are refused.
+    AUTH_OIDC_AUDIENCE: str | None = Field(None)
+    # Only when the keys cannot be discovered from the issuer's address.
+    AUTH_OIDC_JWKS_URL: str | None = Field(None)
+    AUTH_OIDC_USER_CLAIM: str = Field("sub")
+    # Tokens with this scope can manage content. Unset: only M2M_API_KEYS can.
+    AUTH_CONTENT_SCOPE: str | None = Field(None)
+
+    # For shared_secret: signs HS256 user JWTs, minted by your frontend or gateway
     ASSISTANT_JWT_SECRET: str | None = Field(None)
     # Key for a trusted backend that identifies users itself (X-Service-Key header)
     TRUSTED_SERVICE_KEY: str | None = Field(None)
@@ -252,6 +266,38 @@ class Settings(BaseSettings):
     RATE_LIMIT_LLM_PER_DAY: int = Field(50, gt=0)
     # M2M tier: per-minute cap per hashed API key
     RATE_LIMIT_M2M_PER_MINUTE: int = Field(100, gt=0)
+
+    @field_validator(
+        "AUTH_PROVIDER",
+        "AUTH_OIDC_ISSUER",
+        "AUTH_OIDC_AUDIENCE",
+        "AUTH_OIDC_JWKS_URL",
+        "AUTH_OIDC_USER_CLAIM",
+        "AUTH_CONTENT_SCOPE",
+        mode="before",
+    )
+    @classmethod
+    def _empty_auth_setting_is_unset(cls, v: Any, info: ValidationInfo) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[info.field_name].default
+        return v
+
+    @field_validator("AUTH_CONTENT_SCOPE")
+    @classmethod
+    def _content_scope_must_be_specific(cls, v: str | None) -> str | None:
+        common = {"openid", "profile", "email", "offline_access"}
+        if v is not None and (len(v.split()) != 1 or v in common):
+            raise ValueError(
+                "AUTH_CONTENT_SCOPE must be a single scope that only the clients "
+                "managing content have"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _oidc_settings_need_oidc(self) -> "Settings":
+        if self.AUTH_OIDC_ISSUER and self.AUTH_PROVIDER == "shared_secret":
+            raise ValueError("AUTH_OIDC_ISSUER is set: add AUTH_PROVIDER=oidc")
+        return self
 
     # ---- Production hardening validators -----------------------------------
     # Trivially-weak secret values that must never appear in production.
@@ -286,13 +332,20 @@ class Settings(BaseSettings):
                 )
 
         _check("POSTGRES_PASSWORD", self.POSTGRES_PASSWORD, required=True)
-        _check("ASSISTANT_JWT_SECRET", self.ASSISTANT_JWT_SECRET, required=True)
+        _check(
+            "ASSISTANT_JWT_SECRET",
+            self.ASSISTANT_JWT_SECRET,
+            required=self.AUTH_PROVIDER == "shared_secret"
+            and not self.TRUSTED_SERVICE_KEY,
+        )
         # M2M_API_KEYS is a CSV — check each token individually
         if self.M2M_API_KEYS:
             for token in (t.strip() for t in self.M2M_API_KEYS.split(",") if t.strip()):
                 _check("M2M_API_KEYS entry", token, required=True)
-        else:
-            errors.append("M2M_API_KEYS must be set in production")
+        elif not self.AUTH_CONTENT_SCOPE:
+            errors.append(
+                "M2M_API_KEYS must be set in production, or AUTH_CONTENT_SCOPE"
+            )
         # TRUSTED_SERVICE_KEY is optional (only used by trusted backends),
         # but if set, must be strong.
         if self.TRUSTED_SERVICE_KEY is not None:

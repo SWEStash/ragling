@@ -174,15 +174,18 @@ class TestCheckLlmRateLimit:
 class TestCheckM2mRateLimit:
     @pytest.mark.asyncio
     async def test_uses_hashed_key(self, mock_limiter, fake_settings):
-        from rag_api.dependencies import check_m2m_rate_limit
+        from rag_api.dependencies import check_m2m_rate_limit, require_content_access
 
         raw_key = "my-secret-api-key"
         expected_hash = hashlib.sha256(raw_key.encode()).hexdigest()[:16]
 
         request = MagicMock()
         request.headers = {"X-API-Key": raw_key}
-        settings = fake_settings(RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=None)
+        settings = fake_settings(
+            RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=None, M2M_API_KEYS=raw_key
+        )
 
+        await require_content_access(request, settings)
         await check_m2m_rate_limit(
             request=request,
             limiter=mock_limiter,
@@ -193,13 +196,16 @@ class TestCheckM2mRateLimit:
     @pytest.mark.asyncio
     async def test_key_is_not_raw(self, mock_limiter, fake_settings):
         """Raw API key must never appear in the counter storage key."""
-        from rag_api.dependencies import check_m2m_rate_limit
+        from rag_api.dependencies import check_m2m_rate_limit, require_content_access
 
         raw_key = "super-secret"
         request = MagicMock()
         request.headers = {"X-API-Key": raw_key}
-        settings = fake_settings(RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=None)
+        settings = fake_settings(
+            RATE_LIMIT_ENABLED=True, OVERRIDE_AUTH_DISABLED=None, M2M_API_KEYS=raw_key
+        )
 
+        await require_content_access(request, settings)
         await check_m2m_rate_limit(
             request=request,
             limiter=mock_limiter,

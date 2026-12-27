@@ -21,7 +21,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.0,<4",
     "langfuse>=4.14.5,<5",
     "psycopg[binary,pool]",
-    "PyJWT",
+    "PyJWT[crypto]>=2.10",
     "python-dotenv",
     "httpx",
     "tiktoken",

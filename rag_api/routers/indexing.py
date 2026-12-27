@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rag_api.dependencies import check_m2m_rate_limit, get_async_db, require_api_key
+from rag_api.dependencies import (
+    check_m2m_rate_limit,
+    get_async_db,
+    require_content_access,
+)
 from rag_api.models.db import IndexingJobStatus, IndexingQueue
 from rag_api.models.indexing import IndexingQueueItem
 
@@ -31,7 +35,7 @@ async def list_queue(
     limit: int = 50,
     offset: int = 0,
     db: AsyncSession = Depends(get_async_db),
-    _: None = Depends(require_api_key),
+    _: None = Depends(require_content_access),
 ):
     """
     Returns queue items ordered by created_at descending.
@@ -55,7 +59,7 @@ async def list_queue(
 async def retry_job(
     job_id: UUID,
     db: AsyncSession = Depends(get_async_db),
-    _: None = Depends(require_api_key),
+    _: None = Depends(require_content_access),
 ):
     """Reset a failed or cancelled job so it will be picked up by the worker."""
     job = await db.get(IndexingQueue, job_id)
