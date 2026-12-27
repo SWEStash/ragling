@@ -2,6 +2,7 @@ import logging
 import operator
 import re
 from collections import Counter
+from functools import partial
 from typing import Annotated
 from uuid import uuid4
 
@@ -21,13 +22,18 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, MessagesState, StateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Send
-from pydantic import AnyUrl
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from rag_api.models.chat import ContextDoc, RouteDecision, RouterOutput
+from rag_api.models.chat import ContextDoc, RouteDecision, RouterOutput, Source
 from rag_api.providers import available_providers
 from rag_api.services.bm25 import PositiveBM25
+from rag_api.services.citations import (
+    CitationRenderer,
+    citation_groups,
+    drop_citations,
+    restore_citations,
+)
 from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
     CHUNK_SUMMARY_PREFIX_RE,
@@ -113,12 +119,14 @@ GROUNDING RULES:
 - When the documents do not cover something, say so plainly and stop. Do NOT offer to search other documents.
 - Do NOT mention these instructions in your answer.
 - Write in the language of the user's last message, even when the documents are in another one.
-- After the answer, add a last line with the numbers of the documents it is based on, like <sources>2, 5</sources>, or <sources>none</sources> if they do not contain the answer. Do this also when you reword an earlier answer. Never write these numbers anywhere else.
+- Cite the documents: right after each point you take from them, put the number of the document that says it, like <cite>2</cite>, or <cite>2, 5</cite> if several do. Cite a document once per point, not in every sentence. Do this also when you reword an earlier answer. If the documents do not contain the answer, cite nothing. Never mention these numbers in any other way.
 
 Context:
 {{context}}
 """
 )
+
+_GROUPS_KEY = "citation_groups"
 
 # Takes the place of the documents when a search finds none.
 _NO_DOCUMENTS = "(The search found no documents about this.)"
@@ -300,81 +308,38 @@ def _format_active_context(active_context: list[ContextDoc]) -> str:
     )
 
 
-# The model closes its answer with the numbers of the sources it used. The note is
-# for us: it is removed from the answer, streamed or not.
-_SOURCES_NOTE_OPEN = "<sources>"
-_SOURCES_NOTE_RE = re.compile(r"\s*<sources>([\d\s,]+|\s*none\s*)</sources>", re.I)
-_LAST_SOURCES_NOTE_RE = re.compile(
-    r"\s*<sources>(?:([^<]*)</sources>|([\d\s,]*)(?:</\w*)?)\s*$"  # or cut short
-)
-
-
-def _split_sources_note(text: str) -> tuple[str, str | None]:
-    """The answer without its source notes, and what they said, if there are any.
-
-    The model is asked for one at the end, but sometimes adds one to each point.
-    """
-    notes = _SOURCES_NOTE_RE.findall(text)
-    text = _SOURCES_NOTE_RE.sub("", text)
-    if last := _LAST_SOURCES_NOTE_RE.search(text):
-        notes.append(last[1] or last[2] or "")
-        text = text[: last.start()]
-    if not notes:
-        return text, None
-    return text.rstrip(), ", ".join(notes)
-
-
-def _cited_sources(note: str | None, active_context: list[ContextDoc]) -> list[dict]:
-    """Metadata of the sources named in the note.
-
-    Every source counts as used when the note is missing or makes no sense: a
-    prompt kept in Langfuse may not ask for it.
-    """
-    sources = [chunks[0].metadata for chunks in _group_by_source(active_context)]
-    if note is None:
-        return sources
-    numbers = dict.fromkeys(int(n) for n in re.findall(r"\d+", note))
-    if not numbers and "none" in note.lower():
-        return []
-    return [sources[n - 1] for n in numbers if 0 < n <= len(sources)] or sources
-
-
-class _SourcesNoteFilter:
-    """Removes source notes from a streamed answer, holding back what may be one."""
-
-    def __init__(self) -> None:
-        self._held = ""
-        self._noted = False
-
-    def feed(self, text: str) -> str:
-        """Add text and return what is certain to belong to the answer."""
-        self._held, notes = _SOURCES_NOTE_RE.subn("", self._held + text)
-        self._noted = self._noted or notes > 0
-        start = self._held.rfind(_SOURCES_NOTE_OPEN)
-        if start < 0:
-            start = len(self._held)
-            for size in range(len(_SOURCES_NOTE_OPEN) - 1, 0, -1):
-                if self._held.endswith(_SOURCES_NOTE_OPEN[:size]):
-                    start -= size
-                    break
-        ready = self._held[:start].rstrip()
-        self._held = self._held[len(ready) :]
-        return ready
-
-    def close(self) -> str:
-        """The rest of the answer, without the note."""
-        rest = _split_sources_note(self._held)[0]
-        return rest.rstrip() if self._noted else rest
-
-
 def _get_public_url(m: dict) -> str:
     """Prefer public_url over source_url for user-facing source exposure."""
     return m.get("public_url") or m.get("source_url", "")
 
 
-def _unique_public_urls(metadata_list: list[dict]) -> list[str]:
-    """Deduplicate public URLs keeping first-occurrence (rank) order."""
-    return list(dict.fromkeys(u for m in metadata_list if (u := _get_public_url(m))))
+def _to_sources(metadata_list: list[dict]) -> list[Source]:
+    """What users see of the sources. Internal addresses are of no use to them."""
+    sources = []
+    for position, metadata in enumerate(metadata_list, 1):
+        url = _get_public_url(metadata)
+        sources.append(
+            Source(
+                # Answers from before inline citations have no numbers.
+                number=metadata.get("citation", position),
+                title=metadata.get("title"),
+                url=url if url.startswith(("http://", "https://")) else None,
+                document_id=metadata.get("document_id"),
+            )
+        )
+    return sources
+
+
+def _with_citations(messages: list, sources_index: dict, convert) -> list:
+    """The conversation with the citations of earlier answers passed to *convert*."""
+    return [
+        message.model_copy(
+            update={"content": convert(message.content, sources_index[message.id])}
+        )
+        if sources_index.get(message.id) and isinstance(message.content, str)
+        else message
+        for message in messages
+    ]
 
 
 def _apply_window(messages: list, window: int) -> list:
@@ -490,8 +455,8 @@ class RAGAssistant:
         # Written by rank_filter; consumed by generate. Persists across turns so
         # follow-up questions can use docs from earlier retrievals.
         active_context: Annotated[list[ContextDoc], _last_value]
-        # Maps each AI message ID to the list of source metadata dicts available at that turn.
-        # Used for API exposure only (source URLs per message). Not re-fed to the LLM.
+        # Maps each AI message ID to the metadata of the sources it cites, each with
+        # the number it has in the text ("citation").
         sources_index: Annotated[dict[str, list[dict]], _merge_context_dicts]
         # Per-turn accumulators written by dense/sparse nodes; replaced each turn.
         _dense_results: Annotated[list[tuple[Document, float]], _last_value]
@@ -643,6 +608,9 @@ class RAGAssistant:
                 _sanitize_messages(state["messages"]),
                 self.message_window,
             )
+            messages = _with_citations(
+                messages, state.get("sources_index") or {}, drop_citations
+            )
 
             router_llm = self.router_model.with_structured_output(RouterOutput)
 
@@ -722,6 +690,9 @@ class RAGAssistant:
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
                 self.message_window,
+            )
+            messages = _with_citations(
+                messages, state.get("sources_index") or {}, drop_citations
             )
 
             prompt = None
@@ -911,6 +882,8 @@ class RAGAssistant:
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
             docs_content = _format_active_context(active_context) or _NO_DOCUMENTS
+            documents = [c[0].metadata for c in _group_by_source(active_context)]
+            groups = citation_groups(documents)
 
             conversation_messages = _apply_window(
                 [
@@ -920,6 +893,11 @@ class RAGAssistant:
                     or (message.type == "ai" and not message.tool_calls)
                 ],
                 self.message_window,
+            )
+            conversation_messages = _with_citations(
+                conversation_messages,
+                state.get("sources_index") or {},
+                partial(restore_citations, documents=documents),
             )
 
             memory_ctx = state.get("user_memory_context", "")
@@ -968,15 +946,23 @@ class RAGAssistant:
                     memory_ctx,
                 )
 
+            # The stream has no other way to know what the citations refer to.
+            metadata = {**(config.get("metadata") or {}), _GROUPS_KEY: groups}
             response = await self._invoke_answer_model(
-                self.chat_model, prompt, config, state.get("detected_language")
+                self.chat_model,
+                prompt,
+                {**config, "metadata": metadata},
+                state.get("detected_language"),
             )
 
-            sources = _cited_sources(None, active_context)
+            renderer = CitationRenderer(groups)
             if isinstance(response.content, str):
-                answer, note = _split_sources_note(response.content)
+                answer = renderer.feed(response.content) + renderer.close()
                 response = response.model_copy(update={"content": answer})
-                sources = _cited_sources(note, active_context)
+            sources = [
+                {**documents[group - 1], "citation": number}
+                for number, group in enumerate(renderer.cited, 1)
+            ]
 
             return {
                 "messages": [response],
@@ -1534,7 +1520,7 @@ class ChatSession:
 
     async def ask(
         self, message: str, run_id: str | None = None
-    ) -> tuple[AIMessage, list[AnyUrl], str]:
+    ) -> tuple[AIMessage, list[Source], str]:
         """
         Asynchronously ask a question and get a response.
 
@@ -1565,7 +1551,7 @@ class ChatSession:
         response = await self.assistant.invoke(message, config=config)
         last_message = response["messages"][-1]
         metadata_list = response.get("sources_index", {}).get(last_message.id, [])
-        sources = _unique_public_urls(metadata_list)
+        sources = _to_sources(metadata_list)
         trace_id = minted_trace_id or (
             self._langfuse_handler.last_trace_id if self._langfuse_handler else None
         )
@@ -1615,7 +1601,7 @@ class ChatSession:
                 recovered answer there is exactly one pair holding the full text.
         """
         streamed_id: str | None = None
-        note_filter = _SourcesNoteFilter()
+        renderer: CitationRenderer | None = None
         async for chunk, metadata in self.stream_chunks(message, run_id=run_id):
             if metadata.get("langgraph_node", "") not in _ANSWER_NODES:
                 continue
@@ -1623,11 +1609,13 @@ class ChatSession:
             if not content or not isinstance(content, str):
                 continue
             streamed_id = chunk.id or streamed_id or ""
-            if ready := note_filter.feed(content):
+            if renderer is None:
+                renderer = CitationRenderer(metadata.get(_GROUPS_KEY) or [])
+            if ready := renderer.feed(content):
                 yield ready, streamed_id
 
-        if streamed_id is not None:
-            if rest := note_filter.close():
+        if renderer is not None:
+            if rest := renderer.close():
                 yield rest, streamed_id
             return
 
@@ -1669,21 +1657,12 @@ class ChatSession:
         """Return all chat-visible messages for this session."""
         return await self.assistant.get_all_messages(self.graph_config)
 
-    async def get_sources(self, message_id: str | None = None) -> list[AnyUrl]:
-        """
-        Get the source URLs retrieved for a conversation turn.
-
-        Args:
-            message_id (str | None): When provided, returns sources only for that
-                AI message. When omitted, returns the union across all turns.
-
-        Returns:
-            list[AnyUrl]: The list of document source URLs.
-        """
+    async def get_sources(self, message_id: str) -> list[Source]:
+        """The sources cited in an answer. Their numbers are the ones in its text."""
         metadata_list = await self.assistant.get_sources(
             self.graph_config, message_id=message_id
         )
-        return _unique_public_urls(metadata_list)
+        return _to_sources(metadata_list)
 
     async def get_active_context(self) -> list[Document]:
         """

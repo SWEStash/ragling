@@ -70,7 +70,7 @@ covers both at one round trip.
 |-------|------|---------|---------|
 | `messages` | `list[BaseMessage]` | `add_messages` (append) | Full conversation history (human + AI messages only; no tool messages) |
 | `active_context` | `list[ContextDoc]` | `_last_value` (replace) | Unified retrieved-docs pool. Deduped by `doc_id`, capped at `RAG_ACTIVE_CONTEXT_MAX`, ordered recency-first then RRF score. Written by `rank_filter`; consumed by `generate` |
-| `sources_index` | `dict[str, list[dict]]` | `_merge_context_dicts` (merge) | AI message ID → metadata of the sources that answer used, one dict per source. Used for source attribution API only; never re-fed to the LLM |
+| `sources_index` | `dict[str, list[dict]]` | `_merge_context_dicts` (merge) | AI message ID → metadata of the sources that answer cites, each with its number (`citation`). Used by the API, and to renumber earlier citations for the model |
 | `_dense_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; cleared after each `rank_filter` |
 | `_sparse_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; cleared after each `rank_filter` |
 | `_retrieval_turn` | `int` | `operator.add` (accumulate) | Monotonic retrieval-turn counter; stamps `ContextDoc.turn` for recency ordering |
@@ -421,11 +421,18 @@ than from state.
 5. **Invoke** `chat_model` (general tier) through `_invoke_answer_model`, which
    converts a provider content-filter block into a canned reply instead of an
    exception (see §4c).
-6. **Record in `sources_index`** the sources the answer used. The prompt asks the model to
-   close with a note such as `<sources>1, 3</sources>`. `generate` removes it from the
-   stored message and `ChatSession.stream_answer` from the streamed text, so clients never
-   see it. `<sources>none</sources>` gives an empty list. Without a usable note, for example
-   with a Langfuse prompt that does not ask for it, every source in the pool is listed.
+6. **Citations** (`services/citations.py`). The prompt asks the model to cite the numbered
+   documents next to each point, as in `<cite>5, 2</cite>`. `CitationRenderer` turns the tags
+   into `[1][2]`, numbered in order of appearance, for the stored message and, in
+   `ChatSession.stream_answer`, for the streamed text. Documents that are the same source
+   for the reader share a number. The stream learns what the numbers refer to from the
+   `citation_groups` metadata of the model call.
+7. **Record in `sources_index`** the cited sources, each with its number. Without tags, for
+   example with a Langfuse prompt that does not ask for them, the list is empty.
+
+Numbers in earlier answers belong to those answers. `restore_citations` rewrites them as tags
+for the documents the model has now, and `drop_citations` removes them for the router and for
+casual replies.
 
 **Why active_context instead of ToolMessages?** The current design has no ToolMessages
 in the message list. Retrieval results live in structured state keys, which is cleaner
@@ -447,13 +454,12 @@ or `MemorySaver` in tests.
 - `ask(message)` — full response; returns `(AIMessage, sources, trace_id)`
 - `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
 
-**Source attribution**: `sources_index[ai_message.id]` → list of metadata dicts →
-deduplicated URLs extracted via `_get_public_url()`, which prefers `metadata["public_url"]`
-(where readers can find the document)
-over `metadata["source_url"]` (the raw source URL). It comes from the client, or from
-`PUBLIC_CONTENT_BASE_URL` plus the external id. When neither is set, `source_url` is used as
-fallback. The pool keeps documents from earlier turns, so a follow-up answer can list a
-source that was found for a previous question.
+**Source attribution**: `sources_index[ai_message.id]` holds the metadata of the sources cited
+in that message. The API returns each as `number`, `title`, `url` and `document_id`. `url` is
+`metadata["public_url"]`, which comes from the client, or from `PUBLIC_CONTENT_BASE_URL` plus the
+external id; without either it is null, because internal `document:///` addresses are of no use
+to readers. The pool keeps documents from earlier turns, so a follow-up answer can cite a source
+that was found for a previous question.
 
 ### Long-term memory
 

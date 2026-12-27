@@ -91,6 +91,17 @@ class AssistantOutputItem(BaseModel):
     content: list[OutputItemText]
 
 
+class Source(BaseModel):
+    number: int = Field(description="The text cites this source as [number].")
+    title: str | None = None
+    url: AnyUrl | None = Field(
+        default=None, description="Null when the document has no public address."
+    )
+    document_id: str | None = Field(
+        default=None, description="The external_id it was submitted with."
+    )
+
+
 class ResponseObject(BaseModel):
     object: Literal["response"] = "response"
     id: str  # message_id
@@ -100,7 +111,7 @@ class ResponseObject(BaseModel):
     output_text: str  # convenience shortcut
     conversation_id: str  # thread_id
     title: str | None = None
-    sources: list[AnyUrl]
+    sources: list[Source]  # the ones cited in the text, and no others
     trace_id: str | None = None
 
 
@@ -138,7 +149,7 @@ class AssistantConversationItem(BaseModel):
     role: Literal["assistant"] = "assistant"
     status: Literal["completed"] = "completed"
     content: list[OutputItemText]
-    sources: list[AnyUrl] = []
+    sources: list[Source] = []
 
 
 ConversationItem = Annotated[

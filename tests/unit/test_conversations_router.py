@@ -128,7 +128,7 @@ class TestMsgToItem:
         from rag_api.routers.conversations import _msg_to_item
 
         msg = self._make_msg("ai")
-        sources = ["http://example.com/doc1", "http://example.com/doc2"]
+        sources = [{"number": 1, "url": "http://example.com/doc1"}, {"number": 2}]
         item = _msg_to_item(msg, sources=sources)
         assert len(item.sources) == 2
 

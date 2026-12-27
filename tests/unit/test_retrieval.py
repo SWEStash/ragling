@@ -163,22 +163,6 @@ class TestChatSessionRetrieval:
         assert isinstance(message, AIMessage)
         assert isinstance(sources, list)
 
-    async def test_ask_sources_are_unique(self, mock_chat_session):
-        """Duplicate source URLs should be deduplicated."""
-        # Wire up context with duplicate sources
-        dup_docs = [
-            {"source_url": "https://example.com/a"},
-            {"source_url": "https://example.com/a"},
-        ]
-        mock_chat_session.assistant.invoke = AsyncMock(
-            return_value={
-                "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "sources_index": {"x": dup_docs},
-            }
-        )
-        _, sources, _ = await mock_chat_session.ask("query")
-        assert len(sources) == 1
-
     async def test_ask_no_context_returns_empty_sources(self, mock_chat_session):
         mock_chat_session.assistant.invoke = AsyncMock(
             return_value={
@@ -189,44 +173,37 @@ class TestChatSessionRetrieval:
         _, sources, _ = await mock_chat_session.ask("query without context")
         assert sources == []
 
-    async def test_get_sources_returns_list(self, mock_chat_session):
-        sources = await mock_chat_session.get_sources()
-        assert isinstance(sources, list)
-
-    async def test_get_sources_deduplicates(self, mock_chat_session):
-        dup_meta = [
-            {"source_url": "https://example.com/x"},
-            {"source_url": "https://example.com/x"},
-            {"source_url": "https://example.com/y"},
-        ]
-        mock_chat_session.assistant.get_sources = AsyncMock(return_value=dup_meta)
-        sources = await mock_chat_session.get_sources()
-        assert len(sources) == 2
-
-    async def test_ask_sources_preserve_rank_order(self, mock_chat_session):
-        """Sources keep the ranked order of sources_index, first occurrence wins."""
-        ranked = [f"https://example.com/doc-{i:02d}" for i in range(20, 0, -1)]
-        # Interleave duplicates (multiple chunks of one document share a URL).
-        meta = [{"source_url": u} for u in ranked] + [
-            {"source_url": u} for u in ranked[::3]
-        ]
-        mock_chat_session.assistant.invoke = AsyncMock(
-            return_value={
-                "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "sources_index": {"x": meta},
-            }
+    async def test_sources_carry_number_title_and_public_address(
+        self, mock_chat_session
+    ):
+        mock_chat_session.assistant.get_sources = AsyncMock(
+            return_value=[
+                {
+                    "citation": 1,
+                    "title": "Handbook",
+                    "document_id": "handbook",
+                    "source_url": "document:///handbook/handbook.pdf",
+                    "public_url": None,
+                },
+                {"citation": 3, "source_url": "https://example.com/y"},
+            ]
         )
-        _, sources, _ = await mock_chat_session.ask("query")
-        assert sources == ranked
+        uploaded, web = await mock_chat_session.get_sources("msg-123")
+        assert (uploaded.number, uploaded.title) == (1, "Handbook")
+        assert uploaded.document_id == "handbook"
+        # Nobody can open an internal address.
+        assert uploaded.url is None
+        # Source 2 was hidden since. The text still says [3], so 3 it stays.
+        assert (web.number, str(web.url)) == (3, "https://example.com/y")
 
-    async def test_get_sources_preserves_rank_order(self, mock_chat_session):
-        ranked = [f"https://example.com/doc-{i:02d}" for i in range(20, 0, -1)]
-        meta = [{"source_url": u} for u in ranked[:10]]
-        meta += [{"source_url": ranked[0]}]  # later chunk of the top document
-        meta += [{"source_url": u} for u in ranked[10:]]
-        mock_chat_session.assistant.get_sources = AsyncMock(return_value=meta)
-        sources = await mock_chat_session.get_sources()
-        assert sources == ranked
+    async def test_answers_from_before_citations_keep_their_sources(
+        self, mock_chat_session
+    ):
+        mock_chat_session.assistant.get_sources = AsyncMock(
+            return_value=[{"source_url": f"https://example.com/{x}"} for x in "ab"]
+        )
+        sources = await mock_chat_session.get_sources("msg-123")
+        assert [s.number for s in sources] == [1, 2]
 
     async def test_get_message_default_returns_last(self, mock_chat_session):
         msg = await mock_chat_session.get_message()
@@ -681,7 +658,7 @@ class TestHybridRetrieve:
         config = {"configurable": {"thread_id": "hybrid-ctx-1"}}
         await rag_hybrid.invoke("What networks are there?", config=config)
 
-        context = await rag_hybrid.get_sources(config)
+        context = await rag_hybrid.get_active_context(config)
         assert len(context) >= len(sample_documents)
 
     def test_custom_retrieval_k_is_stored(

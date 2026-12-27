@@ -574,7 +574,7 @@ class TestChatSessionResponseParsing:
         assert isinstance(sources, list)
 
     async def test_ask_extracts_sources_from_context(self, mock_chat_session):
-        """Sources should be extracted from doc.metadata['source']."""
+        """Sources come from what the graph recorded for that answer."""
         docs = [
             {"source_url": "https://example.com/a"},
             {"source_url": "https://example.com/b"},
@@ -586,25 +586,7 @@ class TestChatSessionResponseParsing:
             }
         )
         _, sources, _ = await mock_chat_session.ask("query")
-        assert set(sources) == {"https://example.com/a", "https://example.com/b"}
-
-    async def test_ask_deduplicates_sources(self, mock_chat_session):
-        """Duplicate source URLs must be deduplicated."""
-        same_url = "https://example.com/dup"
-        docs = [
-            {"source_url": same_url},
-            {"source_url": same_url},
-            {"source_url": same_url},
-        ]
-        mock_chat_session.assistant.invoke = AsyncMock(
-            return_value={
-                "messages": [HumanMessage(content="q"), AIMessage(content="r", id="x")],
-                "sources_index": {"x": docs},
-            }
-        )
-        _, sources, _ = await mock_chat_session.ask("query")
-        assert len(sources) == 1
-        assert sources[0] == same_url
+        assert [str(s.url) for s in sources] == [d["source_url"] for d in docs]
 
     async def test_ask_returns_empty_sources_when_no_context(self, mock_chat_session):
         mock_chat_session.assistant.invoke = AsyncMock(
@@ -666,7 +648,7 @@ class TestResponseObjectValidation:
             output=[output_item],
             output_text="Hello",
             conversation_id="thread-456",
-            sources=["https://example.com/a"],
+            sources=[{"number": 1, "url": "https://example.com/a"}],
         )
         assert resp.output_text == "Hello"
         assert resp.id == "msg-123"
@@ -717,7 +699,7 @@ class TestResponseObjectValidation:
             output=[output_item],
             output_text="r",
             conversation_id="t",
-            sources=urls,
+            sources=[{"number": n, "url": u} for n, u in enumerate(urls, 1)],
         )
         assert len(resp.sources) == 3
 

@@ -99,7 +99,7 @@ class TestBuildResponseObject:
         from rag_api.routers.responses import _build_response_object
 
         session = self._make_session()
-        sources = ["http://example.com/a", "http://example.com/b"]
+        sources = [{"number": 1, "url": "http://example.com/a"}, {"number": 2}]
         obj = _build_response_object(session, "id-2", "t", sources, None)
         assert len(obj.sources) == 2
 

@@ -108,8 +108,24 @@ curl http://localhost:8000/api/v1/chat/responses/ \
   -d '{"input": "How do I request a day off?"}'
 ```
 
-The answer brings `output_text`, the `sources` it used and a `conversation_id`. Send that id
-back to continue the conversation:
+The answer cites its sources in the text, and `sources` says what each number is:
+
+```json
+{
+  "output_text": "Ask your coordinator two weeks ahead [1].",
+  "sources": [
+    {"number": 1, "title": "Volunteer handbook", "url": null, "document_id": "handbook"}
+  ],
+  "conversation_id": "..."
+}
+```
+
+Only cited sources are listed. An answer that cites nothing has none, for example when the
+documents do not cover the question. `url` is where readers can open the document, and it is
+null if you gave none; see [indexing](indexing.md#1-submitting-content). Numbers start again
+at 1 in every answer. A document hidden later leaves the list, and its number stays in the text.
+
+Send `conversation_id` back to continue the conversation:
 
 ```json
 {"input": "And who approves it?", "conversation_id": "..."}

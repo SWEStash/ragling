@@ -132,7 +132,7 @@ async def run(threads: list[list[dict]], out: Path, jobs: int) -> list[dict]:
                         "sources": len(sources),
                         "sources_wanted": len(wanted),
                         "sources_found": sum(
-                            any(f"/{w}/" in str(s) for s in sources) for w in wanted
+                            any(w == s.document_id for s in sources) for w in wanted
                         ),
                         "usage": usage.as_rows(),
                     }

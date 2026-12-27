@@ -191,7 +191,9 @@ class TestFullGraphExecution:
     ):
         """After invoke, get_last_message() and get_context() should work."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, final_answer="Final answer."
+            mock_router_model,
+            mock_chat_model,
+            final_answer="Final answer <cite>1</cite>.",
         )
         config = {"configurable": {"thread_id": "full-state-1"}}
 
@@ -199,7 +201,7 @@ class TestFullGraphExecution:
 
         last_msg = await integration_assistant.get_last_message(config)
         assert isinstance(last_msg, AIMessage)
-        assert last_msg.content == "Final answer."
+        assert last_msg.content == "Final answer [1]."
 
         context = await integration_assistant.get_sources(config)
         assert isinstance(context, list)
@@ -538,7 +540,7 @@ class TestMultiTurnConversation:
                 {"type": "casual", "content": "Hello!"},
                 {
                     "type": "retrieval",
-                    "content": "A kernel is...",
+                    "content": "A kernel is... <cite>1</cite>",
                     "query": "kernel",
                 },
             ],
@@ -548,7 +550,7 @@ class TestMultiTurnConversation:
         assert sources1 == []
 
         msg2, sources2, _ = await integration_session.ask("What is a kernel?")
-        assert msg2.content == "A kernel is..."
+        assert msg2.content == "A kernel is... [1]"
         assert len(sources2) > 0
 
     async def test_generate_receives_full_history(
@@ -812,12 +814,14 @@ class TestChatSessionIntegration:
     ):
         """ask() with retrieval returns (AIMessage, non-empty sources)."""
         _setup_retrieval_path(
-            mock_router_model, mock_chat_model, final_answer="Answer with sources."
+            mock_router_model,
+            mock_chat_model,
+            final_answer="Answer with sources <cite>1</cite>.",
         )
         msg, sources, _ = await integration_session.ask("What networks are there?")
 
         assert isinstance(msg, AIMessage)
-        assert msg.content == "Answer with sources."
+        assert msg.content == "Answer with sources [1]."
         assert isinstance(sources, list)
         assert len(sources) > 0
 
@@ -872,17 +876,16 @@ class TestChatSessionIntegration:
         mock_vector_store,
         sample_documents,
     ):
-        """After retrieval, get_sources() returns deduplicated source URLs."""
-        _setup_retrieval_path(mock_router_model, mock_chat_model)
-        await integration_session.ask("query")
+        """The sources of a stored answer are the ones it was given with."""
+        _setup_retrieval_path(
+            mock_router_model, mock_chat_model, final_answer="Yes <cite>1</cite>."
+        )
+        answer, asked, _ = await integration_session.ask("query")
 
-        sources = await integration_session.get_sources()
-        assert isinstance(sources, list)
-        assert len(sources) > 0
-        # Sources should be strings (URLs from document metadata)
-        expected_urls = {doc.metadata["source_url"] for doc in sample_documents}
-        for url in sources:
-            assert url in expected_urls
+        sources = await integration_session.get_sources(answer.id)
+        assert sources == asked
+        assert [s.number for s in sources] == [1]
+        assert sources[0].title in {d.metadata["title"] for d in sample_documents}
 
 
 # ---------------------------------------------------------------------------
@@ -931,7 +934,10 @@ class TestWithRealPgVector:
 
         await pg_integration_assistant.invoke("What is the gradient?", config=config)
 
-        context = await pg_integration_assistant.get_sources(config)
+        context = [
+            chunk.metadata
+            for chunk in await pg_integration_assistant.get_active_context(config)
+        ]
         valid_ids = {f"doc-{str(i).zfill(3)}" for i in range(1, 26)}
         seeded_docs = [m for m in context if m.get("document_id") in valid_ids]
         assert len(seeded_docs) > 0, (

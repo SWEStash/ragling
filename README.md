@@ -110,7 +110,7 @@ token with permission. See [authentication](docs/security.md#2-authentication).
 - Follow the [production steps](docs/operations.md#6-go-to-production).
 - Read what your AI provider does with the text it receives. Documents and questions are
   sent to it, unless you run local models.
-- Answers can be wrong. Show the sources next to them.
+- Answers can be wrong. Show the cited sources next to them.
 
 ## Development
 

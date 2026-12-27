@@ -275,10 +275,7 @@ class TestRetrievalPath:
 
         result = await rag_assistant.invoke("What networks are there?", config=config)
 
-        context = await rag_assistant.get_sources(config)
-        assert isinstance(context, list)
-        assert len(context) > 0
-        assert all(isinstance(m, dict) for m in context)
+        assert len(await rag_assistant.get_active_context(config)) > 0
         last_msg = result["messages"][-1]
         assert isinstance(last_msg, AIMessage)
         assert last_msg.content == "Networks include softmax and attention."
@@ -913,79 +910,77 @@ class TestFormatActiveContext:
         assert self._format() == ""
 
 
-class TestCitedSources:
-    """Only the sources an answer used are returned, and the note stays hidden."""
+class TestCitationsThroughTheGraph:
+    """The tags themselves are covered in test_citations.py."""
 
-    _POOL = [
-        _chunk("document:///a/a.md"),
-        _chunk("document:///b/b.md"),
-        _chunk("document:///a/a.md", "More."),
-        _chunk("document:///c/c.md"),
-    ]
+    _CONFIG = {"configurable": {"thread_id": "cited-1"}}
 
-    @pytest.mark.parametrize(
-        ("note", "expected"),
-        [
-            ("2", "b"),
-            ("3, 1", "ca"),
-            ("[1], [1]", "a"),
-            ("none", ""),
-            (" None ", ""),
-            ("2, 9", "b"),
-            # Missing or useless: every source counts as used.
-            (None, "abc"),
-            ("", "abc"),
-            ("9", "abc"),
-        ],
-    )
-    def test_sources_from_note(self, note, expected):
-        from rag_api.services.chat import _cited_sources
+    async def _ask(self, assistant, chat_model, content, answer_id="answer-1"):
+        chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(content=content, id=answer_id)
+        )
+        return await assistant.invoke("What networks are there?", config=self._CONFIG)
 
-        urls = [m["source_url"] for m in _cited_sources(note, self._POOL)]
-        assert urls == [f"document:///{x}/{x}.md" for x in expected]
-
-    @pytest.mark.parametrize("size", [1, 2, 3, 7, 100])
-    @pytest.mark.parametrize(
-        ("raw", "answer"),
-        [
-            ("Yes.\n\n<sources>1, 2</sources>", "Yes."),
-            ("Yes. <sources>none</sources>\n", "Yes."),
-            ("Cut off <sources>1", "Cut off"),
-            ("Cut off <sources>1</sour", "Cut off"),
-            ("No note.\n", "No note.\n"),
-            ("a < b and c <s", "a < b and c <s"),
-            ("<sources> is a tag. Done.", "<sources> is a tag. Done."),
-            ("One <sources>1</sources> two.", "One two."),
-            (
-                "- A. <sources>2</sources>\n- B. <sources>4, 5</sources>\n- C.",
-                "- A.\n- B.\n- C.",
-            ),
-            ("<sources>1</sources>", ""),
-        ],
-    )
-    def test_streamed_and_stored_answers_agree(self, raw, answer, size):
-        from rag_api.services.chat import _SourcesNoteFilter, _split_sources_note
-
-        note_filter = _SourcesNoteFilter()
-        parts = [note_filter.feed(raw[i : i + size]) for i in range(0, len(raw), size)]
-        assert "".join([*parts, note_filter.close()]) == answer
-        assert _split_sources_note(raw)[0] == answer
-
-    async def test_answer_and_sources_index_through_the_graph(
+    async def test_only_cited_sources_are_kept(
         self, rag_assistant, mock_router_model, mock_chat_model
     ):
         _setup_retrieval_path(mock_router_model, mock_chat_model)
-        mock_chat_model.ainvoke = AsyncMock(
-            return_value=AIMessage(
-                content="The answer.\n<sources>none</sources>", id="answer-1"
-            )
+        result = await self._ask(
+            rag_assistant, mock_chat_model, "Two <cite>2</cite>. One <cite>1</cite>."
         )
-        result = await rag_assistant.invoke(
-            "What networks are there?",
-            config={"configurable": {"thread_id": "cited-1"}},
-        )
-        assert result["messages"][-1].content == "The answer."
+        assert result["messages"][-1].content == "Two [1]. One [2]."
+        sources = result["sources_index"]["answer-1"]
+        assert [s["citation"] for s in sources] == [1, 2]
+        prompt = mock_chat_model.ainvoke.await_args.args[0][0].content
+        second = prompt.split("[2] ")[1]
+        assert second.startswith(f"Title: {sources[0]['title']}")
+
+    @pytest.mark.parametrize("answer", ["No citations.", "Wrong <cite>99</cite>."])
+    async def test_nothing_cited_means_no_sources(
+        self, rag_assistant, mock_router_model, mock_chat_model, answer
+    ):
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
+        result = await self._ask(rag_assistant, mock_chat_model, answer)
         assert result["sources_index"]["answer-1"] == []
+
+    async def test_models_see_earlier_citations_as_they_apply_now(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
+        await self._ask(rag_assistant, mock_chat_model, "Two <cite>2</cite>.")
+        await self._ask(rag_assistant, mock_chat_model, "Again.", "answer-2")
+
+        def earlier(messages):
+            return next(m.content for m in messages if m.id == "answer-1")
+
+        assert earlier(mock_chat_model.ainvoke.await_args.args[0]) == (
+            "Two <cite>2</cite>."
+        )
+        router = mock_router_model.with_structured_output.return_value
+        assert earlier(router.ainvoke.await_args.args[0]) == "Two."
+
+    async def test_streamed_answer_equals_the_stored_one(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
+        """Numbers are resolved while streaming, before the sources are stored."""
+        from langchain_core.language_models.fake_chat_models import (
+            GenericFakeChatModel,
+        )
+
+        from rag_api.services.chat import ChatSession
+
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
+        rag_assistant.chat_model = GenericFakeChatModel(
+            messages=iter(["Two <cite>2</cite>, <cite>99</cite> one <cite>1</cite>."])
+        )
+        session = ChatSession(assistant=rag_assistant)
+        pairs = [pair async for pair in session.stream_answer("What networks?")]
+        streamed = "".join(text for text, _ in pairs)
+        assert len(pairs) > 1
+        assert streamed == "Two [1], one [2]."
+        assert (await session.get_message()).content == streamed
+        sources = await session.get_sources(pairs[0][1])
+        assert [source.number for source in sources] == [1, 2]
 
 
 class TestBlockedPath:

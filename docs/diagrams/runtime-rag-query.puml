@@ -40,7 +40,8 @@ else (retrieve)
   (Reciprocal Rank Fusion, BM25 floor,
    cap RAG_FINAL_K, update active_context);
   :generate
-  (grounded answer + sources it used);
+  (grounded answer with inline citations,
+   cited sources);
   stop
 endif
 

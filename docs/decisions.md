@@ -9,7 +9,7 @@ low token cost. Update this page when a new measurement changes a decision.
 | [1](#1-replaced-text-leaves-open-conversations) | Text replaced by an update leaves open conversations | A failing test, now passing |
 | [2](#2-twenty-chunks-of-256-tokens-with-one-line-per-source) | 20 chunks of 256 tokens, one line per source | Same evidence found with 37% less context |
 | [3](#3-the-router-does-not-see-the-documents) | The router does not see the documents | 87% fewer router tokens in conversations |
-| [4](#4-only-the-sources-an-answer-used-are-returned) | Only the sources an answer used are returned | 9.7 sources per answer down to 1.1 |
+| [4](#4-answers-cite-their-sources-and-only-those-are-returned) | Answers cite their sources, and only those are returned | 9.7 sources per answer down to 1.1 |
 | [5](#5-the-two-searches-keep-equal-weight-and-no-extra-cutoff) | Equal weight for both searches, no extra cutoff | No alternative was clearly better |
 | [6](#6-low-reasoning-is-worth-setting) | Low reasoning is worth setting | A third cheaper, about as accurate |
 | [7](#7-not-adopted) | No reranker, knowledge graph or agent loop | Too slow or too many tokens |
@@ -43,7 +43,8 @@ Which questions each run got wrong is in
 
 ## Before and after
 
-The whole assistant, router included, before and after decisions 1 to 4.
+The whole assistant, router included, before and after decisions 1 to 4. Decision 4 was then in
+its first form, with the sources noted at the end of the answer.
 
 | | Before | After |
 |---|---|---|
@@ -202,26 +203,41 @@ less evidence was found:
 The original sentence was restored. **Measure search again after any edit of the router prompt**,
 even one that looks unrelated.
 
-## 4. Only the sources an answer used are returned
+## 4. Answers cite their sources, and only those are returned
 
 **Problem.** Every source in the conversation was listed under each answer, 7 to 10 on average,
-even when the answer said the documents did not cover the question.
+even when the answer said the documents did not cover the question. Nothing told readers which
+source supported which statement.
 
-**Decision.** The model ends its answer with the numbers of the sources it used. The service
-removes that note, also while streaming, and returns only those sources. If the note is missing or
-unusable, all sources are returned, as before.
+**Decision.** The model cites documents next to each point, with tags such as `<cite>5, 2</cite>`.
+The service turns them into `[1][2]`, numbered in order of appearance, also while streaming. The
+response lists exactly the sources cited, with the same numbers, and none if nothing is cited.
+Tags are used because a plain `[5]` can also come from a document's own references or from code.
+Earlier answers in a conversation are renumbered for the model, since its documents change.
 
-**Evidence.** Sources per answer fell from 7.0 to 1.5 for questions and from 9.7 to 1.1 in
-conversations, while nearly as many of the needed sources were listed (see
-[before and after](#before-and-after)).
+**Evidence.** One run each, compared with the previous design: a single note with the sources
+at the end of the answer, and every source listed when the note was missing. The questions
+used low reasoning in both.
 
-**A bug the measurements caught.** In one of 828 answers the model added a note to every
-point instead of one at the end, and the tags reached the user. Notes are now removed wherever they
-appear.
+| | Note at the end | Cited inline |
+|---|---|---|
+| Correct, 130 questions with an answer | 118 | 121 |
+| Correct, 40 questions without an answer | 37 | 37 |
+| Correct, 74 conversation messages | 71 | 71 |
+| Sources listed per answer, questions with an answer | 1.5 | 1.5 |
+| Sources listed per answer, questions without an answer | 1.3 | 0.9 |
+| Needed sources that were listed, questions | 163 of 175 | 166 of 175 |
+| Needed sources that were listed, conversations | 65 of 66 | 65 of 66 |
+| Output tokens per answer, questions with an answer | 467 | 490 |
 
-**Consequences.** Answers use about 110 more output tokens including reasoning, roughly $0.20 per
-1,000 answers. The model reports its own sources, so the list is a good guide and not a proof. A
-prompt managed in Langfuse needs the same rule.
+The small differences in correct answers are within the variation between runs. In the 244
+answers, no tag reached the user and every number had its source. The conversations of the previous
+design used default reasoning.
+
+**Consequences.** Citing inline costs about $0.05 more per 1,000 answers than the note did. Whether
+each citation supports its own sentence was not measured: they are a good guide and not a proof.
+If a prompt managed in Langfuse does not ask for the tags, answers have no citations and no
+sources.
 
 ## 5. The two searches keep equal weight and no extra cutoff
 
