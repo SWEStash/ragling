@@ -62,6 +62,41 @@ version scored slightly lower in most rows. In each of its two runs, one of the 
 questions marked wrong (`model-u08`) was in fact answered well. The rest of the gap is within the
 variation between runs, but a loss of one or two points cannot be ruled out with this test set.
 
+### Quality metrics
+
+*Correct* is pass or fail. The Ragas metrics grade how well an answer is supported by the
+documents and how useful the retrieved context was
+([what each one means](evaluation.md#what-run-eval-does)). Both versions answered the same 30
+held-out questions of the benchmark, with low reasoning and the same judge:
+
+| Metric | Before | After | Difference, 95% range |
+|---|---|---|---|
+| Faithfulness | 0.84 | 0.89 | −0.01 to +0.13 |
+| Answer correctness | 0.73 | 0.72 | −0.09 to +0.08 |
+| Context recall | 0.93 | 0.94 | −0.03 to +0.05 |
+| Context precision | 0.74 | 0.76 | −0.09 to +0.15 |
+| Answer relevancy | 0.54 | 0.59 | −0.02 to +0.13 |
+
+And the 20 sample conversations (76 messages):
+
+| Metric | Before | After |
+|---|---|---|
+| Topic adherence | 0.97 | 0.97 |
+| Conversation quality | 1.00 | 1.00 |
+| Faithfulness per turn | 0.95 | 0.96 |
+| Answer relevancy per turn | 0.46 | 0.48 |
+| Faithfulness lost by the last turn (limit 0.15) | −0.05 | 0.05 |
+| Routing accuracy (limit 0.85) | 0.99 | 0.85 |
+
+**No metric shows a real gain or loss in answer quality.** Every range in the first table includes
+zero, and with 30 questions only a large difference would show. Long conversations are worth watching:
+faithfulness fell slightly by the last turn, where it used to rise.
+
+Routing accuracy fell just below its limit because the router searched on 2 of the 7 requests to
+reword an answer, which costs a search but does no harm. Those 7 requests were then routed 12
+times each: 80 of 84 were right with the documents and 80 of 84 without them, so the drop was
+chance.
+
 ## 1. Replaced text leaves open conversations
 
 **Problem.** A conversation keeps the chunks it found so that follow-ups can use them. Only

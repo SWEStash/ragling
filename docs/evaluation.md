@@ -223,9 +223,10 @@ December 2026, GPT-5 mini answering and judging, GPT-5 nano routing, reasoning s
 | Refuses or accepts requests correctly (59 messages) | 58 of 59 | 59 of 59 | |
 | Cost of 1,000 new questions | $1.93 | $2.25 | $1.76 |
 
-Multi-turn, 20 conversations, measured with `RAG_THRESHOLD_SCORE=0.5`, and 12 × 512
-tokens, before those defaults changed: topic adherence 0.96, conversation quality 1.00, faithfulness per turn 0.95, routing
-0.99, relevancy per turn 0.47.
+Multi-turn, 20 conversations with the current defaults: topic adherence 0.97, conversation quality
+1.00, faithfulness per turn 0.96, relevancy per turn 0.48, routing 0.85. Routing was 0.99 with
+the earlier defaults, but only 7 messages should skip the search, so two slips move it that much
+([details](decisions.md#quality-metrics)).
 
 Read them with care:
 

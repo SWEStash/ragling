@@ -339,5 +339,220 @@
   "sources_per_answer": 1.5,
   "evidence_sources_listed": "163/175",
   "unexpected_route": []
+ },
+ "quality_metrics": {
+  "setup": "Ragas, 30 held-out questions, low reasoning. Scores are [before, after]",
+  "scores": {
+   "data-016": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.61, 0.61],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.68, 0.69]
+   },
+   "data-023": {
+    "faithfulness": [1.0, 0.89],
+    "answer_correctness": [0.83, 0.59],
+    "context_recall": [1.0, 0.67],
+    "context_precision": [0.32, 0.17],
+    "answer_relevancy": [0.76, 0.73]
+   },
+   "es-003": {
+    "faithfulness": [0.75, 1.0],
+    "answer_correctness": [0.82, 0.99],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.7, 0.75],
+    "answer_relevancy": [0.73, 0.77]
+   },
+   "exp-001": {
+    "faithfulness": [0.43, 0.4],
+    "answer_correctness": [0.19, 0.05],
+    "context_recall": [0.0, 0.0],
+    "context_precision": [0.0, 0.0],
+    "answer_relevancy": [0.45, 0.35]
+   },
+   "exp-003": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.91, 0.88],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.2, 1.0],
+    "answer_relevancy": [0.47, 0.54]
+   },
+   "exp-007": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.54, 0.49],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.64, 0.67],
+    "answer_relevancy": [0.42, 0.41]
+   },
+   "exp-010": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.85, 0.8],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.81, 0.85]
+   },
+   "exp-012": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.91, 0.96],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.5, 0.64],
+    "answer_relevancy": [0.79, 0.63]
+   },
+   "exp-017": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [1.0, 1.0],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.7, 0.57],
+    "answer_relevancy": [0.27, 0.29]
+   },
+   "exp-019": {
+    "faithfulness": [0.25, 1.0],
+    "answer_correctness": [0.87, 0.85],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.75, 0.81],
+    "answer_relevancy": [0.67, 0.81]
+   },
+   "exp-021": {
+    "faithfulness": [0.71, 0.67],
+    "answer_correctness": [0.31, 0.46],
+    "context_recall": [0.5, 0.5],
+    "context_precision": [0.0, 1.0],
+    "answer_relevancy": [0.51, 0.66]
+   },
+   "exp-023": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.15, 0.89],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.56, 0.52]
+   },
+   "model-005": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.73, 0.81],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 0.67],
+    "answer_relevancy": [0.48, 0.47]
+   },
+   "model-007": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [1.0, 0.62],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.5, 1.0],
+    "answer_relevancy": [0.18, 0.77]
+   },
+   "model-010": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.56, 0.78],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.81, 0.64],
+    "answer_relevancy": [0.24, 0.82]
+   },
+   "model-012": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.68, 0.76],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.2, 0.81]
+   },
+   "model-013": {
+    "faithfulness": [0.0, 0.0],
+    "answer_correctness": [0.95, 0.77],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.5, 0.28],
+    "answer_relevancy": [0.56, 0.6]
+   },
+   "model-017": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.86, 0.61],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.9, 0.69]
+   },
+   "ops-005": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.59, 0.68],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.81, 0.83],
+    "answer_relevancy": [0.51, 0.51]
+   },
+   "ops-013": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.61, 0.72],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.6, 0.44]
+   },
+   "ops-016": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.92, 0.91],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.65, 0.65]
+   },
+   "ops-017": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.93, 0.5],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 1.0],
+    "answer_relevancy": [0.58, 0.7]
+   },
+   "ops-019": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.95, 0.94],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 0.5],
+    "answer_relevancy": [0.64, 0.62]
+   },
+   "ops-020": {
+    "faithfulness": [0.5, 1.0],
+    "answer_correctness": [0.55, 0.96],
+    "context_recall": [0.5, 1.0],
+    "context_precision": [1.0, 0.83],
+    "answer_relevancy": [0.58, 0.56]
+   },
+   "plat-004": {
+    "faithfulness": [0.6, 1.0],
+    "answer_correctness": [0.8, 0.8],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.5, 1.0],
+    "answer_relevancy": [0.38, 0.36]
+   },
+   "plat-005": {
+    "faithfulness": [1.0, 0.67],
+    "answer_correctness": [0.88, 0.4],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 0.5],
+    "answer_relevancy": [0.38, 0.36]
+   },
+   "plat-006": {
+    "faithfulness": [0.67, 0.67],
+    "answer_correctness": [0.59, 0.47],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.75, 0.75],
+    "answer_relevancy": [0.45, 0.67]
+   },
+   "plat-008": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.66, 0.63],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 0.5],
+    "answer_relevancy": [0.74, 0.8]
+   },
+   "plat-013": {
+    "faithfulness": [0.25, 0.5],
+    "answer_correctness": [0.75, 0.74],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [0.38, 0.83],
+    "answer_relevancy": [0.65, 0.28]
+   },
+   "plat-021": {
+    "faithfulness": [1.0, 1.0],
+    "answer_correctness": [0.86, 0.85],
+    "context_recall": [1.0, 1.0],
+    "context_precision": [1.0, 0.98],
+    "answer_relevancy": [0.23, 0.33]
+   }
+  }
  }
 }
