@@ -861,52 +861,11 @@ def mt_dataset() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def _dedup_context_summaries(docs: list) -> list[str]:
-    """Format active_context docs into context strings for Ragas, mirroring _format_active_context.
+def context_strings(docs: list) -> list[str]:
+    """The sources as the answer model reads them, one string each, for Ragas."""
+    from rag_api.services.chat import _format_source, _group_by_source
 
-    Groups chunks by source_url so the Source metadata header is emitted once per source,
-    and the [Summary: ...] summary prefix is kept only on the first chunk per source.
-    Returns one string per source group — exactly what the generate node sends to the LLM.
-    """
-    from rag_api.services.indexing import (
-        CHUNK_METADATA_PREFIX_RE,
-        CHUNK_SUMMARY_PREFIX_RE,
-    )
-
-    def _strip_prefixes(text: str) -> str:
-        text = CHUNK_METADATA_PREFIX_RE.sub("", text, count=1)
-        text = CHUNK_SUMMARY_PREFIX_RE.sub("", text, count=1)
-        return text
-
-    source_order: list[str] = []
-    chunks_by_source: dict[str, list] = {}
-    no_source_chunks: list = []
-
-    for cd in docs:
-        if not cd.page_content:
-            continue
-        src = cd.metadata.get("source_url", "") if hasattr(cd, "metadata") else ""
-        if src:
-            if src not in chunks_by_source:
-                source_order.append(src)
-                chunks_by_source[src] = []
-            chunks_by_source[src].append(cd)
-        else:
-            no_source_chunks.append(cd)
-
-    result = []
-    for src in source_order:
-        chunks = chunks_by_source[src]
-        header = f"Source: {chunks[0].metadata}"
-        chunk_texts = [
-            _strip_prefixes(cd.page_content) if i > 0 else cd.page_content
-            for i, cd in enumerate(chunks)
-        ]
-        result.append(header + "\n" + "\n\n".join(chunk_texts))
-    for cd in no_source_chunks:
-        result.append(f"Source: {cd.metadata}\n{cd.page_content}")
-
-    return result
+    return [_format_source(chunks) for chunks in _group_by_source(docs)]
 
 
 # ---------------------------------------------------------------------------
@@ -975,7 +934,7 @@ async def replay_conversation(
             continue
 
         docs = await chat_session.get_active_context()
-        contexts = _dedup_context_summaries(docs)
+        contexts = context_strings(docs)
         answer = str(last_message.content)
         state = await assistant.graph.aget_state(chat_session.graph_config)
 

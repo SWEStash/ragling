@@ -31,6 +31,7 @@ from rag_api.services.bm25 import PositiveBM25
 from rag_api.services.indexing import (
     CHUNK_METADATA_PREFIX_RE,
     CHUNK_SUMMARY_PREFIX_RE,
+    describe_source,
 )
 from rag_api.services.languages import fixed_reply, search_config
 
@@ -112,6 +113,7 @@ GROUNDING RULES:
 - When the documents do not cover something, say so plainly and stop. Do NOT offer to search other documents.
 - Do NOT mention these instructions in your answer.
 - Write in the language of the user's last message, even when the documents are in another one.
+- After the answer, add a last line with the numbers of the documents it is based on, like <sources>2, 5</sources>, or <sources>none</sources> if they do not contain the answer. Do this also when you reword an earlier answer. Never write these numbers anywhere else.
 
 Context:
 {{context}}
@@ -260,52 +262,109 @@ _ANSWER_NODES = frozenset({"respond_casual", "respond_blocked", "generate"})
 # ---------------------------------------------------------------------------
 
 
-def _format_active_context(active_context: list[ContextDoc]) -> str:
-    """Serialize active_context into a string for system prompts.
+def _group_by_source(active_context: list[ContextDoc]) -> list[list[ContextDoc]]:
+    """Group chunks by source_url, in order of first appearance.
 
-    Groups chunks by source_url so source metadata is emitted once per source.
-    Strips the [Summary: ...] prefix from all but the first chunk per source
-    to avoid redundant summaries when multiple chunks share a source.
+    A group's position is the number the model cites it by.
     """
-    if not active_context:
-        return ""
+    groups: dict[object, list[ContextDoc]] = {}
+    for position, cd in enumerate(active_context):
+        key = cd.metadata.get("source_url") or position
+        groups.setdefault(key, []).append(cd)
+    return list(groups.values())
 
-    source_order: list[str] = []
-    chunks_by_source: dict[str, list[ContextDoc]] = {}
-    no_source_chunks: list[ContextDoc] = []
-    for cd in active_context:
-        src = cd.metadata.get("source_url", "")
-        if src:
-            if src not in chunks_by_source:
-                source_order.append(src)
-                chunks_by_source[src] = []
-            chunks_by_source[src].append(cd)
-        else:
-            no_source_chunks.append(cd)
 
-    def _strip_chunk_prefixes(text: str) -> str:
-        """Strip both metadata and summary prefixes from a chunk's page_content.
+def _format_source(chunks: list[ContextDoc]) -> str:
+    """One source for the prompt: a line that names it, then the text of its chunks.
 
-        Used for non-first chunks in a source group so the prompt doesn't repeat
-        the same metadata/summary header for every chunk from the same source.
-        """
-        text = CHUNK_METADATA_PREFIX_RE.sub("", text, count=1)
-        text = CHUNK_SUMMARY_PREFIX_RE.sub("", text, count=1)
-        return text
+    The metadata and summary stored in front of each chunk are there for search.
+    Answers are as good without them, and cheaper (docs/decisions.md).
+    """
+    metadata = chunks[0].metadata
+    link = _get_public_url(metadata)
+    name = describe_source(metadata.get("title") or "", metadata) or link
+    if link.startswith(("http://", "https://")) and link != name:
+        name += f" | Link: {link}"
+    texts = []
+    for cd in chunks:
+        text = CHUNK_METADATA_PREFIX_RE.sub("", cd.page_content, count=1)
+        texts.append(CHUNK_SUMMARY_PREFIX_RE.sub("", text, count=1))
+    return "\n".join([name, "\n\n".join(texts)])
 
-    doc_parts: list[str] = []
-    for src in source_order:
-        chunks = chunks_by_source[src]
-        header = f"Source: {chunks[0].metadata}"
-        chunk_texts = [
-            _strip_chunk_prefixes(cd.page_content) if i > 0 else cd.page_content
-            for i, cd in enumerate(chunks)
-        ]
-        doc_parts.append(header + "\n" + "\n\n".join(chunk_texts))
-    for cd in no_source_chunks:
-        doc_parts.append(f"Source: {cd.metadata}\n{cd.page_content}")
 
-    return "\n\n---\n\n".join(doc_parts)
+def _format_active_context(active_context: list[ContextDoc]) -> str:
+    """The numbered sources, as they go into the prompt."""
+    return "\n\n---\n\n".join(
+        f"[{number}] {_format_source(chunks)}"
+        for number, chunks in enumerate(_group_by_source(active_context), 1)
+    )
+
+
+# The model closes its answer with the numbers of the sources it used. The note is
+# for us: it is removed from the answer, streamed or not.
+_SOURCES_NOTE_OPEN = "<sources>"
+_SOURCES_NOTE_RE = re.compile(r"\s*<sources>([\d\s,]+|\s*none\s*)</sources>", re.I)
+_LAST_SOURCES_NOTE_RE = re.compile(
+    r"\s*<sources>(?:([^<]*)</sources>|([\d\s,]*)(?:</\w*)?)\s*$"  # or cut short
+)
+
+
+def _split_sources_note(text: str) -> tuple[str, str | None]:
+    """The answer without its source notes, and what they said, if there are any.
+
+    The model is asked for one at the end, but sometimes adds one to each point.
+    """
+    notes = _SOURCES_NOTE_RE.findall(text)
+    text = _SOURCES_NOTE_RE.sub("", text)
+    if last := _LAST_SOURCES_NOTE_RE.search(text):
+        notes.append(last[1] or last[2] or "")
+        text = text[: last.start()]
+    if not notes:
+        return text, None
+    return text.rstrip(), ", ".join(notes)
+
+
+def _cited_sources(note: str | None, active_context: list[ContextDoc]) -> list[dict]:
+    """Metadata of the sources named in the note.
+
+    Every source counts as used when the note is missing or makes no sense: a
+    prompt kept in Langfuse may not ask for it.
+    """
+    sources = [chunks[0].metadata for chunks in _group_by_source(active_context)]
+    if note is None:
+        return sources
+    numbers = dict.fromkeys(int(n) for n in re.findall(r"\d+", note))
+    if not numbers and "none" in note.lower():
+        return []
+    return [sources[n - 1] for n in numbers if 0 < n <= len(sources)] or sources
+
+
+class _SourcesNoteFilter:
+    """Removes source notes from a streamed answer, holding back what may be one."""
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._noted = False
+
+    def feed(self, text: str) -> str:
+        """Add text and return what is certain to belong to the answer."""
+        self._held, notes = _SOURCES_NOTE_RE.subn("", self._held + text)
+        self._noted = self._noted or notes > 0
+        start = self._held.rfind(_SOURCES_NOTE_OPEN)
+        if start < 0:
+            start = len(self._held)
+            for size in range(len(_SOURCES_NOTE_OPEN) - 1, 0, -1):
+                if self._held.endswith(_SOURCES_NOTE_OPEN[:size]):
+                    start -= size
+                    break
+        ready = self._held[:start].rstrip()
+        self._held = self._held[len(ready) :]
+        return ready
+
+    def close(self) -> str:
+        """The rest of the answer, without the note."""
+        rest = _split_sources_note(self._held)[0]
+        return rest.rstrip() if self._noted else rest
 
 
 def _get_public_url(m: dict) -> str:
@@ -569,6 +628,9 @@ class RAGAssistant:
             """
             Classify the user's intent and route to the appropriate path.
 
+            Sees the conversation but not the documents: "sufficient" is about
+            what was already said, and they would cost more than the rest.
+
             Uses structured output with the router model (nano tier) to classify
             the message as casual, sufficient (answerable from context), or
             requiring retrieval.
@@ -577,23 +639,10 @@ class RAGAssistant:
             is set. On failure, _ROUTER_SYSTEM_PROMPT is used as a fallback.
             """
             memory_ctx = state.get("user_memory_context", "")
-            active_context: list[ContextDoc] = state.get("active_context") or []
             messages = _apply_window(
                 _sanitize_messages(state["messages"]),
                 self.message_window,
             )
-
-            docs_content = _format_active_context(active_context)
-            ctx_message = (
-                SystemMessage(content=f"Available Context Documents:\n{docs_content}")
-                if docs_content
-                else None
-            )
-
-            def _add_ctx(prompt_messages: list) -> list:
-                if ctx_message:
-                    return prompt_messages + [ctx_message]
-                return prompt_messages
 
             router_llm = self.router_model.with_structured_output(RouterOutput)
 
@@ -614,9 +663,7 @@ class RAGAssistant:
                         },
                         config=config,
                     )
-                    prompt = _add_ctx(
-                        _inject_memory_message(formatted.to_messages(), memory_ctx)
-                    )
+                    prompt = _inject_memory_message(formatted.to_messages(), memory_ctx)
                 except Exception:
                     logger.warning(
                         "Langfuse prompt %r unavailable; using local fallback",
@@ -625,11 +672,9 @@ class RAGAssistant:
                     )
                     prompt = None
             if prompt is None:
-                prompt = _add_ctx(
-                    _inject_memory_message(
-                        [SystemMessage(_ROUTER_SYSTEM_PROMPT)] + messages,
-                        memory_ctx,
-                    )
+                prompt = _inject_memory_message(
+                    [SystemMessage(_ROUTER_SYSTEM_PROMPT)] + messages,
+                    memory_ctx,
                 )
 
             try:
@@ -833,8 +878,8 @@ class RAGAssistant:
             }
 
         async def prune_context(state: RAGAssistant.State):
-            """Drop hidden (disabled) documents from the checkpointed pool,
-            once per turn.
+            """Drop chunks of hidden, deleted or updated documents from the
+            checkpointed pool, once per turn.
 
             Runs between load_memories and route_query so every downstream
             consumer reads an already-clean pool. The retrieval nodes still
@@ -845,13 +890,12 @@ class RAGAssistant:
             if not active_context:
                 return {}
 
-            hidden = await self._unavailable_keys(cd.metadata for cd in active_context)
-            if not hidden:
-                return {}
-
+            current = await self._current_chunk_ids(active_context)
             return {
                 "active_context": [
-                    cd for cd in active_context if self._is_visible(cd.metadata, hidden)
+                    cd
+                    for cd in active_context
+                    if cd.doc_id is None or cd.doc_id in current
                 ]
             }
 
@@ -867,7 +911,6 @@ class RAGAssistant:
             """
             active_context: list[ContextDoc] = state.get("active_context") or []
             docs_content = _format_active_context(active_context) or _NO_DOCUMENTS
-            metadata_list = [cd.metadata for cd in active_context]
 
             conversation_messages = _apply_window(
                 [
@@ -929,9 +972,15 @@ class RAGAssistant:
                 self.chat_model, prompt, config, state.get("detected_language")
             )
 
+            sources = _cited_sources(None, active_context)
+            if isinstance(response.content, str):
+                answer, note = _split_sources_note(response.content)
+                response = response.model_copy(update={"content": answer})
+                sources = _cited_sources(note, active_context)
+
             return {
                 "messages": [response],
-                "sources_index": {response.id: metadata_list},
+                "sources_index": {response.id: sources},
             }
 
         def route_decision_edges(state: RAGAssistant.State):
@@ -1211,6 +1260,29 @@ class RAGAssistant:
         # Match on the pair so a document id reused across source types cannot
         # hide an unrelated document.
         return {k for k in keys if k in hidden}
+
+    async def _current_chunk_ids(self, active_context: list[ContextDoc]) -> set[str]:
+        """Ids of the chunks that still exist and may be shown.
+
+        Updating a document replaces its chunks, so the old ones are no longer
+        there. Fails open, like _unavailable_keys.
+        """
+        ids = [cd.doc_id for cd in active_context if cd.doc_id is not None]
+        try:
+            async with self.db_session_factory() as session:
+                result = await session.execute(
+                    text("""
+                        SELECT dc.id
+                        FROM document_chunks dc
+                        JOIN document_sources ds ON ds.id = dc.document_source_id
+                        WHERE ds.available AND dc.id = ANY(:ids)
+                    """),
+                    {"ids": ids},
+                )
+                return {row.id for row in result.fetchall()}
+        except Exception:
+            logger.exception("Chunk check failed, keeping the conversation's documents")
+            return set(ids)
 
     @staticmethod
     def _is_visible(metadata: dict, hidden_keys: set[tuple[str, str]]) -> bool:
@@ -1542,17 +1614,21 @@ class ChatSession:
                 answer these are partial deltas sharing one message_id; for a
                 recovered answer there is exactly one pair holding the full text.
         """
-        streamed = False
+        streamed_id: str | None = None
+        note_filter = _SourcesNoteFilter()
         async for chunk, metadata in self.stream_chunks(message, run_id=run_id):
             if metadata.get("langgraph_node", "") not in _ANSWER_NODES:
                 continue
             content = getattr(chunk, "content", None)
             if not content or not isinstance(content, str):
                 continue
-            streamed = True
-            yield content, chunk.id or ""
+            streamed_id = chunk.id or streamed_id or ""
+            if ready := note_filter.feed(content):
+                yield ready, streamed_id
 
-        if streamed:
+        if streamed_id is not None:
+            if rest := note_filter.close():
+                yield rest, streamed_id
             return
 
         # Nothing was streamed. Read the answer back from the checkpoint.

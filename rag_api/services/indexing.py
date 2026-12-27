@@ -130,8 +130,8 @@ CHUNK_SUMMARY_PREFIX_RE = re.compile(
 # Metadata header prepended to each chunk before embedding. Makes dense
 # retrieval metadata-aware: queries mentioning authors, titles, tags, or
 # year literals embed close to chunks from the matching documents because
-# BPE tokenizers encode named entities coherently. Stripped from non-first
-# chunks per source at prompt-formatting time (see chat._format_active_context).
+# BPE tokenizers encode named entities coherently. The prompt names each source
+# once instead (see chat._format_active_context).
 _CHUNK_METADATA_OPEN = "[Metadata: "
 _CHUNK_METADATA_CLOSE = "]\n"
 CHUNK_METADATA_PREFIX_RE = re.compile(
@@ -140,13 +140,8 @@ CHUNK_METADATA_PREFIX_RE = re.compile(
 )
 
 
-def _metadata_header(title: str, metadata: dict) -> str:
-    """Build a compact metadata header to prepend to each chunk before embedding.
-
-    Fields are joined with ' | ' separators in label-value form so the embedding
-    model receives them as natural text tokens. Empty fields are omitted. Returns
-    "" when no metadata is available so callers can concatenate unconditionally.
-    """
+def describe_source(title: str, metadata: dict) -> str:
+    """One line with the title, authors, tags and date, leaving out empty ones."""
     fields = (
         ("Title", title),
         ("Authors", ", ".join(metadata.get("authors") or [])),
@@ -156,9 +151,13 @@ def _metadata_header(title: str, metadata: dict) -> str:
     parts = [
         f"{label}: {value.strip()}" for label, value in fields if (value or "").strip()
     ]
-    if not parts:
-        return ""
-    return f"{_CHUNK_METADATA_OPEN}{' | '.join(parts)}{_CHUNK_METADATA_CLOSE}"
+    return " | ".join(parts)
+
+
+def _metadata_header(title: str, metadata: dict) -> str:
+    """The header put before each chunk when it is embedded, or "" without metadata."""
+    line = describe_source(title, metadata)
+    return f"{_CHUNK_METADATA_OPEN}{line}{_CHUNK_METADATA_CLOSE}" if line else ""
 
 
 def _truncate_tokens(text: str, limit: int = _MAX_SUMMARY_TOKENS) -> str:

@@ -25,8 +25,8 @@ import pytest
 
 from tests.evaluation.conftest import (
     EVAL_CONCURRENCY,
-    _dedup_context_summaries,
     aggregate_score,
+    context_strings,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ async def _run_assistant(
 
     last_message, _sources, trace_id = await chat_session.ask(question)
     docs = await chat_session.get_active_context()
-    contexts = _dedup_context_summaries(docs)
+    contexts = context_strings(docs)
 
     return str(last_message.content), contexts, trace_id
 

@@ -1091,11 +1091,19 @@ def _availability_session_factory(hidden_rows):
     empty_result = MagicMock()
     empty_result.fetchall.return_value = []
 
-    async def _execute(statement, *args, **kwargs):
-        # The graph issues two different statements per retrieve turn: the
-        # availability lookup and the BM25 candidate query. Only the first
-        # should see the hidden rows; the second must return no candidates.
+    hidden_chunks = {f"chunk-{source_id}" for _, source_id in hidden_rows}
+
+    async def _execute(statement, params=None, **kwargs):
+        # The graph issues three different statements: the availability lookup,
+        # the check that remembered chunks still exist, and the BM25 candidate
+        # query, which must return no candidates.
         sql = str(statement)
+        if "dc.id = ANY(:ids)" in sql:
+            current = MagicMock()
+            current.fetchall.return_value = [
+                MagicMock(id=i) for i in params["ids"] if i not in hidden_chunks
+            ]
+            return current
         return availability_result if "NOT available" in sql else empty_result
 
     session = AsyncMock()
@@ -1304,7 +1312,7 @@ class TestDenseAvailabilityFilter:
 
 
 class TestContextPruning:
-    """Hidden documents must also leave the checkpointed conversation state."""
+    """Hidden and replaced content must also leave the conversation state."""
 
     def _ctx(self, doc_id):
         from rag_api.models.chat import ContextDoc
@@ -1359,15 +1367,11 @@ class TestContextPruning:
         remaining = await a.get_active_context(config)
         assert [cd.metadata["document_id"] for cd in remaining] == ["doc-keep"]
 
-    async def test_router_never_sees_hidden_documents(
+    async def test_router_never_sees_documents(
         self, mock_vector_store, mock_chat_model, mock_router_model
     ):
-        """route_query serializes active_context into the router's prompt.
-
-        Pruning downstream of it would still hand the hidden document's text to
-        an LLM on the turn after it was deactivated, which counts as
-        the assistant using it. Running prune_context first closes that.
-        """
+        """It decides on the conversation alone. Documents would cost more than
+        the rest of its prompt, and are a way in for injected instructions."""
         from rag_api.models.chat import RouteDecision, RouterOutput
 
         router_llm = mock_router_model.with_structured_output.return_value
@@ -1395,10 +1399,9 @@ class TestContextPruning:
         prompt_text = "\n".join(
             str(m.content) for m in router_llm.ainvoke.call_args.args[0]
         )
-        assert "doc-keep" in prompt_text, (
-            "sanity: available docs still reach the router"
-        )
-        assert "doc-old" not in prompt_text
+        assert "and about that?" in prompt_text
+        assert "doc-keep" not in prompt_text and "doc-old" not in prompt_text
+        assert "doc-keep" in str(mock_chat_model.ainvoke.call_args.args[0])
 
     async def test_prune_context_node_drops_hidden_docs(
         self, mock_vector_store, mock_chat_model, mock_router_model
@@ -1442,7 +1445,22 @@ class TestContextPruning:
             {"active_context": [self._ctx("doc-1")]}
         )
 
-        assert out == {}
+        assert out == {"active_context": [self._ctx("doc-1")]}
+
+    async def test_prune_context_keeps_the_pool_when_the_database_fails(
+        self, mock_vector_store, mock_chat_model, mock_router_model
+    ):
+        factory = _availability_session_factory([])
+        factory.session.execute = AsyncMock(side_effect=RuntimeError("down"))
+        a = _make_assistant(
+            mock_vector_store, mock_chat_model, mock_router_model, factory
+        )
+
+        out = await a.graph.nodes["prune_context"].bound.ainvoke(
+            {"active_context": [self._ctx("doc-1")]}
+        )
+
+        assert out == {"active_context": [self._ctx("doc-1")]}
 
     async def test_sufficient_route_prunes_before_generating(
         self, mock_vector_store, mock_chat_model, mock_router_model

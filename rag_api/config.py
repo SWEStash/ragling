@@ -164,7 +164,7 @@ class Settings(BaseSettings):
     # Scores depend on how many chunks matched, so no fixed floor fits every query.
     RAG_BM25_MIN_SCORE: float = Field(0.0)
     # Max documents passed to LLM after RRF fusion. Prevents context bloat.
-    RAG_FINAL_K: int = Field(12)
+    RAG_FINAL_K: int = Field(20)
     # Number of candidate documents fetched from each retriever (dense + sparse) before RRF fusion.
     RAG_RETRIEVAL_K: int = Field(15)
     # Multiplier applied to RAG_RETRIEVAL_K by the dense retriever before its
@@ -181,8 +181,8 @@ class Settings(BaseSettings):
     CONVERSATION_MESSAGE_WINDOW: int = Field(20)
 
     # Indexing pipeline
-    INDEXING_CHUNK_SIZE: int = Field(512)
-    INDEXING_CHUNK_OVERLAP: int = Field(50)
+    INDEXING_CHUNK_SIZE: int = Field(256)
+    INDEXING_CHUNK_OVERLAP: int = Field(30)
     INDEXING_WORKER_POLL_INTERVAL: float = Field(5.0)
     # A job still "processing" after this long is assumed lost to a crash and is
     # picked up again. Keep it above the time your largest document needs.

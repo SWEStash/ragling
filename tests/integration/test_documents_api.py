@@ -525,6 +525,72 @@ class TestKeywordSearch:
         assert found[0][0] == "best"
 
 
+class TestOpenConversation:
+    """What a conversation remembers follows the documents as they change."""
+
+    async def _next_prompt(self, api, change) -> str:
+        """Ask about a document, change it, ask again without a new search."""
+        from langchain_core.messages import AIMessage
+
+        from rag_api.models.chat import RouterOutput
+        from rag_api.services.chat import RAGAssistant
+
+        accepted = await api.submit(text="The limit is OLDVALUE.", language="en")
+        await api.work()
+
+        router, chat = MagicMock(), MagicMock()
+        router.with_structured_output.return_value.ainvoke = AsyncMock(
+            side_effect=[
+                RouterOutput(
+                    decision="retrieve", reasoning="", retrieval_query="OLDVALUE"
+                ),
+                RouterOutput(decision="sufficient", reasoning=""),
+            ]
+        )
+        chat.ainvoke = AsyncMock(
+            side_effect=lambda *a, **k: AIMessage(content="x", id=uuid4().hex)
+        )
+        assistant = RAGAssistant(
+            vector_store=api.vector_store,
+            db_session_factory=api.factory,
+            chat_model=chat,
+            router_model=router,
+        )
+        config = {"configurable": {"thread_id": uuid4().hex}}
+        await assistant.invoke("What is the limit?", config=config)
+        assert "OLDVALUE" in str(chat.ainvoke.await_args.args[0])
+
+        await change(accepted["document"])
+        await api.work()
+        await assistant.invoke("Say that again", config=config)
+        return str(chat.ainvoke.await_args.args[0])
+
+    async def test_unchanged_document_stays(self, api):
+        assert "OLDVALUE" in await self._next_prompt(api, AsyncMock())
+
+    async def test_replaced_text_is_forgotten(self, api):
+        async def update(_):
+            await api.submit(text="The limit is NEWVALUE.", language="en")
+
+        assert "OLDVALUE" not in await self._next_prompt(api, update)
+
+    async def test_hidden_document_is_forgotten(self, api):
+        async def hide(document):
+            response = await api.client.patch(
+                f"/documents/{document['id']}", json={"available": False}
+            )
+            assert response.is_success
+
+        assert "OLDVALUE" not in await self._next_prompt(api, hide)
+
+    async def test_deleted_document_is_forgotten(self, api):
+        async def delete(document):
+            response = await api.client.delete(f"/documents/{document['id']}")
+            assert response.is_success
+
+        assert "OLDVALUE" not in await self._next_prompt(api, delete)
+
+
 class TestEmbeddingModelChange:
     async def test_switching_model_activates_the_new_one(self, api):
         async with api.factory() as session:

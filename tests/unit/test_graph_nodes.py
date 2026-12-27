@@ -863,85 +863,129 @@ class TestDetectedLanguage:
         assert result.get("detected_language") == "en"
 
 
+def _chunk(source: str, text: str = "Body.", **metadata) -> ContextDoc:
+    return ContextDoc(
+        doc_id=f"{source}-{text}",
+        page_content=f"[Metadata: Title: T]\n[Summary: A summary.]\n\n{text}",
+        metadata={"source_url": source, **metadata},
+        rrf_score=0.9,
+        turn=1,
+    )
+
+
 class TestFormatActiveContext:
-    """Verify the _format_active_context helper strips metadata + summary
-    prefixes from non-first chunks per source so the LLM context isn't
-    cluttered with the same header repeated for every chunk."""
+    """What the answer model reads: each source named once, then its text."""
 
-    def test_strips_both_prefixes_for_non_first_chunk(self):
+    def _format(self, *chunks):
         from rag_api.services.chat import _format_active_context
 
-        meta_prefix = "[Metadata: Title: T | Authors: A]\n"
-        summ_prefix = "[Summary: summary]\n\n"
-        body1 = "Body 1."
-        body2 = "Body 2."
+        return _format_active_context(list(chunks))
 
-        cd1 = ContextDoc(
-            doc_id="1",
-            page_content=meta_prefix + summ_prefix + body1,
-            metadata={"source_url": "http://src/a"},
-            rrf_score=0.9,
-            turn=1,
+    def test_sources_are_numbered_and_named_once(self):
+        a, b = "https://example.com/a", "document:///b/b.pdf"
+        out = self._format(
+            _chunk(a, "One.", title="First", authors=["Ada"], tags=["t"]),
+            _chunk(b, "Two.", title="Second", published_at="2026-01-02"),
+            _chunk(a, "Three.", title="First", authors=["Ada"], tags=["t"]),
         )
-        cd2 = ContextDoc(
-            doc_id="2",
-            page_content=meta_prefix + summ_prefix + body2,
-            metadata={"source_url": "http://src/a"},
-            rrf_score=0.8,
-            turn=1,
+        assert out == (
+            "[1] Title: First | Authors: Ada | Tags: t | Link: https://example.com/a\n"
+            "One.\n\nThree.\n\n---\n\n"
+            "[2] Title: Second | Date: 2026-01-02\nTwo."
         )
 
-        out = _format_active_context([cd1, cd2])
-
-        # First chunk keeps both prefixes (attribution for the LLM)
-        assert meta_prefix in out
-        assert summ_prefix in out
-        # Second chunk has both stripped — exactly one occurrence of each prefix
-        assert out.count("[Metadata:") == 1
-        assert out.count("[Summary:") == 1
-        # Both bodies are still present
-        assert body1 in out
-        assert body2 in out
-
-    def test_strips_metadata_when_summary_prefix_absent(self):
-        from rag_api.services.chat import _format_active_context
-
-        meta_prefix = "[Metadata: Title: T]\n"
-        body = "Chunk body."
-
-        cd1 = ContextDoc(
-            doc_id="1",
-            page_content=meta_prefix + body,
-            metadata={"source_url": "http://src/a"},
-            rrf_score=0.9,
-            turn=1,
+    def test_reader_facing_link_wins(self):
+        out = self._format(
+            _chunk("document:///a/a.md", title="A", public_url="https://example.com/a")
         )
-        cd2 = ContextDoc(
-            doc_id="2",
-            page_content=meta_prefix + body,
-            metadata={"source_url": "http://src/a"},
-            rrf_score=0.8,
-            turn=1,
+        assert "Link: https://example.com/a" in out and "document:///" not in out
+
+    def test_untitled_source_is_named_by_its_address(self):
+        out = self._format(_chunk("https://example.com/a"))
+        assert out == "[1] https://example.com/a\nBody."
+
+    def test_text_that_starts_like_a_header_is_kept(self):
+        chunk = _chunk("s", title="A")
+        chunk.page_content = "[Note] Body."
+        assert self._format(chunk).endswith("\n[Note] Body.")
+
+    def test_no_documents(self):
+        assert self._format() == ""
+
+
+class TestCitedSources:
+    """Only the sources an answer used are returned, and the note stays hidden."""
+
+    _POOL = [
+        _chunk("document:///a/a.md"),
+        _chunk("document:///b/b.md"),
+        _chunk("document:///a/a.md", "More."),
+        _chunk("document:///c/c.md"),
+    ]
+
+    @pytest.mark.parametrize(
+        ("note", "expected"),
+        [
+            ("2", "b"),
+            ("3, 1", "ca"),
+            ("[1], [1]", "a"),
+            ("none", ""),
+            (" None ", ""),
+            ("2, 9", "b"),
+            # Missing or useless: every source counts as used.
+            (None, "abc"),
+            ("", "abc"),
+            ("9", "abc"),
+        ],
+    )
+    def test_sources_from_note(self, note, expected):
+        from rag_api.services.chat import _cited_sources
+
+        urls = [m["source_url"] for m in _cited_sources(note, self._POOL)]
+        assert urls == [f"document:///{x}/{x}.md" for x in expected]
+
+    @pytest.mark.parametrize("size", [1, 2, 3, 7, 100])
+    @pytest.mark.parametrize(
+        ("raw", "answer"),
+        [
+            ("Yes.\n\n<sources>1, 2</sources>", "Yes."),
+            ("Yes. <sources>none</sources>\n", "Yes."),
+            ("Cut off <sources>1", "Cut off"),
+            ("Cut off <sources>1</sour", "Cut off"),
+            ("No note.\n", "No note.\n"),
+            ("a < b and c <s", "a < b and c <s"),
+            ("<sources> is a tag. Done.", "<sources> is a tag. Done."),
+            ("One <sources>1</sources> two.", "One two."),
+            (
+                "- A. <sources>2</sources>\n- B. <sources>4, 5</sources>\n- C.",
+                "- A.\n- B.\n- C.",
+            ),
+            ("<sources>1</sources>", ""),
+        ],
+    )
+    def test_streamed_and_stored_answers_agree(self, raw, answer, size):
+        from rag_api.services.chat import _SourcesNoteFilter, _split_sources_note
+
+        note_filter = _SourcesNoteFilter()
+        parts = [note_filter.feed(raw[i : i + size]) for i in range(0, len(raw), size)]
+        assert "".join([*parts, note_filter.close()]) == answer
+        assert _split_sources_note(raw)[0] == answer
+
+    async def test_answer_and_sources_index_through_the_graph(
+        self, rag_assistant, mock_router_model, mock_chat_model
+    ):
+        _setup_retrieval_path(mock_router_model, mock_chat_model)
+        mock_chat_model.ainvoke = AsyncMock(
+            return_value=AIMessage(
+                content="The answer.\n<sources>none</sources>", id="answer-1"
+            )
         )
-
-        out = _format_active_context([cd1, cd2])
-        # Metadata prefix appears exactly once (first chunk); second chunk stripped.
-        assert out.count("[Metadata:") == 1
-        assert out.count(body) == 2
-
-    def test_no_prefix_chunks_pass_through_unchanged(self):
-        from rag_api.services.chat import _format_active_context
-
-        body = "Text without prefixes."
-        cd = ContextDoc(
-            doc_id="1",
-            page_content=body,
-            metadata={"source_url": "http://src/a"},
-            rrf_score=0.9,
-            turn=1,
+        result = await rag_assistant.invoke(
+            "What networks are there?",
+            config={"configurable": {"thread_id": "cited-1"}},
         )
-        out = _format_active_context([cd])
-        assert body in out
+        assert result["messages"][-1].content == "The answer."
+        assert result["sources_index"]["answer-1"] == []
 
 
 class TestBlockedPath:
