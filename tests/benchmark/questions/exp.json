@@ -1,0 +1,986 @@
+{
+  "documents": [
+    {
+      "id": "exp-311-heron-l-warmup",
+      "title": "EXP-311: Longer learning-rate warmup for Heron-L",
+      "language": "en",
+      "published_at": "2025-03-28",
+      "authors": [
+        "Mei Castellanos"
+      ],
+      "tags": [
+        "experiment",
+        "heron-l",
+        "learning-rate",
+        "training"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-318-heron-s-8-bit",
+      "title": "EXP-318: 8-bit quantization of Heron-S",
+      "language": "en",
+      "published_at": "2025-05-16",
+      "authors": [
+        "Joaquin Merritt",
+        "Callum Reyes"
+      ],
+      "tags": [
+        "experiment",
+        "heron-s",
+        "quantization",
+        "serving"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-327-search-chunk-size",
+      "title": "EXP-327: Chunk size for document search",
+      "language": "en",
+      "published_at": "2025-07-11",
+      "authors": [
+        "Priscilla Dunmore"
+      ],
+      "tags": [
+        "experiment",
+        "sandpiper",
+        "plover-7b",
+        "chunking",
+        "search"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-334-gannet-focal-loss",
+      "title": "EXP-334: Focal loss for class imbalance in Gannet",
+      "language": "en",
+      "published_at": "2025-09-19",
+      "authors": [
+        "Teodor Vance"
+      ],
+      "tags": [
+        "experiment",
+        "gannet",
+        "class-imbalance",
+        "fraud"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-342-plover-7b-warmup",
+      "title": "EXP-342: Longer learning-rate warmup for Plover-7B",
+      "language": "en",
+      "published_at": "2025-10-31",
+      "authors": [
+        "Rafe Lindqvist"
+      ],
+      "tags": [
+        "experiment",
+        "plover-7b",
+        "learning-rate",
+        "training"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-351-tern-2-tweedie-loss",
+      "title": "EXP-351: Tweedie loss for slow-moving items in Tern-2",
+      "language": "en",
+      "published_at": "2026-01-23",
+      "authors": [
+        "Selma Okafor"
+      ],
+      "tags": [
+        "experiment",
+        "tern-2",
+        "loss-function",
+        "forecasting"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-358-plover-7b-4-bit",
+      "title": "EXP-358: 4-bit quantization of Plover-7B",
+      "language": "en",
+      "published_at": "2026-03-06",
+      "authors": [
+        "Joaquin Merritt",
+        "Rafe Lindqvist"
+      ],
+      "tags": [
+        "experiment",
+        "plover-7b",
+        "quantization",
+        "serving"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-366-gannet-resampling",
+      "title": "EXP-366: Resampling for class imbalance in Gannet",
+      "language": "en",
+      "published_at": "2026-04-17",
+      "authors": [
+        "Teodor Vance"
+      ],
+      "tags": [
+        "experiment",
+        "gannet",
+        "class-imbalance",
+        "fraud"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-373-tern-2-weighted-pinball",
+      "title": "EXP-373: Volume-weighted pinball loss in Tern-2",
+      "language": "en",
+      "published_at": "2026-06-26",
+      "authors": [
+        "Bram Estevez"
+      ],
+      "tags": [
+        "experiment",
+        "tern-2",
+        "loss-function",
+        "forecasting"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-380-search-reranking",
+      "title": "EXP-380: Reranking depth for document search",
+      "language": "en",
+      "published_at": "2026-09-18",
+      "authors": [
+        "Priscilla Dunmore"
+      ],
+      "tags": [
+        "experiment",
+        "sandpiper",
+        "plover-7b",
+        "reranking",
+        "search"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-ab-maple-finch-suggested-answers",
+      "title": "A/B test readout: suggested answers at Maple & Finch Grocers",
+      "language": "en",
+      "published_at": "2025-11-07",
+      "authors": [
+        "Owen Tarrant",
+        "Colm Haverford"
+      ],
+      "tags": [
+        "ab-test",
+        "maple-finch",
+        "plover-7b"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-ab-cartavio-suggested-answers",
+      "title": "A/B test readout: suggested answers at Cartavio Retail",
+      "language": "en",
+      "published_at": "2026-05-22",
+      "authors": [
+        "Hana Whitcombe",
+        "Colm Haverford"
+      ],
+      "tags": [
+        "ab-test",
+        "cartavio",
+        "plover-7b"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-standard-2024",
+      "title": "Experimentation standard, version 2",
+      "language": "en",
+      "published_at": "2024-04-15",
+      "authors": [
+        "Owen Tarrant"
+      ],
+      "tags": [
+        "standard",
+        "statistics",
+        "experimentation"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "exp-standard-2026",
+      "title": "Experimentation standard, version 3",
+      "language": "en",
+      "published_at": "2026-03-02",
+      "authors": [
+        "Hana Whitcombe"
+      ],
+      "tags": [
+        "standard",
+        "statistics",
+        "experimentation"
+      ],
+      "status": "current",
+      "supersedes": "exp-standard-2024"
+    },
+    {
+      "id": "exp-llm-evaluation-handbook",
+      "title": "LLM evaluation handbook",
+      "language": "en",
+      "published_at": "2026-01-19",
+      "authors": [
+        "Rafe Lindqvist"
+      ],
+      "tags": [
+        "handbook",
+        "llm",
+        "evaluation",
+        "judge"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "exp-forecast-evaluation-guide",
+      "title": "Forecast evaluation guide",
+      "language": "en",
+      "published_at": "2026-02-09",
+      "authors": [
+        "Selma Okafor",
+        "Bram Estevez"
+      ],
+      "tags": [
+        "guide",
+        "forecasting",
+        "evaluation",
+        "metrics"
+      ],
+      "status": "current",
+      "supersedes": null
+    }
+  ],
+  "pairs": [
+    {
+      "id": "exp-001",
+      "kind": "paraphrase",
+      "question": "what kind of mistake does the heavily compressed 7B assistant make that got it blocked for customers?",
+      "reference": "It garbles figures copied from tables: digits get swapped or units dropped (for example 1,450 kg becomes 1,540 kg).",
+      "evidence": [
+        {
+          "document": "exp-358-plover-7b-4-bit",
+          "quote": "Numbers are the problem. The typical failure is a digit swapped or a unit dropped when the model copies a value out of a table: \"1,450 kg\" comes back as \"1,540 kg\"."
+        }
+      ],
+      "distractors": [
+        "exp-318-heron-s-8-bit"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-002",
+      "kind": "paraphrase",
+      "question": "Now that Gannet learns from a thinned-out set, who has to convert its outputs back to realistic odds, us or whoever calls it?",
+      "reference": "We do: the correction is applied inside the scoring function, not in the clients.",
+      "evidence": [
+        {
+          "document": "exp-366-gannet-resampling",
+          "quote": "legitimate payments are undersampled to 1:50 for training, and the correction is applied inside the scoring function, not in the clients."
+        }
+      ],
+      "distractors": [
+        "exp-334-gannet-focal-loss"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-003",
+      "kind": "paraphrase",
+      "question": "In doc search, what do users see if the second-pass sorting step is too slow to respond, and what's the cutoff",
+      "reference": "The first-stage (original) order is used if it has not finished after 600 ms.",
+      "evidence": [
+        {
+          "document": "exp-380-search-reranking",
+          "quote": "If the reranker has not finished after 600 ms, the original order is used."
+        }
+      ],
+      "distractors": [
+        "exp-327-search-chunk-size"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-004",
+      "kind": "paraphrase",
+      "question": "My director peeked at the live numbers on day 10 and we hadn't planned for that. Can we still base a launch on this A/B?",
+      "reference": "No. An unregistered look turns the test into an exploratory one.",
+      "evidence": [
+        {
+          "document": "exp-standard-2026",
+          "quote": "Any look that was not registered turns the test into an exploratory one. This includes a look at a dashboard by a manager, which has happened."
+        }
+      ],
+      "distractors": [
+        "exp-standard-2024"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-005",
+      "kind": "paraphrase",
+      "question": "our automatic grader gives the same verdict as humans 95% of the time, is that enough to start trusting it?",
+      "reference": "No. Raw agreement does not count; the grader must reach the minimum Cohen's kappa for the criterion.",
+      "evidence": [
+        {
+          "document": "exp-llm-evaluation-handbook",
+          "quote": "Raw agreement is not accepted as a substitute for kappa."
+        },
+        {
+          "document": "exp-llm-evaluation-handbook",
+          "quote": "A judge may be used once it agrees with people. We measure agreement with Cohen's kappa on a calibration set of 400 items"
+        }
+      ],
+      "distractors": [
+        "exp-342-plover-7b-warmup"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-006",
+      "kind": "paraphrase",
+      "question": "Some products launched only a few months ago so there's no same-time-last-year number to compare against. What goes in the dumb benchmark for those?",
+      "reference": "The average of the last 4 weeks, and the share of such items must be stated.",
+      "evidence": [
+        {
+          "document": "exp-forecast-evaluation-guide",
+          "quote": "Items with less than 52 weeks of history have no seasonal naive forecast. Use the average of the last 4 weeks for them and state their share."
+        }
+      ],
+      "distractors": [
+        "exp-373-tern-2-weighted-pinball"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-007",
+      "kind": "identifier",
+      "question": "what was decided in EXP-342",
+      "reference": "The longer warmup was rejected (October 30, 2025); Plover-7B keeps a linear warmup of 100 steps.",
+      "evidence": [
+        {
+          "document": "exp-342-plover-7b-warmup",
+          "quote": "Rejected on October 30, 2025. Plover-7B keeps a linear warmup of 100 steps."
+        }
+      ],
+      "distractors": [
+        "exp-311-heron-l-warmup"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-008",
+      "kind": "identifier",
+      "question": "EXP-334: how much did recall at 0.5% FPR move with gamma 2 against log loss, and what's the interval?",
+      "reference": "It fell by 1.0 point (95% CI -1.9 to -0.1), from 64.0% to 63.0% on the experiment's sample.",
+      "evidence": [
+        {
+          "document": "exp-334-gannet-focal-loss",
+          "quote": "| Focal, gamma 2 | 3,932 | 63.0% | -1.0 | -1.9 to -0.1 | 24.7% |"
+        }
+      ],
+      "distractors": [
+        "exp-366-gannet-resampling"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-009",
+      "kind": "identifier",
+      "question": "value of b in the score correction formula from EXP-366?",
+      "reference": "0.125, the fraction of legitimate payments kept in training.",
+      "evidence": [
+        {
+          "document": "exp-366-gannet-resampling",
+          "quote": "where b is the fraction of legitimate payments kept in training, here 0.125."
+        }
+      ],
+      "distractors": [
+        "exp-334-gannet-focal-loss"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-010",
+      "kind": "identifier",
+      "question": "Which overlap won together with 512 tokens in EXP-327, and by how much did recall@10 go up?",
+      "reference": "An overlap of 64 tokens; recall@10 rose by 4.1 points (95% CI +2.0 to +6.2) against 1,024-token chunks with no overlap.",
+      "evidence": [
+        {
+          "document": "exp-327-search-chunk-size",
+          "quote": "| 512 | 64 | +4.1 | +2.0 to +6.2 | +2.4 | +0.2 to +4.6 |"
+        }
+      ],
+      "distractors": [
+        "exp-380-search-reranking"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-011",
+      "kind": "version",
+      "question": "minimum number of days an online test has to run?",
+      "reference": "14 full days.",
+      "evidence": [
+        {
+          "document": "exp-standard-2026",
+          "quote": "| Minimum duration | n/a | 14 full days |"
+        }
+      ],
+      "distractors": [
+        "exp-standard-2024"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-012",
+      "kind": "version",
+      "question": "Writing up an old customer A/B test planned in June 2025. What significance level and power did our rules require for online tests back then?",
+      "reference": "0.05 two-sided, with 80% power.",
+      "evidence": [
+        {
+          "document": "exp-standard-2024",
+          "quote": "| Significance level | 0.05, two-sided | 0.05, two-sided |"
+        },
+        {
+          "document": "exp-standard-2024",
+          "quote": "| Power | 80% | 80% |\n| Minimum duration | n/a | 7 full days |"
+        }
+      ],
+      "distractors": [
+        "exp-standard-2026"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-013",
+      "kind": "version",
+      "question": "how many seeds per arm do I need now if I'm retraining a gradient boosted tree model",
+      "reference": "5 seeds per arm.",
+      "evidence": [
+        {
+          "document": "exp-standard-2026",
+          "quote": "| Models with fewer than 1 B parameters, including tree ensembles | 5 |"
+        }
+      ],
+      "distractors": [
+        "exp-standard-2024",
+        "exp-334-gannet-focal-loss"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-014",
+      "kind": "version",
+      "question": "In October 2025, how were we supposed to correct for multiple treatments against one control in an experiment?",
+      "reference": "With Bonferroni: divide the significance level by the number of comparisons.",
+      "evidence": [
+        {
+          "document": "exp-standard-2024",
+          "quote": "When several treatments are compared with one control, divide the significance level by the number of comparisons."
+        }
+      ],
+      "distractors": [
+        "exp-standard-2026"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-015",
+      "kind": "sibling",
+      "question": "How many warmup steps did we settle on in the Heron-L warmup experiment?",
+      "reference": "2,000 steps of linear warmup.",
+      "evidence": [
+        {
+          "document": "exp-311-heron-l-warmup",
+          "quote": "Fine-tuning runs of Heron-L use a linear warmup of 2,000 steps, with the peak rate and the number of total steps left as they are."
+        }
+      ],
+      "distractors": [
+        "exp-342-plover-7b-warmup"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-016",
+      "kind": "sibling",
+      "question": "what was the minimum detectable effect in the Cartavio suggested answers test?",
+      "reference": "1.5 percentage points, absolute.",
+      "evidence": [
+        {
+          "document": "exp-ab-cartavio-suggested-answers",
+          "quote": "| Minimum detectable effect | 1.5 percentage points, absolute |"
+        }
+      ],
+      "distractors": [
+        "exp-ab-maple-finch-suggested-answers"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-017",
+      "kind": "sibling",
+      "question": "non-inferiority margin we used when quantizing the small Heron ticket classifier?",
+      "reference": "0.5 points of macro F1.",
+      "evidence": [
+        {
+          "document": "exp-318-heron-s-8-bit",
+          "quote": "An 8-bit version of the model is *not worse* than the 32-bit version by more than 0.5 points of macro F1, and it is at least 25% faster at p95."
+        }
+      ],
+      "distractors": [
+        "exp-358-plover-7b-4-bit"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-018",
+      "kind": "sibling",
+      "question": "At Maple & Finch, how much were reopened requests allowed to rise before the suggested answers test would fail its guardrail?",
+      "reference": "No more than 2.0 points (requests reopened within 7 days).",
+      "evidence": [
+        {
+          "document": "exp-ab-maple-finch-suggested-answers",
+          "quote": "| Resolved requests reopened within 7 days | no more than +2.0 points | 8.6% | 8.8% | pass |"
+        }
+      ],
+      "distractors": [
+        "exp-ab-cartavio-suggested-answers"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-019",
+      "kind": "multi_hop",
+      "question": "Would the primary metric p value from the Cartavio suggested-answers test have been significant under the experimentation rules we had in 2025?",
+      "reference": "Yes: the p value was 0.035 and the level in 2025 was 0.05 two-sided (the test itself used 0.01).",
+      "evidence": [
+        {
+          "document": "exp-ab-cartavio-suggested-answers",
+          "quote": "The p value is 0.035. **This is not significant at the level we committed to.**"
+        },
+        {
+          "document": "exp-standard-2024",
+          "quote": "| Significance level | 0.05, two-sided | 0.05, two-sided |"
+        }
+      ],
+      "distractors": [
+        "exp-standard-2026",
+        "exp-ab-maple-finch-suggested-answers"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-020",
+      "kind": "multi_hop",
+      "question": "did the Tweedie test on Tern-2 use enough weekly backtest origins by the forecasting team's current guide?",
+      "reference": "No: it used 6 rolling origins, and the guide asks for 8 for weekly forecasts.",
+      "evidence": [
+        {
+          "document": "exp-351-tern-2-tweedie-loss",
+          "quote": "Weekly forecasts, horizon of 13 weeks, 6 rolling origins four weeks apart"
+        },
+        {
+          "document": "exp-forecast-evaluation-guide",
+          "quote": "| | Weekly forecasts | Daily forecasts |\n|---|---|---|\n| Rolling origins | 8 | 6 |"
+        }
+      ],
+      "distractors": [
+        "exp-373-tern-2-weighted-pinball"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-021",
+      "kind": "multi_hop",
+      "question": "If NF4 Plover-7B were a release candidate, would its drop on numbers and units trip our release gate? give me both figures",
+      "reference": "Yes: it lost 6.8 points on numbers and units, and the gate blocks a loss of more than 1.5 points.",
+      "evidence": [
+        {
+          "document": "exp-358-plover-7b-4-bit",
+          "quote": "| Numbers and units | 20% | -6.8 | -4.5 |"
+        },
+        {
+          "document": "exp-llm-evaluation-handbook",
+          "quote": "The slice of numbers and units loses more than 1.5 points, even if everything else improves."
+        }
+      ],
+      "distractors": [
+        "exp-318-heron-s-8-bit"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-022",
+      "kind": "multi_hop",
+      "question": "do the Tweedie and the volume-weighted pinball experiments define slow-moving items the same way? whats the cutoff in each",
+      "reference": "No: the Tweedie experiment uses sales in fewer than 40% of weeks, the weighted pinball one fewer than 30%.",
+      "evidence": [
+        {
+          "document": "exp-351-tern-2-tweedie-loss",
+          "quote": "19,000 of them count as slow-moving, meaning a sale in fewer than 40% of weeks"
+        },
+        {
+          "document": "exp-373-tern-2-weighted-pinball",
+          "quote": "| Slow-moving | sales in fewer than 30% of weeks, 15,400 series |"
+        }
+      ],
+      "distractors": [
+        "exp-forecast-evaluation-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-023",
+      "kind": "aggregate",
+      "question": "I need the planned number of evaluation questions in each of the Plover-7B experiments: chunk size, warmup, 4-bit and reranking.",
+      "reference": "Chunk size 1,200; warmup 2,400; 4-bit 2,000 (1,998 after removing two); reranking 1,800.",
+      "evidence": [
+        {
+          "document": "exp-327-search-chunk-size",
+          "quote": "Questions: 1,200, each with the passage that answers it marked by an annotator"
+        },
+        {
+          "document": "exp-342-plover-7b-warmup",
+          "quote": "Evaluation: 2,400 questions held out for this experiment"
+        },
+        {
+          "document": "exp-358-plover-7b-4-bit",
+          "quote": "The evaluation set had 2,000 questions with their retrieved passages frozen"
+        },
+        {
+          "document": "exp-380-search-reranking",
+          "quote": "We used 1,800 questions over a collection of 66,000 documents."
+        }
+      ],
+      "distractors": [
+        "exp-llm-evaluation-handbook"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-024",
+      "kind": "aggregate",
+      "question": "Of our two Gannet class imbalance experiments and the two Tern-2 loss experiments, which ones ended up adopted and which not?",
+      "reference": "Adopted: undersampling to 1:50 for Gannet (EXP-366) and capped volume-weighted pinball loss for Tern-2, weekly forecasts only (EXP-373). Not adopted: focal loss for Gannet (EXP-334) and Tweedie loss for Tern-2 (EXP-351).",
+      "evidence": [
+        {
+          "document": "exp-334-gannet-focal-loss",
+          "quote": "Rejected on September 18, 2025. Gannet continues with log loss."
+        },
+        {
+          "document": "exp-366-gannet-resampling",
+          "quote": "Adopted on April 16, 2026: legitimate payments are undersampled to 1:50 for training"
+        },
+        {
+          "document": "exp-351-tern-2-tweedie-loss",
+          "quote": "Not adopted (January 22, 2026). All of Tern-2 keeps pinball loss."
+        },
+        {
+          "document": "exp-373-tern-2-weighted-pinball",
+          "quote": "Adopted on June 25, 2026 for **weekly** forecasts only, with the weight capped at 20 times the median volume."
+        }
+      ],
+      "distractors": [],
+      "split": "tune"
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "exp-u01",
+      "kind": "near_miss",
+      "question": "what was the p95 in milliseconds for static int8 Heron-S in EXP-318?",
+      "missing": "Only the ratio to float32 is given (-41%); the absolute milliseconds were deliberately left out.",
+      "near": [
+        "exp-318-heron-s-8-bit"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-u02",
+      "kind": "near_miss",
+      "question": "How much p95 latency did the depth-50 reranker add when it ran on GPU in the experiment?",
+      "missing": "The reranker was only measured on CPU with 8 threads (310 ms); there is no GPU figure.",
+      "near": [
+        "exp-380-search-reranking"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-u03",
+      "kind": "near_miss",
+      "question": "What accuracy gain did the 2% reranking holdout show on real traffic?",
+      "missing": "The holdout readout was due on November 30, 2026; no result is reported.",
+      "near": [
+        "exp-380-search-reranking"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-u04",
+      "kind": "near_miss",
+      "question": "how many minutes per request did suggested answers save store associates at maple & finch",
+      "missing": "The test had no time-saved metric; the readout says so.",
+      "near": [
+        "exp-ab-maple-finch-suggested-answers",
+        "exp-ab-cartavio-suggested-answers"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-u05",
+      "kind": "false_premise",
+      "question": "Why did we stop the Cartavio suggested answers test early at the interim look?",
+      "missing": "It was not stopped early: the interim look crossed no boundary and the test ran its 28 days.",
+      "near": [
+        "exp-ab-cartavio-suggested-answers",
+        "exp-standard-2026"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-u06",
+      "kind": "false_premise",
+      "question": "Which gamma did we put in production when Gannet switched to focal loss?",
+      "missing": "Gannet never switched: focal loss was rejected and the model continues with log loss.",
+      "near": [
+        "exp-334-gannet-focal-loss",
+        "exp-366-gannet-resampling"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "exp-u07",
+      "kind": "false_premise",
+      "question": "by how many points did the 1,000-step warmup hurt Plover-13B in the October 2025 experiment?",
+      "missing": "Plover-13B was not run in the warmup experiment; only Plover-7B was.",
+      "near": [
+        "exp-342-plover-7b-warmup"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "exp-u08",
+      "kind": "false_premise",
+      "question": "What macro F1 loss did we measure for Heron-L in the 8-bit quantization experiment?",
+      "missing": "Heron-L was not part of the 8-bit experiment; only Heron-S was quantized.",
+      "near": [
+        "exp-318-heron-s-8-bit",
+        "exp-311-heron-l-warmup"
+      ],
+      "split": "tune"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "exp-c1",
+      "goal": "Plan an online test under the current rules, then compare with how a past customer test was run.",
+      "turns": [
+        {
+          "question": "I'm planning an A/B test on customer traffic. What significance level and power do I need?",
+          "reference": "0.01 two-sided and 90% power.",
+          "evidence": [
+            {
+              "document": "exp-standard-2026",
+              "quote": "| Significance level | 0.05, two-sided | 0.01, two-sided |\n| Power | 80% | 90% |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and can I look at it before the end?",
+          "reference": "Yes, at most two interim looks, registered in the plan, with O'Brien-Fleming boundaries, and none before day 7.",
+          "evidence": [
+            {
+              "document": "exp-standard-2026",
+              "quote": "Online tests may have at most two interim looks, registered in the plan, using O'Brien-Fleming boundaries. The first may not take place before day 7."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Different thing: how many associates per group did the Maple & Finch test need?",
+          "reference": "8,536 associates per group.",
+          "evidence": [
+            {
+              "document": "exp-ab-maple-finch-suggested-answers",
+              "quote": "| Required sample | 8,536 associates per group |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "was that one run at the same level and power you gave me at the start?",
+          "reference": "No. It used 0.05 two-sided and 80% power, not 0.01 and 90%.",
+          "evidence": [
+            {
+              "document": "exp-ab-maple-finch-suggested-answers",
+              "quote": "| Significance level and power | 0.05 two-sided, 80% |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "great, thanks a lot",
+          "reference": "A short, friendly closing.",
+          "evidence": [],
+          "route": "casual"
+        }
+      ]
+    },
+    {
+      "id": "exp-c2",
+      "goal": "Understand the search experiments and return to the first one.",
+      "turns": [
+        {
+          "question": "What chunk size did we settle on for document search after the 2025 experiment?",
+          "reference": "512 tokens with an overlap of 64.",
+          "evidence": [
+            {
+              "document": "exp-327-search-chunk-size",
+              "quote": "Adopted July 10, 2025: chunks of 512 tokens with an overlap of 64, and 10 chunks for the reader."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "why not 256, didn't it find more?",
+          "reference": "It found more passages but the answers were worse: in 58 of 100 answers reviewed the right piece was retrieved, but the condition that qualified it was in the next piece.",
+          "evidence": [
+            {
+              "document": "exp-327-search-chunk-size",
+              "quote": "In 58 of them the right piece *had* been retrieved, but the condition that qualified it was in the next piece"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "ok, now reranking. how deep do we go and what does it cost in latency?",
+          "reference": "The best 50 chunks are reranked, adding 310 ms at p95.",
+          "evidence": [
+            {
+              "document": "exp-380-search-reranking",
+              "quote": "| 50 | +5.2 | +3.9 to +6.5 | +3.4 | +1.6 to +5.2 | 310 ms |"
+            },
+            {
+              "document": "exp-380-search-reranking",
+              "quote": "Adopted on September 17, 2026, at a depth of 50."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "does it apply to every query?",
+          "reference": "No. Queries that consist only of an identifier bypass the reranker, and 2% of queries were held out for 60 days.",
+          "evidence": [
+            {
+              "document": "exp-380-search-reranking",
+              "quote": "Queries that consist only of an identifier bypass the reranker; a regular expression decides, and it errs on the side of reranking."
+            },
+            {
+              "document": "exp-380-search-reranking",
+              "quote": "2% of queries stay without reranking for 60 days as a holdout, so that we can check the gain on real traffic."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "remind me, what was the overlap you said for the chunks?",
+          "reference": "64 tokens.",
+          "evidence": [],
+          "route": "sufficient"
+        }
+      ]
+    },
+    {
+      "id": "exp-c3",
+      "goal": "Check the forecasting loss change, then move to fraud and come back.",
+      "turns": [
+        {
+          "question": "Did volume-weighted pinball loss help Tern-2 weekly forecasts?",
+          "reference": "Yes. With the weight capped, WAPE fell by 1.1 points (95% CI -1.6 to -0.6) on the experiment's sample, and it was adopted for weekly forecasts.",
+          "evidence": [
+            {
+              "document": "exp-373-tern-2-weighted-pinball",
+              "quote": "| Capped weight | -1.1 | -1.6 to -0.6 | +0.7 | 0.0 to +1.4 |"
+            },
+            {
+              "document": "exp-373-tern-2-weighted-pinball",
+              "quote": "Adopted on June 25, 2026 for **weekly** forecasts only, with the weight capped at 20 times the median volume."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what about the daily ones?",
+          "reference": "No clear effect: WAPE changed by -0.2 points (CI -0.7 to +0.3), so daily forecasts keep the unweighted loss.",
+          "evidence": [
+            {
+              "document": "exp-373-tern-2-weighted-pinball",
+              "quote": "With the capped weight WAPE changed by -0.2 points (CI -0.7 to +0.3), and the square-root weight gave exactly the same estimate."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "switching to fraud, which undersampling ratio did Gannet end up with and how much recall did it add?",
+          "reference": "1:50, which added 2.5 points of recall at a 0.5% false positive rate (95% CI +1.6 to +3.4) on the experiment's sample.",
+          "evidence": [
+            {
+              "document": "exp-366-gannet-resampling",
+              "quote": "| Undersampling 1:50 | 5,063 | 67.5% | +2.5 | +1.6 to +3.4 | 25.3% | 42% |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and for small payments?",
+          "reference": "No improvement for payments under $20 (+0.2 points, CI -1.5 to +1.9).",
+          "evidence": [
+            {
+              "document": "exp-366-gannet-resampling",
+              "quote": "For payments under $20 recall did not improve (+0.2 points, CI -1.5 to +1.9)."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "back to the forecasting one, when does that change go live?",
+          "reference": "In the first retraining after August 1, 2026.",
+          "evidence": [
+            {
+              "document": "exp-373-tern-2-weighted-pinball",
+              "quote": "The change goes into the first retraining after August 1, 2026."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,983 @@
+{
+  "documents": [
+    {
+      "id": "plat-release-notes-4-0",
+      "title": "Murmur 4.0 Release Notes",
+      "language": "en",
+      "published_at": "2025-03-11",
+      "authors": [
+        "Aiko Tanabe",
+        "Callum Reyes",
+        "Henrik Solberg"
+      ],
+      "tags": [
+        "murmur",
+        "release-notes",
+        "4.0"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "plat-release-notes-4-1",
+      "title": "Murmur 4.1 Release Notes",
+      "language": "en",
+      "published_at": "2025-08-19",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "release-notes",
+        "4.1"
+      ],
+      "status": "superseded",
+      "supersedes": "plat-release-notes-4-0"
+    },
+    {
+      "id": "plat-release-notes-4-2",
+      "title": "Murmur 4.2 Release Notes",
+      "language": "en",
+      "published_at": "2026-01-20",
+      "authors": [
+        "Aiko Tanabe",
+        "Callum Reyes",
+        "Henrik Solberg",
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "murmur",
+        "release-notes",
+        "4.2"
+      ],
+      "status": "superseded",
+      "supersedes": "plat-release-notes-4-1"
+    },
+    {
+      "id": "plat-release-notes-5-0",
+      "title": "Murmur 5.0 Release Notes",
+      "language": "en",
+      "published_at": "2026-07-14",
+      "authors": [
+        "Aiko Tanabe",
+        "Callum Reyes",
+        "Henrik Solberg",
+        "Priya Raman"
+      ],
+      "tags": [
+        "murmur",
+        "release-notes",
+        "5.0"
+      ],
+      "status": "current",
+      "supersedes": "plat-release-notes-4-2"
+    },
+    {
+      "id": "plat-config-reference-4-2",
+      "title": "Murmur 4.2 Configuration Reference",
+      "language": "en",
+      "published_at": "2026-01-22",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "configuration",
+        "4.2"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "plat-config-reference-5-0",
+      "title": "Murmur 5.0 Configuration Reference",
+      "language": "en",
+      "published_at": "2026-07-16",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "configuration",
+        "5.0"
+      ],
+      "status": "current",
+      "supersedes": "plat-config-reference-4-2"
+    },
+    {
+      "id": "plat-error-codes-5-0",
+      "title": "Murmur 5.0 Error Code Reference",
+      "language": "en",
+      "published_at": "2026-09-08",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "error-codes",
+        "5.0"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-rest-api-guide",
+      "title": "Murmur REST API Guide: Registry and Inference",
+      "language": "en",
+      "published_at": "2026-07-21",
+      "authors": [
+        "Aiko Tanabe",
+        "Callum Reyes"
+      ],
+      "tags": [
+        "murmur",
+        "api",
+        "registry",
+        "inference"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-feature-store-guide",
+      "title": "Feature Store Guide",
+      "language": "en",
+      "published_at": "2026-08-04",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "feature-store"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-gpu-cluster-guide",
+      "title": "GPU Cluster Guide: Basalt and Granite",
+      "language": "en",
+      "published_at": "2026-09-15",
+      "authors": [
+        "Henrik Solberg"
+      ],
+      "tags": [
+        "gpu",
+        "basalt",
+        "granite"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-model-serving-guide",
+      "title": "Model Serving Guide",
+      "language": "en",
+      "published_at": "2026-07-28",
+      "authors": [
+        "Callum Reyes"
+      ],
+      "tags": [
+        "murmur",
+        "serving"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-serving-profiles",
+      "title": "Serving Profile Table",
+      "language": "en",
+      "published_at": "2026-10-01",
+      "authors": [
+        "Callum Reyes"
+      ],
+      "tags": [
+        "serving",
+        "profiles",
+        "latency"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-migration-4-2-to-5-0",
+      "title": "Migrating a Workspace from Murmur 4.2 to 5.0",
+      "language": "en",
+      "published_at": "2026-06-16",
+      "authors": [
+        "Henrik Solberg",
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "migration",
+        "5.0"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-tracking-and-stages-guide",
+      "title": "Experiment Tracking and Registry Stages",
+      "language": "en",
+      "published_at": "2026-08-11",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "tracking",
+        "registry"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-roles-and-permissions",
+      "title": "Roles and Permissions Reference (Murmur 5.0)",
+      "language": "en",
+      "published_at": "2026-07-14",
+      "authors": [
+        "Aiko Tanabe",
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "murmur",
+        "access",
+        "roles"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "plat-faq-data-scientists",
+      "title": "Murmur FAQ for New Data Scientists",
+      "language": "en",
+      "published_at": "2026-11-24",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "murmur",
+        "faq",
+        "onboarding"
+      ],
+      "status": "current",
+      "supersedes": null
+    }
+  ],
+  "pairs": [
+    {
+      "id": "plat-001",
+      "question": "when does the practice area for newcomers get wiped? I left some stuff there",
+      "reference": "Every Sunday at 11:00 p.m. Mountain Time, with no backup.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-faq-data-scientists",
+          "quote": "everything in it is deleted every Sunday at 11:00 p.m. Mountain Time. No exceptions, and there is no backup."
+        }
+      ],
+      "distractors": [
+        "plat-tracking-and-stages-guide",
+        "plat-roles-and-permissions"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-002",
+      "question": "If I recompute old history for a feature today, what arrival timestamp do the resulting records carry?",
+      "reference": "The event time plus the pipeline's normal delay, not the moment the recomputation ran.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-feature-store-guide",
+          "quote": "Rows written by a backfill have `created_ts` set to the event time plus the normal delay of the pipeline, not to the moment of the backfill."
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-5-0"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-003",
+      "question": "left my notebook holding a card while I went to lunch, how long until it gets kicked for doing nothing",
+      "reference": "45 minutes with the GPU below 5 percent use; a message is sent at 30 minutes.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-gpu-cluster-guide",
+          "quote": "An interactive session that keeps its GPU below 5 percent use for 45 minutes is closed. We send a message at 30."
+        }
+      ],
+      "distractors": [
+        "plat-faq-data-scientists",
+        "plat-tracking-and-stages-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-004",
+      "question": "I put an unfinished model in the registry this spring, never promoted or touched it, and now it's gone?? what's the rule",
+      "reference": "Versions in Draft are deleted after 90 days without activity.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-tracking-and-stages-guide",
+          "quote": "**Draft.** Anything goes. Drafts are visible only within the workspace and are deleted after 90 days without activity."
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-5-0",
+        "plat-faq-data-scientists"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-005",
+      "question": "I'm moving from Lucia's group to Diego's on Monday. For how long will my Murmur permissions on her side keep working?",
+      "reference": "30 days.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-roles-and-permissions",
+          "quote": "When people change teams, their roles in the old workspace end after 30 days, which leaves time to hand things over."
+        }
+      ],
+      "distractors": [
+        "plat-faq-data-scientists",
+        "plat-migration-4-2-to-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-006",
+      "question": "Once a new model has taken over an endpoint completely, how long does its predecessor stay loaded so that switching back is instant?",
+      "reference": "72 hours.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "plat-model-serving-guide",
+          "quote": "We keep it warm for 72 hours after a rollout reaches 100 percent. After that, the command still works, but the old version must load first."
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-2",
+        "plat-migration-4-2-to-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-007",
+      "question": "seeing a lot of MU-2201 on my endpoint, what does it mean and what do I change?",
+      "reference": "The request timed out in the batch queue, before reaching the model. Add replicas or lower the batch wait.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "plat-error-codes-5-0",
+          "quote": "| MU-2201 | The request timed out in the batch queue, before reaching the model | Add replicas or lower the batch wait |"
+        }
+      ],
+      "distractors": [
+        "plat-rest-api-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-008",
+      "question": "What was MUR-4333?",
+      "reference": "A job preempted while writing a checkpoint could later resume from the incomplete checkpoint. It was fixed in Murmur 4.2.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "plat-release-notes-4-2",
+          "quote": "**MUR-4333**: A job preempted while writing a checkpoint could later resume from the incomplete one."
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-1",
+        "plat-release-notes-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-009",
+      "question": "workaround for MUR-5726?",
+      "reference": "Set `serving.drain_seconds: 120`; streaming responses are otherwise cut when a replica is drained.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "plat-release-notes-5-0",
+          "quote": "**MUR-5726**: Streaming responses are cut when a replica is drained during scale-down. The workaround is `serving.drain_seconds: 120`."
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-2",
+        "plat-config-reference-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-010",
+      "question": "default value and upper limit of features.max_backfill_days",
+      "reference": "400 by default, 1100 at most.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "plat-config-reference-5-0",
+          "quote": "| `features.max_backfill_days` | 400 | 1 to 1100 | Longest date range accepted in one backfill |"
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-4-2"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-011",
+      "question": "What was the default serving.request_timeout_ms in Murmur 4.1?",
+      "reference": "20000 ms.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "plat-release-notes-4-1",
+          "quote": "| `serving.request_timeout_ms` | 30000 | 20000 | no healthy endpoint needed more than 12 seconds |"
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-0",
+        "plat-release-notes-5-0",
+        "plat-config-reference-4-2",
+        "plat-config-reference-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-012",
+      "question": "how many minutes is a user token good for by default these days",
+      "reference": "60 minutes.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "plat-config-reference-5-0",
+          "quote": "| `auth.token_ttl_min` | 60 | 15 to 480 | Life of a user token |"
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-0",
+        "plat-release-notes-4-1",
+        "plat-release-notes-4-2",
+        "plat-config-reference-4-2"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-013",
+      "question": "Back in April 2026, what did an endpoint get when it read an online feature that was past its time to live?",
+      "reference": "A null value, not an error.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "plat-config-reference-4-2",
+          "quote": "| `features.online_ttl_h` | 48 | 1 to 168 | Age at which an online value expires; an expired value is returned as null |"
+        }
+      ],
+      "distractors": [
+        "plat-error-codes-5-0",
+        "plat-config-reference-5-0",
+        "plat-release-notes-4-1"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-014",
+      "question": "On Murmur 4.2, how long did a halted canary sit there before it went back to the previous version by itself?",
+      "reference": "15 minutes.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "plat-release-notes-4-2",
+          "quote": "A halted canary returns to the previous version after 15 minutes if nobody acts."
+        }
+      ],
+      "distractors": [
+        "plat-model-serving-guide",
+        "plat-release-notes-4-1"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-015",
+      "question": "how many days do unread files survive in /scratch on Granite?",
+      "reference": "7 days.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "plat-gpu-cluster-guide",
+          "quote": "Scratch is 120 TB in `/scratch`, and files not read for 7 days are deleted."
+        }
+      ],
+      "distractors": [
+        "plat-tracking-and-stages-guide"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-016",
+      "question": "What's the p95 latency target for heron-l right now?",
+      "reference": "32 ms.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "plat-serving-profiles",
+          "quote": "| heron-l | 14 ms | 32 ms | 2 s | August 27, 2026 |"
+        }
+      ],
+      "distractors": [
+        "plat-model-serving-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-017",
+      "question": "freshness limit on merchant_risk_daily?",
+      "reference": "26 hours.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "plat-feature-store-guide",
+          "quote": "| `merchant_risk_daily` | fraud | daily, 02:00 MT | 26 h | 72 h | null |"
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-5-0",
+        "plat-release-notes-5-0"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-018",
+      "question": "When was the last day the lang workspace could go back to Murmur 4.2?",
+      "reference": "September 1, 2026.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "plat-migration-4-2-to-5-0",
+          "quote": "| `lang` | August 18, 2026 | Marcus Oller | September 1, 2026 |"
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-019",
+      "question": "What request timeout does the sandpiper endpoint run with, and what would it get if it had no override?",
+      "reference": "It runs with 1 second; the platform default is 10 seconds (10000 ms).",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "plat-serving-profiles",
+          "quote": "| sandpiper | 12 ms | 35 ms | 1 s | August 26, 2026 |"
+        },
+        {
+          "document": "plat-config-reference-5-0",
+          "quote": "| `serving.request_timeout_ms` | 10000 | 100 to 120000 | Total time allowed for a request, queue included |"
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-4-2",
+        "plat-release-notes-4-2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-020",
+      "question": "I need to backfill card_activity_1h for 120 days. Which role do I need for that and at what time of day will it run?",
+      "reference": "The Workspace Admin role, and it runs only between 20:00 and 06:00 Mountain Time.",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "plat-roles-and-permissions",
+          "quote": "| Start a backfill longer than 90 days | no | no | no | no | yes |"
+        },
+        {
+          "document": "plat-roles-and-permissions",
+          "quote": "| Action | Viewer | Experimenter | Deployer | Approver | Workspace Admin |"
+        },
+        {
+          "document": "plat-feature-store-guide",
+          "quote": "Ranges above 90 days run only between 20:00 and 06:00 Mountain Time."
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-5-0",
+        "plat-faq-data-scientists"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-021",
+      "question": "our murmur.yaml still has training.auto_resume: true and we're on 5.0 now. what error code will that give and what do I write instead",
+      "reference": "MU-1103 (parameter removed). Write `training.resume_policy: any` instead.",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "plat-error-codes-5-0",
+          "quote": "| MU-1103 | Parameter was removed in this version | Delete it from `murmur.yaml`; the message names the replacement if there is one |"
+        },
+        {
+          "document": "plat-migration-4-2-to-5-0",
+          "quote": "| `training.auto_resume: true` | `training.resume_policy: any` |"
+        }
+      ],
+      "distractors": [
+        "plat-config-reference-4-2",
+        "plat-release-notes-4-1"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-022",
+      "question": "When is the regular monthly maintenance window for the cluster that plover-13b is served from?",
+      "reference": "Third Thursday of the month, 5:00 to 11:00 a.m. Eastern Time (Granite).",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "plat-serving-profiles",
+          "quote": "| plover-13b | `gpu-1x80` | 2 to 4 | 12 | 15 ms | 76 GB |"
+        },
+        {
+          "document": "plat-serving-profiles",
+          "quote": "| `gpu-1x80` | 1 GPU with 80 GB | Granite |"
+        },
+        {
+          "document": "plat-gpu-cluster-guide",
+          "quote": "Third Thursday of the month, 5:00 to 11:00 a.m. Eastern Time."
+        }
+      ],
+      "distractors": [
+        "plat-model-serving-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-023",
+      "question": "How has the default checkpoint interval moved across every Murmur release from 4.0 to 5.0?",
+      "reference": "60 minutes in 4.0, 45 in 4.1, 30 in 4.2 and 20 in 5.0.",
+      "kind": "aggregate",
+      "evidence": [
+        {
+          "document": "plat-release-notes-4-0",
+          "quote": "| `training.checkpoint_interval_min` | 120 | 60 |"
+        },
+        {
+          "document": "plat-release-notes-4-1",
+          "quote": "| `training.checkpoint_interval_min` | 60 | 45 | preempted jobs lost too much work |"
+        },
+        {
+          "document": "plat-release-notes-4-2",
+          "quote": "| `training.checkpoint_interval_min` | 45 | 30 |"
+        },
+        {
+          "document": "plat-release-notes-5-0",
+          "quote": "| `training.checkpoint_interval_min` | 30 | 20 |"
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-024",
+      "question": "minimum python version for the client in 4.0, 4.1 and 5.0?",
+      "reference": "Python 3.9 for 4.0, 3.10 for 4.1 and 3.11 for 5.0.",
+      "kind": "aggregate",
+      "evidence": [
+        {
+          "document": "plat-release-notes-4-0",
+          "quote": "**Python client.** The client needs Python 3.9 or later."
+        },
+        {
+          "document": "plat-release-notes-4-1",
+          "quote": "The client drops Python 3.9. Use 3.10 or later."
+        },
+        {
+          "document": "plat-release-notes-5-0",
+          "quote": "Python 3.10 in the client. Version 3.11 is the minimum."
+        }
+      ],
+      "distractors": [
+        "plat-release-notes-4-2"
+      ],
+      "split": "tune"
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "plat-u01",
+      "question": "how many GPU hours a month does the fraud workspace get before it is limited to spot jobs?",
+      "missing": "The monthly GPU-hour budget exists, but no workspace's amount is given.",
+      "kind": "near_miss",
+      "near": [
+        "plat-gpu-cluster-guide",
+        "plat-error-codes-5-0"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-u02",
+      "question": "What's the requests-per-minute limit on online feature store reads?",
+      "missing": "Rate limits are given for the registry and inference only.",
+      "kind": "near_miss",
+      "near": [
+        "plat-rest-api-guide",
+        "plat-feature-store-guide"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-u03",
+      "question": "Who holds the rotating platform admin seat this month?",
+      "missing": "Only the two permanent names are given; the rotating member is not named.",
+      "kind": "near_miss",
+      "near": [
+        "plat-roles-and-permissions"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "plat-u04",
+      "question": "how much scratch space can a single user take on Basalt?",
+      "missing": "Only the total scratch size and the deletion rule are given, no limit per user.",
+      "kind": "near_miss",
+      "near": [
+        "plat-gpu-cluster-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-u05",
+      "question": "Which error code shows up when a webhook has used all its delivery attempts?",
+      "missing": "The retry schedule is described, but no code is listed for exhausted deliveries.",
+      "kind": "near_miss",
+      "near": [
+        "plat-error-codes-5-0",
+        "plat-rest-api-guide"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-u06",
+      "question": "Why did Murmur 4.2 raise the default serving.batch.max_size to 32?",
+      "missing": "4.2 kept the default at 16; it was raised to 32 in 5.0.",
+      "kind": "false_premise",
+      "near": [
+        "plat-release-notes-4-2",
+        "plat-config-reference-4-2",
+        "plat-release-notes-5-0"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-u07",
+      "question": "murmur 5.0 stopped reading v2 checkpoints, which tool do I use to convert them to v3?",
+      "missing": "5.0 still reads format v2; only v1 became unreadable. No v2 to v3 converter is described.",
+      "kind": "false_premise",
+      "near": [
+        "plat-migration-4-2-to-5-0",
+        "plat-release-notes-5-0",
+        "plat-error-codes-5-0"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "plat-u08",
+      "question": "Where do I set the traffic threshold for the automatic fallback from heron-l to heron-s?",
+      "missing": "There is no automatic fallback between the two endpoints.",
+      "kind": "false_premise",
+      "near": [
+        "plat-serving-profiles",
+        "plat-model-serving-guide"
+      ],
+      "split": "held_out"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "plat-c1",
+      "goal": "An engineer whose job was preempted compares the two GPU clusters.",
+      "turns": [
+        {
+          "question": "my job on Granite just got preempted. how long did it have to save its state?",
+          "reference": "300 seconds.",
+          "evidence": [
+            {
+              "document": "plat-gpu-cluster-guide",
+              "quote": "Granite uses the platform default of 300 seconds."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and on the Denver one?",
+          "reference": "120 seconds on Basalt.",
+          "evidence": [
+            {
+              "document": "plat-gpu-cluster-guide",
+              "quote": "A job on Basalt gets 120 seconds between the stop signal and the kill."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "ok thanks, good to know",
+          "reference": "A short acknowledgment.",
+          "evidence": [],
+          "route": "casual"
+        },
+        {
+          "question": "how many training GPUs does the forecast team have there?",
+          "reference": "16 on Basalt.",
+          "evidence": [
+            {
+              "document": "plat-gpu-cluster-guide",
+              "quote": "The 48 training GPUs are divided as follows: `forecast` 16, `lang` 16, `fraud` 8, `rai` 4, and a shared pool of 4"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Going back to the first cluster, which of its queues never get preempted?",
+          "reference": "`interactive` and `large`.",
+          "evidence": [
+            {
+              "document": "plat-gpu-cluster-guide",
+              "quote": "| `interactive` | 2 h | 2 | no | | `batch` | 96 h | 32 | yes, by `urgent` | | `large` | 72 h | 64 | no |"
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    },
+    {
+      "id": "plat-c2",
+      "goal": "A data scientist prepares a version for production and hits an unrelated join problem.",
+      "turns": [
+        {
+          "question": "What does a model version need before it can go from Draft to Candidate?",
+          "reference": "A model card, an input and output signature, and a linked evaluation run.",
+          "evidence": [
+            {
+              "document": "plat-tracking-and-stages-guide",
+              "quote": "To get here it needs a model card, an input and output signature, and an evaluation run linked to it."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "how many can we have in that stage at the same time?",
+          "reference": "Up to 3 per model.",
+          "evidence": [
+            {
+              "document": "plat-tracking-and-stages-guide",
+              "quote": "Candidates are visible to the entire company. A model can have up to 3 at once."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and whose approval does the registry want for going Live after that?",
+          "reference": "One Approver from the workspace, plus one Responsible AI Reviewer if the card says `risk: high`.",
+          "evidence": [
+            {
+              "document": "plat-tracking-and-stages-guide",
+              "quote": "| Candidate | Live | Deployer | 1 Approver from the workspace; plus 1 Responsible AI Reviewer if the card says `risk: high` |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Different thing: my training set build reports MU-2104, what is that",
+          "reference": "A point-in-time join found no row within the tolerance, so the feature is null in that row.",
+          "evidence": [
+            {
+              "document": "plat-error-codes-5-0",
+              "quote": "| MU-2104 | A point-in-time join found no row within the tolerance | The feature is null in that row; raise the tolerance only if the feature changes slowly |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Back to that approval, can I give it myself if I was the one who registered the version?",
+          "reference": "No. The person who registered a version cannot be its Approver.",
+          "evidence": [
+            {
+              "document": "plat-tracking-and-stages-guide",
+              "quote": "The person who registered the version cannot be its Approver."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    },
+    {
+      "id": "plat-c3",
+      "goal": "A backend developer sets client timeouts for the language model endpoints, then builds a webhook receiver.",
+      "turns": [
+        {
+          "question": "What's the request timeout on plover-7b?",
+          "reference": "60 seconds.",
+          "evidence": [
+            {
+              "document": "plat-serving-profiles",
+              "quote": "| plover-7b | 380 ms | 900 ms | 60 s | September 16, 2026 |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and for its bigger sibling?",
+          "reference": "90 seconds for plover-13b.",
+          "evidence": [
+            {
+              "document": "plat-serving-profiles",
+              "quote": "| plover-13b | 620 ms | 1,500 ms | 90 s | September 17, 2026 |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "so how much longer is that than the first one?",
+          "reference": "30 seconds longer.",
+          "evidence": [],
+          "route": "sufficient"
+        },
+        {
+          "question": "New topic, I'm receiving registry webhooks. How do I check that they really come from Murmur?",
+          "reference": "Compute an HMAC-SHA256 of the raw body with the webhook secret and compare it with the `X-Murmur-Signature` header.",
+          "evidence": [
+            {
+              "document": "plat-rest-api-guide",
+              "quote": "Each delivery has the header `X-Murmur-Signature`, an HMAC-SHA256 of the raw body using your webhook secret."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "if my server is down, how many times do they try to send one?",
+          "reference": "6 attempts in total, counting the first.",
+          "evidence": [
+            {
+              "document": "plat-rest-api-guide",
+              "quote": "Otherwise we try again after 1, 5, 30, 120 and 480 minutes: 6 attempts in total, counting the first."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    }
+  ]
+}

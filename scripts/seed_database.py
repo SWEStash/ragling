@@ -7,6 +7,7 @@ collection.
 Usage:
     uv run python scripts/seed_database.py eval            # sample corpus
     uv run python scripts/seed_database.py e2e --clean     # remove it first
+    uv run python scripts/seed_database.py benchmark        # larger, harder corpus
     uv run python scripts/seed_database.py own --files ~/my-documents
 
 The last form evaluates the assistant on your own content. Nothing in that
@@ -30,10 +31,12 @@ sys.path.insert(0, str(REPO_ROOT))
 from scripts.usage import record_usage  # noqa: E402
 
 SAMPLES = REPO_ROOT / "tests" / "samples" / "generated"
+BENCHMARK = REPO_ROOT / "tests" / "benchmark"
 MANIFESTS = REPO_ROOT / "tests" / "fixtures"
 TARGETS = {
     "eval": ("rag_eval", "eval_db_manifest.json"),
     "e2e": ("rag_e2e", "e2e_db_manifest.json"),
+    "benchmark": ("rag_benchmark", "benchmark_db_manifest.json"),
     "own": ("rag_own_eval", "own_db_manifest.json"),
 }
 
@@ -43,8 +46,17 @@ def _sample_files(size: str) -> list[Path]:
     return sorted(SAMPLES.glob(f"*_{size}.*"))
 
 
+def _benchmark_descriptions() -> dict[str, dict]:
+    files = (BENCHMARK / "questions").glob("*.json")
+    batches = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    return {doc["id"]: doc for batch in batches for doc in batch.get("documents", [])}
+
+
 def _describe(path: Path) -> tuple[str, dict]:
-    """Title and metadata: from the content module for samples, else the name."""
+    """Title and metadata: those written for our own corpora, else the file name."""
+    if path.parent == BENCHMARK / "documents":
+        doc = _benchmark_descriptions()[path.stem]
+        return doc["title"], {k: doc[k] for k in ("authors", "tags", "published_at")}
     if path.parent != SAMPLES:
         return path.stem, {}
     module = importlib.import_module(
@@ -181,6 +193,8 @@ if __name__ == "__main__":
             for p in args.files.expanduser().rglob("*")
             if p.is_file() and p.suffix.lower() in UPLOAD_EXTENSIONS
         )
+    elif args.target == "benchmark":
+        paths = sorted((BENCHMARK / "documents").glob("*.md"))
     else:
         paths = _sample_files(args.size)
     if not paths:

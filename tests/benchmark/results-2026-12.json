@@ -1,0 +1,343 @@
+{
+ "note": "Wrong according to the automatic grader. docs/decisions.md explains the setups and where reading the answers by hand disagreed.",
+ "answer_step_12x512_full_headers": {
+  "setup": "12 chunks of 512 tokens, full headers",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "exp-001",
+   "exp-024",
+   "model-024",
+   "ops-016",
+   "ops-023",
+   "plat-001",
+   "plat-002",
+   "plat-003",
+   "plat-u02"
+  ],
+  "input_tokens": 7624,
+  "output_tokens": 502
+ },
+ "answer_step_12x512_one_line": {
+  "setup": "12 chunks of 512 tokens, one line per source",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-023",
+   "data-u02",
+   "exp-001",
+   "exp-024",
+   "model-001",
+   "model-006",
+   "model-024",
+   "ops-023",
+   "plat-001",
+   "plat-002",
+   "plat-003",
+   "plat-u02"
+  ],
+  "input_tokens": 6075,
+  "output_tokens": 510
+ },
+ "answer_step_20x256_one_line": {
+  "setup": "20 chunks of 256 tokens, one line per source",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "es-009",
+   "exp-001",
+   "exp-006",
+   "exp-024",
+   "model-014",
+   "model-024",
+   "plat-003"
+  ],
+  "input_tokens": 5092,
+  "output_tokens": 500
+ },
+ "answer_step_12x256_one_line": {
+  "setup": "12 chunks of 256 tokens, one line per source",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "data-u02",
+   "es-002",
+   "es-009",
+   "exp-001",
+   "exp-002",
+   "exp-003",
+   "exp-024",
+   "exp-u02",
+   "model-014",
+   "ops-021",
+   "plat-003",
+   "plat-u02"
+  ],
+  "input_tokens": 3450,
+  "output_tokens": 487
+ },
+ "assistant_before_1": {
+  "setup": "before, questions, run 1",
+  "answered": 170,
+  "wrong": [
+   "data-009",
+   "data-u02",
+   "es-009",
+   "exp-001",
+   "exp-u02",
+   "model-004",
+   "ops-002",
+   "plat-001",
+   "plat-002",
+   "plat-003"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 7595,
+    "cached": 357,
+    "output": 499
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 90,
+    "output": 825
+   }
+  },
+  "sources_per_answer": 7.0,
+  "evidence_sources_listed": "165/175",
+  "unexpected_route": []
+ },
+ "assistant_before_2": {
+  "setup": "before, questions, run 2",
+  "answered": 170,
+  "wrong": [
+   "data-001",
+   "data-023",
+   "data-u02",
+   "es-009",
+   "exp-001",
+   "model-014",
+   "model-022",
+   "model-024",
+   "plat-001",
+   "plat-002",
+   "plat-003",
+   "plat-019"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 7499,
+    "cached": 908,
+    "output": 501
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 301,
+    "output": 820
+   },
+   "respond_casual": {
+    "input": 7,
+    "cached": 0,
+    "output": 15
+   }
+  },
+  "sources_per_answer": 6.9,
+  "evidence_sources_listed": "167/175",
+  "unexpected_route": [
+   "es-009",
+   "model-014"
+  ]
+ },
+ "assistant_after_1": {
+  "setup": "after, questions, run 1",
+  "answered": 170,
+  "wrong": [
+   "data-001",
+   "data-005",
+   "data-023",
+   "data-u02",
+   "es-009",
+   "exp-001",
+   "model-003",
+   "model-014",
+   "model-u08",
+   "ops-021",
+   "plat-001",
+   "plat-003",
+   "plat-004",
+   "plat-u02"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5131,
+    "cached": 380,
+    "output": 601
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 259,
+    "output": 825
+   },
+   "respond_casual": {
+    "input": 7,
+    "cached": 0,
+    "output": 16
+   }
+  },
+  "sources_per_answer": 1.5,
+  "evidence_sources_listed": "163/175",
+  "unexpected_route": [
+   "es-006",
+   "es-009"
+  ]
+ },
+ "assistant_after_2": {
+  "setup": "after, questions, run 2",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-023",
+   "es-007",
+   "es-009",
+   "exp-001",
+   "exp-u02",
+   "model-014",
+   "model-u08",
+   "ops-013",
+   "ops-021",
+   "plat-001",
+   "plat-003",
+   "plat-u02"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5146,
+    "cached": 830,
+    "output": 622
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 277,
+    "output": 811
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 10
+   }
+  },
+  "sources_per_answer": 1.5,
+  "evidence_sources_listed": "166/175",
+  "unexpected_route": [
+   "es-009"
+  ]
+ },
+ "assistant_before_conversations": {
+  "setup": "before, conversations",
+  "answered": 74,
+  "wrong": [
+   "plat-c1.5"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 10610,
+    "cached": 323,
+    "output": 361
+   },
+   "route_query": {
+    "input": 9110,
+    "cached": 365,
+    "output": 916
+   },
+   "respond_casual": {
+    "input": 56,
+    "cached": 0,
+    "output": 16
+   }
+  },
+  "sources_per_answer": 9.7,
+  "evidence_sources_listed": "66/66",
+  "unexpected_route": [
+   "data-c1.5",
+   "exp-c2.5",
+   "model-c2.3",
+   "model-c2.5",
+   "plat-c2.2"
+  ]
+ },
+ "assistant_after_conversations": {
+  "setup": "after, conversations",
+  "answered": 74,
+  "wrong": [
+   "exp-c1.2",
+   "ops-c3.3",
+   "plat-c2.1"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 7222,
+    "cached": 834,
+    "output": 487
+   },
+   "route_query": {
+    "input": 1177,
+    "cached": 446,
+    "output": 880
+   },
+   "respond_casual": {
+    "input": 63,
+    "cached": 0,
+    "output": 30
+   }
+  },
+  "sources_per_answer": 1.1,
+  "evidence_sources_listed": "65/66",
+  "unexpected_route": [
+   "ops-c1.2",
+   "ops-c3.3",
+   "plat-c3.3"
+  ]
+ },
+ "assistant_after_low_reasoning": {
+  "setup": "after, questions, low reasoning",
+  "answered": 170,
+  "wrong": [
+   "data-001",
+   "data-002",
+   "data-005",
+   "data-023",
+   "data-u02",
+   "es-009",
+   "exp-001",
+   "exp-023",
+   "exp-u02",
+   "model-011",
+   "model-024",
+   "ops-021",
+   "plat-004",
+   "plat-020",
+   "plat-u04"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5172,
+    "cached": 43,
+    "output": 232
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 96,
+    "output": 233
+   }
+  },
+  "sources_per_answer": 1.5,
+  "evidence_sources_listed": "163/175",
+  "unexpected_route": []
+ }
+}

@@ -1,0 +1,975 @@
+{
+  "documents": [
+    {
+      "id": "model-card-heron-s-3-2",
+      "title": "Model card: Heron-S 3.2",
+      "language": "en",
+      "published_at": "2025-08-19",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "heron-s",
+        "classification"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-heron-l-2-4",
+      "title": "Model card: Heron-L 2.4",
+      "language": "en",
+      "published_at": "2025-11-12",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "heron-l",
+        "classification"
+      ],
+      "status": "current",
+      "supersedes": "model-card-heron-l-2-1"
+    },
+    {
+      "id": "model-card-tern-1-1-9",
+      "title": "Model card: Tern-1 1.9",
+      "language": "en",
+      "published_at": "2026-07-01",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "model-card",
+        "tern-1",
+        "forecasting",
+        "retired"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-tern-2-2-3",
+      "title": "Model card: Tern-2 2.3",
+      "language": "en",
+      "published_at": "2026-04-14",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "model-card",
+        "tern-2",
+        "forecasting"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-gannet-5-1",
+      "title": "Model card: Gannet 5.1",
+      "language": "en",
+      "published_at": "2026-06-16",
+      "authors": [
+        "Diego Arriaga"
+      ],
+      "tags": [
+        "model-card",
+        "gannet",
+        "fraud"
+      ],
+      "status": "current",
+      "supersedes": "model-card-gannet-4-6"
+    },
+    {
+      "id": "model-card-plover-7b-1-6",
+      "title": "Model card: Plover-7B 1.6",
+      "language": "en",
+      "published_at": "2025-12-09",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "plover-7b",
+        "question-answering"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-plover-13b-1-3",
+      "title": "Model card: Plover-13B 1.3",
+      "language": "en",
+      "published_at": "2026-05-19",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "plover-13b",
+        "question-answering",
+        "preview"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-sandpiper-2-1",
+      "title": "Model card: Sandpiper 2.1",
+      "language": "en",
+      "published_at": "2026-02-17",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "sandpiper",
+        "embeddings"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-heron-l-2-1",
+      "title": "Model card: Heron-L 2.1",
+      "language": "en",
+      "published_at": "2024-05-21",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "model-card",
+        "heron-l",
+        "classification",
+        "archive"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "model-card-gannet-4-6",
+      "title": "Model card: Gannet 4.6",
+      "language": "en",
+      "published_at": "2025-03-18",
+      "authors": [
+        "Diego Arriaga"
+      ],
+      "tags": [
+        "model-card",
+        "gannet",
+        "fraud",
+        "archive"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "model-recipe-heron-family",
+      "title": "Training recipe: Heron family",
+      "language": "en",
+      "published_at": "2025-11-14",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "training-recipe",
+        "heron-s",
+        "heron-l"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-recipe-tern-2",
+      "title": "Training recipe: Tern-2",
+      "language": "en",
+      "published_at": "2026-04-16",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "training-recipe",
+        "tern-2"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-recipe-gannet",
+      "title": "Training recipe: Gannet",
+      "language": "en",
+      "published_at": "2026-06-18",
+      "authors": [
+        "Diego Arriaga"
+      ],
+      "tags": [
+        "training-recipe",
+        "gannet"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-recipe-plover-lora",
+      "title": "Training recipe: Plover LoRA fine-tuning",
+      "language": "en",
+      "published_at": "2026-05-21",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "training-recipe",
+        "plover-7b",
+        "plover-13b",
+        "lora"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-recipe-sandpiper",
+      "title": "Training recipe: Sandpiper contrastive training",
+      "language": "en",
+      "published_at": "2026-02-19",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "training-recipe",
+        "sandpiper",
+        "contrastive"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "model-note-heron-distillation",
+      "title": "How Heron-S is distilled from Heron-L",
+      "language": "en",
+      "published_at": "2025-08-21",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "distillation",
+        "heron-s",
+        "heron-l"
+      ],
+      "status": "current",
+      "supersedes": null
+    }
+  ],
+  "pairs": [
+    {
+      "id": "model-001",
+      "question": "how much worse does Sandpiper 2.1 get at search if I forget to mark which side a text belongs to?",
+      "reference": "Recall@10 drops by 6.2 points, with no error raised.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-card-sandpiper-2-1",
+          "quote": "Nothing fails, but Recall@10 on our test set drops by 6.2 points."
+        }
+      ],
+      "distractors": [
+        "model-recipe-sandpiper"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-002",
+      "question": "Would Tern-1 1.9 have given us any number at all for a product that went on sale four months ago?",
+      "reference": "No. It refuses series with less than 26 weeks of history.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-card-tern-1-1-9",
+          "quote": "Series with less than 26 weeks of history are rejected with a reason code. They do not get a rough guess."
+        }
+      ],
+      "distractors": [
+        "model-card-tern-2-2-3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-003",
+      "question": "lots of legit people pay from the same warehouse computer and Gannet 5.1 thinks they're colluding. what can the client do",
+      "reference": "Register the computer as a shared device, which removes it from the graph links.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-card-gannet-5-1",
+          "quote": "Customers can register a shared device, which removes it from the links."
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-4-6",
+        "model-recipe-gannet"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-004",
+      "question": "Why don't we let the big Heron see the whole message when it produces targets for the small one?",
+      "reference": "The small model had to reproduce certainty about words it could not see, and became overconfident on long tickets.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-note-heron-distillation",
+          "quote": "The student was then asked to reproduce certainty about words it could not see, and it became overconfident on long tickets."
+        }
+      ],
+      "distractors": [
+        "model-recipe-heron-family",
+        "model-card-heron-l-2-4"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-005",
+      "question": "For Tern-2 2.3, did we ship a blend of the models from the different random starts? and how much would that have helped",
+      "reference": "No. A blend gained only 0.3 points of weekly WAPE and would have made serving five times the work.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-recipe-tern-2",
+          "quote": "We do not average the five networks. An ensemble gained 0.3 points of weekly WAPE in our check and would have multiplied the serving work by five."
+        }
+      ],
+      "distractors": [
+        "model-recipe-sandpiper",
+        "model-recipe-heron-family",
+        "model-card-tern-2-2-3"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-006",
+      "question": "can I trust the exact wording when Plover-7B 1.6 gives a user a verbatim excerpt",
+      "reference": "No, it may alter small words. Take the text from the source passage.",
+      "kind": "paraphrase",
+      "evidence": [
+        {
+          "document": "model-card-plover-7b-1-6",
+          "quote": "Asked to quote, it may change small words. Copy the quotation from the passage and not from the answer."
+        }
+      ],
+      "distractors": [
+        "model-card-plover-13b-1-3"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-007",
+      "question": "what is min_grounding_score set to for Plover-7B 1.6",
+      "reference": "0.62",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "model-card-plover-7b-1-6",
+          "quote": "| 0.62 or higher | The answer with its citations |"
+        },
+        {
+          "document": "model-card-plover-7b-1-6",
+          "quote": "The upper value is stored as `min_grounding_score`."
+        }
+      ],
+      "distractors": [
+        "model-card-plover-13b-1-3",
+        "model-recipe-plover-lora"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-008",
+      "question": "Gannet 5.1 response has graph_coverage: none, what does that mean?",
+      "reference": "The payment had no account id, so it was scored with empty graph features.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "model-card-gannet-5-1",
+          "quote": "A payment without an account id is still scored, but the graph features are empty and the response contains `graph_coverage: none`."
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-4-6",
+        "model-recipe-gannet"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-009",
+      "question": "getting price_imputed true back from tern-2, why",
+      "reference": "The price was missing and was filled with the last known one.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "model-card-tern-2-2-3",
+          "quote": "A missing price is filled with the last known one, and the response carries `price_imputed: true`."
+        }
+      ],
+      "distractors": [
+        "model-card-tern-1-1-9",
+        "model-recipe-tern-2"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-010",
+      "question": "What does acct_deg_2h_fraud stand for in the reasons list?",
+      "reference": "The share of fraud within two hops of the account.",
+      "kind": "identifier",
+      "evidence": [
+        {
+          "document": "model-card-gannet-4-6",
+          "quote": "Names are technical, for example `acct_deg_2h_fraud` for the share of fraud within two hops of the account."
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-5-1",
+        "model-recipe-gannet"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-011",
+      "question": "At what score did Gannet 4.6 decline a payment by default, and what precision did that give?",
+      "reference": "900 or more, with a precision of 0.780.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "model-card-gannet-4-6",
+          "quote": "| 900 (decline) | 2,760 | 2,153 | 0.780 | 0.520 |"
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-5-1"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-012",
+      "question": "what top probability does Heron-L need today to route a ticket on its own, for a label with no override",
+      "reference": "0.72 or more",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "model-card-heron-l-2-4",
+          "quote": "| 0.72 or more | Route automatically |\n| 0.38 to 0.72 | Show the agent the top three labels |"
+        }
+      ],
+      "distractors": [
+        "model-card-heron-l-2-1",
+        "model-card-heron-s-3-2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-013",
+      "question": "back in June 2024, which part of a ticket over 512 tokens did Heron-L actually read?",
+      "reference": "Only the first 512 tokens; the end was cut.",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "model-card-heron-l-2-1",
+          "quote": "The limit is 512 tokens, and longer tickets are cut at the end: only the first 512 tokens are read."
+        }
+      ],
+      "distractors": [
+        "model-card-heron-l-2-4",
+        "model-card-heron-s-3-2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-014",
+      "question": "How old can a link between accounts be before Gannet ignores it? asking about the one running now",
+      "reference": "180 days",
+      "kind": "version",
+      "evidence": [
+        {
+          "document": "model-card-gannet-5-1",
+          "quote": "Links older than 180 days are dropped from the graph."
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-4-6"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-015",
+      "question": "peak LR and warmup for heron-s 3.2 pls",
+      "reference": "Peak learning rate 4e-5 with a warm-up of 3% of steps.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "model-recipe-heron-family",
+          "quote": "| Peak learning rate | 4e-5 | 1.5e-5 |\n| Warm-up | 3% of steps | 6% of steps |"
+        }
+      ],
+      "distractors": [
+        "model-recipe-sandpiper",
+        "model-recipe-tern-2",
+        "model-recipe-plover-lora",
+        "model-note-heron-distillation"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-016",
+      "question": "What fraction of each fine-tuning batch is refusal examples for Plover-13B 1.3?",
+      "reference": "22%",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "model-recipe-plover-lora",
+          "quote": "Each batch therefore contains a fixed share of questions whose passages lack the answer: 18% for Plover-7B and 22% for Plover-13B."
+        }
+      ],
+      "distractors": [
+        "model-card-plover-13b-1-3",
+        "model-card-plover-7b-1-6"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-017",
+      "question": "weekly WAPE on slow movers, Tern-2 2.3",
+      "reference": "31.0%",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "model-card-tern-2-2-3",
+          "quote": "| Medium movers | 25% | 17.6% | 28.2% |\n| Slow movers | 10% | 31.0% | 43.5% |"
+        }
+      ],
+      "distractors": [
+        "model-card-tern-1-1-9",
+        "model-recipe-tern-2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-018",
+      "question": "Which metric decides when Sandpiper 2.1 training stops, and after how many evals without progress?",
+      "reference": "nDCG@10 on validation, after 2 evaluations without an improvement of at least 0.001.",
+      "kind": "sibling",
+      "evidence": [
+        {
+          "document": "model-recipe-sandpiper",
+          "quote": "The measure is nDCG@10. Training stops after 2 evaluations without an improvement of at least 0.001."
+        }
+      ],
+      "distractors": [
+        "model-recipe-heron-family",
+        "model-recipe-tern-2",
+        "model-recipe-gannet",
+        "model-recipe-plover-lora"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-019",
+      "question": "Ticket comes back with top probability 0.75 on a label that has no special minimum. Does it get auto-routed by Heron-S 3.2? By Heron-L 2.4?",
+      "reference": "Not by Heron-S (needs 0.78), yes by Heron-L (needs 0.72).",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "model-card-heron-s-3-2",
+          "quote": "| 0.78 or more | Route automatically |\n| 0.45 to 0.78 | Show the agent the top three labels |"
+        },
+        {
+          "document": "model-card-heron-l-2-4",
+          "quote": "| 0.72 or more | Route automatically |\n| 0.38 to 0.72 | Show the agent the top three labels |"
+        }
+      ],
+      "distractors": [
+        "model-card-heron-l-2-1"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-020",
+      "question": "how much did recall for merchants in their first 30 days go up from Gannet 4.6 to 5.1",
+      "reference": "From 0.604 to 0.712, a gain of 0.108.",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "model-card-gannet-4-6",
+          "quote": "For merchants in their first 30 days, recall is 0.604 and precision is 0.198."
+        },
+        {
+          "document": "model-card-gannet-5-1",
+          "quote": "merchants in their first 30 days, with a recall of 0.712 and a precision of 0.241"
+        }
+      ],
+      "distractors": [
+        "model-recipe-gannet"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-021",
+      "question": "How many tokens of a ticket did the teacher get when scoring for Heron-S 3.2, compared with what Heron-L 2.4 accepts as input?",
+      "reference": "256 at most, the student's shortened text, against 512 for Heron-L 2.4.",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "model-note-heron-distillation",
+          "quote": "The student reads at most 256 tokens. The teacher could read more, but during scoring it is given exactly the shortened text that the student will see."
+        },
+        {
+          "document": "model-card-heron-l-2-4",
+          "quote": "Subject and body, plain text, up to 512 tokens."
+        }
+      ],
+      "distractors": [
+        "model-card-heron-l-2-1",
+        "model-recipe-heron-family"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-022",
+      "question": "On questions answered from a table, how far ahead of Plover-7B 1.6 is Plover-13B 1.3, and was that enough to clear the bar for leaving preview?",
+      "reference": "0.803 against 0.722, so 0.081 ahead. Not enough: the bar is 0.82.",
+      "kind": "multi_hop",
+      "evidence": [
+        {
+          "document": "model-card-plover-7b-1-6",
+          "quote": "| Answer needs several passages | 620 | 0.790 |\n| Answer inside a table | 340 | 0.722 |"
+        },
+        {
+          "document": "model-card-plover-13b-1-3",
+          "quote": "| Answer needs several passages | 620 | 0.856 |\n| Answer inside a table | 340 | 0.803 |"
+        },
+        {
+          "document": "model-card-plover-13b-1-3",
+          "quote": "correctness of at least 0.82 on table questions"
+        }
+      ],
+      "distractors": [
+        "model-recipe-plover-lora"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-023",
+      "question": "need test-set accuracy on chat tickets for heron-s 3.2, heron-l 2.4 and the old heron-l 2.1",
+      "reference": "Heron-S 3.2: 0.850. Heron-L 2.4: 0.893. Heron-L 2.1: 0.862.",
+      "kind": "aggregate",
+      "evidence": [
+        {
+          "document": "model-card-heron-s-3-2",
+          "quote": "| Web form | 19,000 | 0.905 | 0.866 |\n| Chat | 9,000 | 0.850 | 0.797 |"
+        },
+        {
+          "document": "model-card-heron-l-2-4",
+          "quote": "| Web form | 19,000 | 0.933 | 0.907 |\n| Chat | 9,000 | 0.893 | 0.858 |"
+        },
+        {
+          "document": "model-card-heron-l-2-1",
+          "quote": "| Web form | 14,000 | 0.909 | 0.873 |\n| Chat | 6,000 | 0.862 | 0.809 |"
+        }
+      ],
+      "distractors": [
+        "model-recipe-heron-family",
+        "model-note-heron-distillation"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-024",
+      "question": "Budgeting a retrain of Tern-2 2.3, Sandpiper 2.1 and Plover-7B 1.6 as they were done. Total GPU hours? Leave out Sandpiper's cross-encoder filtering",
+      "reference": "1,460 GPU hours: 296 for Tern-2, 624 for Sandpiper and 540 for Plover-7B.",
+      "kind": "aggregate",
+      "evidence": [
+        {
+          "document": "model-recipe-tern-2",
+          "quote": "The total for a release is 296 GPU hours."
+        },
+        {
+          "document": "model-recipe-sandpiper",
+          "quote": "16 GPUs on Granite, 13 hours per seed, 624 GPU hours for the three seeds."
+        },
+        {
+          "document": "model-recipe-plover-lora",
+          "quote": "| Plover-7B 1.6 | 448 | 92 | 540 |\n| Plover-13B 1.3 | 1,120 | 190 | 1,310 |"
+        }
+      ],
+      "distractors": [
+        "model-recipe-heron-family",
+        "model-recipe-gannet"
+      ],
+      "split": "tune"
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "model-u01",
+      "question": "what accuracy does Heron-S 3.2 get on French tickets?",
+      "missing": "French is supported, but only Spanish has its own row in the results.",
+      "kind": "near_miss",
+      "near": [
+        "model-card-heron-s-3-2",
+        "model-card-heron-l-2-4"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-u02",
+      "question": "ROC AUC of Gannet 5.1 on bank transfers only?",
+      "missing": "ROC AUC is given for all payments; channels only have precision and recall.",
+      "kind": "near_miss",
+      "near": [
+        "model-card-gannet-5-1",
+        "model-card-gannet-4-6"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-u03",
+      "question": "Tern-2 2.3 weekly WAPE for just weeks 9 to 13 of the horizon",
+      "missing": "No breakdown of Tern-2 error by distance; only Tern-1 has one.",
+      "kind": "near_miss",
+      "near": [
+        "model-card-tern-2-2-3",
+        "model-card-tern-1-1-9"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-u04",
+      "question": "What learning rate were the trees in Gannet 4.6 trained with?",
+      "missing": "The recipe covers 5.1 only, and the 4.6 card gives no training settings except the number of trees.",
+      "kind": "near_miss",
+      "near": [
+        "model-recipe-gannet",
+        "model-card-gannet-4-6"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-u05",
+      "question": "how well calibrated was the P10 from Tern-1 1.9, i.e. what share of actuals fell below it",
+      "missing": "Tern-1 never returned a P10, only P50 and P90.",
+      "kind": "false_premise",
+      "near": [
+        "model-card-tern-1-1-9",
+        "model-card-tern-2-2-3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-u06",
+      "question": "Which cutoff should I use on the urgency score Heron-L 2.4 returns?",
+      "missing": "Heron-L returns no urgency score; urgency is out of scope.",
+      "kind": "false_premise",
+      "near": [
+        "model-card-heron-l-2-4",
+        "model-card-heron-s-3-2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "model-u07",
+      "question": "which Heron-L layers were copied over to initialize the Heron-S 3.2 student?",
+      "missing": "No layers were copied: the sizes differ, and the student starts from Heron-S 3.1.",
+      "kind": "false_premise",
+      "near": [
+        "model-note-heron-distillation",
+        "model-recipe-heron-family"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "model-u08",
+      "question": "What's the early stopping patience in the DPO stage for Plover-7B 1.6?",
+      "missing": "The preference stage has no early stopping; it always runs one epoch.",
+      "kind": "false_premise",
+      "near": [
+        "model-recipe-plover-lora",
+        "model-card-plover-7b-1-6"
+      ],
+      "split": "held_out"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "model-c1",
+      "goal": "Understand Gannet cut-offs now and in the past, then one training detail.",
+      "turns": [
+        {
+          "question": "From what score does Gannet 5.1 send a payment to manual review by default?",
+          "reference": "640",
+          "evidence": [
+            {
+              "document": "model-card-gannet-5-1",
+              "quote": "| 870 to 1000 | Decline |\n| 640 to 869 | Manual review |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and for really large ones?",
+          "reference": "Payments of $5,000 or more go to review from a score of 500.",
+          "evidence": [
+            {
+              "document": "model-card-gannet-5-1",
+              "quote": "Payments of $5,000 or more go to review from a score of 500."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what was that rule in 4.6?",
+          "reference": "Payments of $7,500 or more were reviewed from a score of 600.",
+          "evidence": [
+            {
+              "document": "model-card-gannet-4-6",
+              "quote": "Payments of $7,500 or more are sent to review from a score of 600."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "ok, switching to training. how many rounds without improvement before the 5.1 trees stop",
+          "reference": "60 rounds, measured by PR AUC on period C.",
+          "evidence": [
+            {
+              "document": "model-recipe-gannet",
+              "quote": "The measure is PR AUC on period C. Training stops after 60 rounds without improvement."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Going back to that first cutoff, what precision and recall do we get there?",
+          "reference": "Precision 0.350 and recall 0.850.",
+          "evidence": [
+            {
+              "document": "model-card-gannet-5-1",
+              "quote": "| 640 (review or decline) | 12,240 | 4,284 | 0.350 | 0.850 |"
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    },
+    {
+      "id": "model-c2",
+      "goal": "Learn how Heron-S was distilled, then check a Plover setting.",
+      "turns": [
+        {
+          "question": "which model was the teacher for Heron-S 3.2?",
+          "reference": "Heron-L 2.3, using the average of the logits of its three training seeds.",
+          "evidence": [
+            {
+              "document": "model-note-heron-distillation",
+              "quote": "The teacher is Heron-L 2.3, the version in service during the summer of 2025. We use the average of the logits from its three training seeds and not only the released one."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "how often do the two agree in the end?",
+          "reference": "They give the same top label for 0.944 of tickets; the limit is 0.93.",
+          "evidence": [
+            {
+              "document": "model-note-heron-distillation",
+              "quote": "| Same top label as the teacher | at least 0.93 | 0.944 |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "And how much weight do the human labels get in its loss?",
+          "reference": "0.2",
+          "evidence": [
+            {
+              "document": "model-note-heron-distillation",
+              "quote": "| Hard labels: cross-entropy | 0.2 | labeled tickets |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "different topic: LoRA rank and alpha for Plover-7B 1.6",
+          "reference": "Rank 32 and alpha 64.",
+          "evidence": [
+            {
+              "document": "model-recipe-plover-lora",
+              "quote": "| `lora_r` | 32 | 48 |\n| `lora_alpha` | 64 | 96 |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "thx. remind me, which version did you say the teacher was?",
+          "reference": "Heron-L 2.3.",
+          "evidence": [],
+          "route": "sufficient"
+        }
+      ]
+    },
+    {
+      "id": "model-c3",
+      "goal": "Set similarity limits for Sandpiper, then check a Tern-2 limit.",
+      "turns": [
+        {
+          "question": "What cosine limit should I use in Sandpiper 2.1 to flag near-duplicates?",
+          "reference": "0.91",
+          "evidence": [
+            {
+              "document": "model-card-sandpiper-2-1",
+              "quote": "| Near-duplicates | 0.91 | The two texts are shown as duplicates |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "does that hold for contracts too?",
+          "reference": "No, it is too low: contracts with different parties and the same clauses easily reach 0.93.",
+          "evidence": [
+            {
+              "document": "model-card-sandpiper-2-1",
+              "quote": "In contracts it is too low: two contracts with different parties and the same clauses easily reach 0.93."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what about matching a new question to ones we already answered",
+          "reference": "0.74",
+          "evidence": [
+            {
+              "document": "model-card-sandpiper-2-1",
+              "quote": "| Matching answered questions | 0.74 | The stored answer can be suggested |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Now Tern-2 2.3, how far ahead does it go for weekly and for daily?",
+          "reference": "13 weeks for weekly forecasts and 28 days for daily ones.",
+          "evidence": [
+            {
+              "document": "model-card-tern-2-2-3",
+              "quote": "| Horizon | 28 days | 13 weeks |\n| History used | up to 365 days | up to 104 weeks |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "great, that's all I needed",
+          "reference": "You're welcome.",
+          "evidence": [],
+          "route": "casual"
+        }
+      ]
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 	reindex-all reindex-all-dry-run seed-e2e-db run-e2e seed-eval-db \
 	generate-eval-data generate-multiturn-data check-eval-data run-eval run-eval-csv \
 	run-eval-cached run-eval-langfuse run-eval-adversarial measure-cost upload-eval-langfuse \
+	check-benchmark seed-benchmark run-benchmark-search run-benchmark-answers \
 	seed-own-eval-db generate-own-eval-data run-own-eval
 
 help: ## Show this list
@@ -68,6 +69,18 @@ run-eval-langfuse: ## Same, and send the scores to Langfuse
 
 run-eval-adversarial: ## Only the prompt-injection and refusal cases
 	uv run pytest tests/evaluation/test_adversarial_routing.py -m evaluation -v --no-cov
+
+check-benchmark: ## Check that the benchmark quotes match its documents (free)
+	uv run python scripts/check_benchmark.py
+
+seed-benchmark: ## Index the benchmark documents
+	uv run python scripts/seed_database.py benchmark --clean
+
+run-benchmark-search: ## Is the evidence found, and with how many tokens?
+	uv run python scripts/benchmark_retrieval.py $(ARGS)
+
+run-benchmark-answers: ## Answer and grade the benchmark: ARGS="--out reports/answers.json"
+	uv run python scripts/benchmark_answers.py $(ARGS)
 
 measure-cost: ## Tokens and cost by step: ARGS="--general 0.15 0.60"
 	uv run python scripts/measure_cost.py $(ARGS)

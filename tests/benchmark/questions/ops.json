@@ -1,0 +1,979 @@
+{
+  "documents": [
+    {
+      "id": "ops-ir-2025-02",
+      "title": "Incident review IR-2025-02: Gannet missed fraud at Cartavio Retail",
+      "language": "en",
+      "published_at": "2025-04-07",
+      "authors": [
+        "Nadia Brandt"
+      ],
+      "tags": [
+        "incident",
+        "gannet",
+        "skew"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2025-05",
+      "title": "Incident review IR-2025-05: Heron-L misrouted tickets at Norrland Freight",
+      "language": "en",
+      "published_at": "2025-06-16",
+      "authors": [
+        "Sofia Lindqvist"
+      ],
+      "tags": [
+        "incident",
+        "heron",
+        "leakage"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2025-09",
+      "title": "Incident review IR-2025-09: Tern-2 under-forecast at Maple & Finch Grocers",
+      "language": "en",
+      "published_at": "2025-09-24",
+      "authors": [
+        "Owen Tran"
+      ],
+      "tags": [
+        "incident",
+        "tern-2",
+        "features"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2025-11",
+      "title": "Incident review IR-2025-11: hidden instructions in carrier documents, Vantis Parcel",
+      "language": "en",
+      "published_at": "2025-11-25",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "incident",
+        "plover",
+        "prompt-injection"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2026-01",
+      "title": "Incident review IR-2026-01: Tern-2 over-forecast after the New Year clearance",
+      "language": "en",
+      "published_at": "2026-02-03",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "incident",
+        "tern-2",
+        "promotion"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2026-04",
+      "title": "Incident review IR-2026-04: poor search results at Ebro Parts after an embedding model swap",
+      "language": "en",
+      "published_at": "2026-04-29",
+      "authors": [
+        "Aiko Tanabe"
+      ],
+      "tags": [
+        "incident",
+        "sandpiper",
+        "embeddings"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2026-07",
+      "title": "Incident review IR-2026-07: Gannet held legitimate orders at Alcor Beauty",
+      "language": "en",
+      "published_at": "2026-07-28",
+      "authors": [
+        "Diego Arriaga"
+      ],
+      "tags": [
+        "incident",
+        "gannet",
+        "threshold"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-ir-2026-10",
+      "title": "Incident review IR-2026-10: Plover-13B out of memory in the Dorval Books preview",
+      "language": "en",
+      "published_at": "2026-10-21",
+      "authors": [
+        "Callum Reyes"
+      ],
+      "tags": [
+        "incident",
+        "plover",
+        "gpu"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-model-release-policy-2024",
+      "title": "Model review and release policy, version 1.4",
+      "language": "en",
+      "published_at": "2024-02-05",
+      "authors": [
+        "Priya Raman"
+      ],
+      "tags": [
+        "policy",
+        "release"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "ops-model-release-policy-2026",
+      "title": "Model review and release policy, version 2.0",
+      "language": "en",
+      "published_at": "2026-03-02",
+      "authors": [
+        "Priya Raman"
+      ],
+      "tags": [
+        "policy",
+        "release"
+      ],
+      "status": "current",
+      "supersedes": "ops-model-release-policy-2024"
+    },
+    {
+      "id": "ops-fairness-testing-standard",
+      "title": "Fairness and bias testing standard",
+      "language": "en",
+      "published_at": "2026-04-06",
+      "authors": [
+        "Priya Raman"
+      ],
+      "tags": [
+        "standard",
+        "fairness"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-generative-ai-use-policy",
+      "title": "Generative AI use policy",
+      "language": "en",
+      "published_at": "2026-08-03",
+      "authors": [
+        "Priya Raman",
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "policy",
+        "generative-ai"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-oncall-incident-guide",
+      "title": "On-call and incident response guide for model owners",
+      "language": "en",
+      "published_at": "2026-09-01",
+      "authors": [
+        "Callum Reyes",
+        "Henrik Solberg"
+      ],
+      "tags": [
+        "on-call",
+        "guide"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-model-council-2026-09",
+      "title": "Model council minutes, September 9, 2026",
+      "language": "en",
+      "published_at": "2026-09-09",
+      "authors": [
+        "Rashid Omar"
+      ],
+      "tags": [
+        "minutes",
+        "council"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-model-council-2026-10",
+      "title": "Model council minutes, October 14, 2026",
+      "language": "en",
+      "published_at": "2026-10-14",
+      "authors": [
+        "Rashid Omar"
+      ],
+      "tags": [
+        "minutes",
+        "council"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "ops-model-council-2026-11",
+      "title": "Model council minutes, November 12, 2026",
+      "language": "en",
+      "published_at": "2026-11-12",
+      "authors": [
+        "Rashid Omar"
+      ],
+      "tags": [
+        "minutes",
+        "council"
+      ],
+      "status": "current",
+      "supersedes": null
+    }
+  ],
+  "pairs": [
+    {
+      "id": "ops-001",
+      "kind": "paraphrase",
+      "question": "how much money went out the door because our bot got tricked by invisible text a haulier had put in its PDFs?",
+      "reference": "$9,460, for eleven claims that should not have been paid.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-11",
+          "quote": "Eleven claims were paid in error, $9,460 in total."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-07"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-002",
+      "kind": "paraphrase",
+      "question": "My pager keeps going off for something that never needs me to do anything. At what point can I downgrade it, and do I have to ask someone?",
+      "reference": "When it has fired three times in a week with no action taken, the primary on-call turns it into a ticket; no permission is needed.",
+      "evidence": [
+        {
+          "document": "ops-oncall-incident-guide",
+          "quote": "An alert that fires three times in a week without leading to any action is turned into a ticket by the primary, who does not need permission."
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-003",
+      "kind": "paraphrase",
+      "question": "what's the smallest subgroup size where a bias result actually counts against the model?",
+      "reference": "400 labeled records. Smaller slices are reported but not judged against a limit.",
+      "evidence": [
+        {
+          "document": "ops-fairness-testing-standard",
+          "quote": "A slice with fewer than 400 labeled records is reported but not judged against a limit."
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2026"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-004",
+      "kind": "paraphrase",
+      "question": "Can our boss look up what we typed into the company chatbot",
+      "reference": "No. Managers cannot read the prompts of their staff.",
+      "evidence": [
+        {
+          "document": "ops-generative-ai-use-policy",
+          "quote": "Managers cannot read the prompts of their staff."
+        }
+      ],
+      "distractors": [],
+      "split": "tune"
+    },
+    {
+      "id": "ops-005",
+      "kind": "paraphrase",
+      "question": "The grocery chain's stock numbers went blank last fall and demand came out way too low. Why did the network believe there was nothing to sell, technically?",
+      "reference": "The feature store definition of on_hand_units had a fill value of zero, so missing measurements were written as zero stock and read as empty shelves.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-09",
+          "quote": "The definition of `on_hand_units` in the feature store had a fill value of zero, chosen in 2023 for a different feature group where zero was harmless."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-01"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-006",
+      "kind": "paraphrase",
+      "question": "when the parts distributor's lookup got worse in spring 2026, why didn't anything get flagged when the overnight recompute was cut short?",
+      "reference": "The job was marked \"stopped\", which is a normal state for a job canceled on purpose and alerts nobody.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-04",
+          "quote": "\"Stopped\" is a normal state for a job canceled on purpose, so it alerts nobody."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-09"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-007",
+      "kind": "identifier",
+      "question": "MUR-3691 - what is it supposed to do and at what value does it block?",
+      "reference": "It is a leakage probe: a bag-of-words model trained only on the last 200 characters of tickets. The release stops if its macro F1 exceeds 0.30.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-05",
+          "quote": "Leakage probe: train a bag-of-words model on the last 200 characters alone; stop the release if its macro F1 exceeds 0.30"
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-02"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-008",
+      "kind": "identifier",
+      "question": "what was wrong with acct_txn_count_24h in serving?",
+      "reference": "The serving code counted transactions since midnight in the customer's local time, while training counted the 24 hours before the scored transaction.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-02",
+          "quote": "In the training pipeline, `acct_txn_count_24h` counted an account's transactions in the 24 hours before the scored one. The serving code, rewritten for this release to save a lookup, counted transactions since midnight in the customer's local time."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-07"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-009",
+      "kind": "identifier",
+      "question": "Is FX-2026-03 still valid?",
+      "reference": "No. The council withdrew it with effect from November 30, 2026.",
+      "evidence": [
+        {
+          "document": "ops-model-council-2026-11",
+          "quote": "Exception FX-2026-03 is withdrawn with effect from November 30, 2026."
+        }
+      ],
+      "distractors": [
+        "ops-model-council-2026-09",
+        "ops-fairness-testing-standard"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-010",
+      "kind": "identifier",
+      "question": "who owns MUR-5236 and when was it due",
+      "reference": "Aiko Tanabe, due May 22, 2026.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-04",
+          "quote": "| MUR-5236 | Refuse queries against an index whose vectors carry a different model version from the query encoder | Aiko Tanabe | May 22, 2026 |"
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-07",
+        "ops-ir-2026-10"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-011",
+      "kind": "version",
+      "question": "How long does a new tier 1 model version have to run in shadow before we can release it?",
+      "reference": "15 business days.",
+      "evidence": [
+        {
+          "document": "ops-model-release-policy-2026",
+          "quote": "| 1 | 15 business days | 3 business days |"
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2024"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-012",
+      "kind": "version",
+      "question": "back in October 2025, how long was a Tier 2 approval good for?",
+      "reference": "18 months.",
+      "evidence": [
+        {
+          "document": "ops-model-release-policy-2024",
+          "quote": "An approval is valid for a limited time, counted from the day it is given: - Tier 1: 12 months - Tier 2: 18 months"
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2026"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-013",
+      "kind": "version",
+      "question": "we just pushed an emergency release during a SEV-1. deadline for filing the full paperwork?",
+      "reference": "Within 48 hours, weekends included.",
+      "evidence": [
+        {
+          "document": "ops-model-release-policy-2026",
+          "quote": "The complete request must be filed within 48 hours, weekends included."
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2024",
+        "ops-oncall-incident-guide"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-014",
+      "kind": "version",
+      "question": "Can Ebro Parts start using the Plover-13B preview now?",
+      "reference": "No. Ebro Parts does not join for now; the model council will look at its request again in February 2027.",
+      "evidence": [
+        {
+          "document": "ops-model-council-2026-11",
+          "quote": "Ebro Parts does not join for now; the council will look at its request again in February 2027."
+        }
+      ],
+      "distractors": [
+        "ops-model-council-2026-09",
+        "ops-model-council-2026-10"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-015",
+      "kind": "sibling",
+      "question": "By how much was Tern-2 off for Cartavio in January 2026, and in which direction?",
+      "reference": "It forecast 31% more units than were sold (over-forecast) on the clearance items, January 12 to 18.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-01",
+          "quote": "For the seven days from January 12 to January 18, Tern-2 forecast 31% more units than were sold."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-09"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-016",
+      "kind": "sibling",
+      "question": "what recall did Gannet actually get at Cartavio during the March 2025 problem, and what would the older release have got",
+      "reference": "58.0% (684 of 1,180 frauds), against 75.0% (885) for the previous release on the same traffic.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-02",
+          "quote": "Gannet flagged 684, a recall of 58.0%. The previous release, replayed on the same traffic, flags 885, or 75.0%."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-07"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-017",
+      "kind": "sibling",
+      "question": "fairness limit for the Tern models?",
+      "reference": "A gap in signed forecast bias of at most 4.0 percentage points between groups.",
+      "evidence": [
+        {
+          "document": "ops-fairness-testing-standard",
+          "quote": "| Tern | gap in signed forecast bias, in percentage points | 4.0 |"
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2026"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-018",
+      "kind": "sibling",
+      "question": "For a SEV-2, how soon does the customer need to hear from us the first time?",
+      "reference": "Within 2 hours.",
+      "evidence": [
+        {
+          "document": "ops-oncall-incident-guide",
+          "quote": "| First message to the customer | 45 minutes | 2 hours | 1 business day | none |"
+        }
+      ],
+      "distractors": [
+        "ops-ir-2026-10"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-019",
+      "kind": "multi_hop",
+      "question": "In the Alcor Beauty incident of July 2026, how many minutes passed between the page and its acknowledgment, and how many do the current on-call rules allow for that severity?",
+      "reference": "26 minutes. A SEV-1 must be acknowledged within 10 minutes.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-07",
+          "quote": "| Jul 15, 11:50 | Page acknowledged, 26 minutes later |"
+        },
+        {
+          "document": "ops-ir-2026-07",
+          "quote": "| Jul 15, 12:05 | SEV-1 declared | | Jul 15, 13:10 |"
+        },
+        {
+          "document": "ops-oncall-incident-guide",
+          "quote": "| Acknowledge | 10 minutes | 20 minutes | 4 business hours | 2 business days |"
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-02"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-020",
+      "kind": "multi_hop",
+      "question": "The per-customer alert on held orders that came out of the Alcor Beauty mess: original due date vs the date it was moved to?",
+      "reference": "Originally September 30, 2026; moved to November 20, 2026.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-07",
+          "quote": "| MUR-5874 | Alert per customer when the held share exceeds twice its 14-day average for 30 minutes | Diego Arriaga | Sep 30, 2026 |"
+        },
+        {
+          "document": "ops-model-council-2026-10",
+          "quote": "| MUR-5874 | Held-share alert per customer | September 30, 2026 | Data now available every five minutes; rule being tuned on August traffic | November 20, 2026 |"
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-09"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-021",
+      "kind": "multi_hop",
+      "question": "Heron-L 2.4 hasn't been renewed on my side yet. When does its approval run out, given when it was signed off?",
+      "reference": "December 31, 2026. It was approved on November 4, 2025 under policy version 1.4 (18 months for Tier 2), but approvals given under that version end on that date at the latest.",
+      "evidence": [
+        {
+          "document": "ops-model-council-2026-09",
+          "quote": "| Heron-L 2.4 | November 4, 2025 | 1.4 |"
+        },
+        {
+          "document": "ops-model-release-policy-2026",
+          "quote": "Transitional rule: an approval given under version 1.4 keeps the validity it was given, but ends on December 31, 2026 at the latest."
+        },
+        {
+          "document": "ops-model-release-policy-2024",
+          "quote": "An approval is valid for a limited time, counted from the day it is given: - Tier 1: 12 months - Tier 2: 18 months"
+        }
+      ],
+      "distractors": [
+        "ops-model-council-2026-11"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-022",
+      "kind": "multi_hop",
+      "question": "Cartavio Retail had two incidents with us, one in 2025 and one in 2026. Which model was it each time and what was the root cause?",
+      "reference": "March 2025: Gannet, training-serving skew in a velocity feature. January 2026: Tern-2, forecast bias after a promotion caused by unadjusted demand history.",
+      "evidence": [
+        {
+          "document": "ops-ir-2025-02",
+          "quote": "# Incident review IR-2025-02: Gannet missed fraud at Cartavio Retail"
+        },
+        {
+          "document": "ops-ir-2025-02",
+          "quote": "Training-serving skew in one velocity feature."
+        },
+        {
+          "document": "ops-ir-2026-01",
+          "quote": "| Model | Tern-2 | | Customer | Cartavio Retail |"
+        },
+        {
+          "document": "ops-ir-2026-01",
+          "quote": "Forecast bias after a promotion, caused by unadjusted demand history."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-09",
+        "ops-ir-2026-07"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-023",
+      "kind": "aggregate",
+      "question": "total service credits we gave for the numbered incidents of 2026 (IR-2026-01, 04, 07 and 10)?",
+      "reference": "$77,700: $36,000 (Cartavio Retail), $14,200 (Ebro Parts), $27,500 (Alcor Beauty) and none for Dorval Books.",
+      "evidence": [
+        {
+          "document": "ops-ir-2026-01",
+          "quote": "wrote down $88,000 of seasonal goods. We granted a service credit of $36,000."
+        },
+        {
+          "document": "ops-ir-2026-04",
+          "quote": "We gave a service credit of $14,200. Ebro Parts did not claim lost sales."
+        },
+        {
+          "document": "ops-ir-2026-07",
+          "quote": "we carried the cost through a service credit of $27,500."
+        },
+        {
+          "document": "ops-ir-2026-10",
+          "quote": "A preview carries no availability commitment, so no service credit was due and none was given."
+        }
+      ],
+      "distractors": [
+        "ops-ir-2025-09",
+        "ops-ir-2025-02"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-024",
+      "kind": "aggregate",
+      "question": "Walk me through how the model council changed the year-end release freeze for Tier 1 and 2 between September and November 2026. What are the final dates?",
+      "reference": "September: November 23, 2026 to January 4, 2027. October: start moved to December 14. November: end moved to January 11, 2027. Final: December 14, 2026 to January 11, 2027.",
+      "evidence": [
+        {
+          "document": "ops-model-council-2026-09",
+          "quote": "No releases of Tier 1 and Tier 2 models from November 23, 2026 to January 4, 2027."
+        },
+        {
+          "document": "ops-model-council-2026-10",
+          "quote": "The freeze for Tier 1 and Tier 2 models starts on December 14, 2026 instead of November 23."
+        },
+        {
+          "document": "ops-model-council-2026-11",
+          "quote": "The freeze for Tier 1 and Tier 2 models ends on January 11, 2027 instead of January 4."
+        }
+      ],
+      "distractors": [
+        "ops-model-release-policy-2026"
+      ],
+      "split": "held_out"
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "ops-u01",
+      "kind": "near_miss",
+      "question": "what service credit did Norrland Freight get after the Heron-L misrouting in 2025?",
+      "missing": "The review gives the agents' lost hours but says nothing about a credit or payment to Norrland Freight.",
+      "near": [
+        "ops-ir-2025-05",
+        "ops-ir-2025-09"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-u02",
+      "kind": "false_premise",
+      "question": "In the Dorval Books outage, which bug in the new container image was leaking the GPU memory?",
+      "missing": "The image was suspected first but was innocent; the cause was the raised input limit. No image bug exists.",
+      "near": [
+        "ops-ir-2026-10"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-u03",
+      "kind": "near_miss",
+      "question": "which company won the contract for the external red team on the Plover models",
+      "missing": "The minutes say a company was chosen but never name it.",
+      "near": [
+        "ops-model-council-2026-11",
+        "ops-model-council-2026-10",
+        "ops-model-council-2026-09"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-u04",
+      "kind": "near_miss",
+      "question": "How much extra pay do we get per on-call week?",
+      "missing": "The guide covers shifts, response times and late starts, not compensation.",
+      "near": [
+        "ops-oncall-incident-guide"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-u05",
+      "kind": "false_premise",
+      "question": "What general availability date did the council set for Plover-13B at its November 2026 meeting?",
+      "missing": "The council set no such date; it only let one more customer into the preview.",
+      "near": [
+        "ops-model-council-2026-11"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-u06",
+      "kind": "near_miss",
+      "question": "Name of the inventory vendor whose column rename broke the Maple & Finch forecasts?",
+      "missing": "The review mentions the vendor without naming it.",
+      "near": [
+        "ops-ir-2025-09"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "ops-u07",
+      "kind": "false_premise",
+      "question": "how many Vantis Parcel customer records were leaked through the hidden instructions attack in November 2025",
+      "missing": "No data leak was found; the attack only led to false answers and wrongly paid claims.",
+      "near": [
+        "ops-ir-2025-11"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "ops-u08",
+      "kind": "near_miss",
+      "question": "What's the monthly dollar budget per team for approved external AI tools?",
+      "missing": "The policy says a monthly budget exists and what happens at 80% and 100%, but gives no amount.",
+      "near": [
+        "ops-generative-ai-use-policy"
+      ],
+      "split": "tune"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "ops-c1",
+      "goal": "Understand the July 2026 Gannet incident, check a related rule, then return to the incident",
+      "turns": [
+        {
+          "question": "What caused Gannet to hold so many good orders at Alcor Beauty in July 2026?",
+          "reference": "The customer's review_threshold override was lost when the fraud gateway moved to a new configuration layout, so the default of 640 applied in place of 820.",
+          "evidence": [
+            {
+              "document": "ops-ir-2026-07",
+              "quote": "Active threshold found to be 640 in place of 820"
+            },
+            {
+              "document": "ops-ir-2026-07",
+              "quote": "On startup the service found no override, used its built-in default of 640"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and how many of the extra ones turned out to be legit?",
+          "reference": "3,941 of the 3,984 extra held orders.",
+          "evidence": [
+            {
+              "document": "ops-ir-2026-07",
+              "quote": "Of the 3,984 extra ones, 3,941 were legitimate."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "different thing: if I want to change a cutoff like that on purpose, when does it count as a new version?",
+          "reference": "When it moves the threshold by more than 5% of the score range. Up to that, the owning lead's approval is enough.",
+          "evidence": [
+            {
+              "document": "ops-model-release-policy-2026",
+              "quote": "A change of decision threshold needs the approval of the owning lead when it moves the threshold by 5% of the score range or less, and is treated as a new version when it moves it further."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "ok. back to Alcor, how long did it last in total?",
+          "reference": "19 hours 30 minutes, from July 14, 18:20 to July 15, 13:50.",
+          "evidence": [
+            {
+              "document": "ops-ir-2026-07",
+              "quote": "| Ended | Wednesday, July 15, 2026, 13:50 | | Duration | 19 hours 30 minutes |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "great, thanks a lot",
+          "reference": "A short, friendly closing without a search.",
+          "evidence": [],
+          "route": "casual"
+        }
+      ]
+    },
+    {
+      "id": "ops-c2",
+      "goal": "Find out where the Plover-13B preview stands and why, then ask about Heron-S",
+      "turns": [
+        {
+          "question": "Is Vantis Parcel allowed into the Plover-13B preview?",
+          "reference": "Yes, from December 7, 2026, with at most 40 named users.",
+          "evidence": [
+            {
+              "document": "ops-model-council-2026-11",
+              "quote": "Vantis Parcel may join the Plover-13B preview from December 7, 2026, with at most 40 named users."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "wasn't it supposed to be earlier?",
+          "reference": "Yes. In September the council had approved October 19, 2026; in October it suspended that decision until it had seen a load test with token-based admission.",
+          "evidence": [
+            {
+              "document": "ops-model-council-2026-09",
+              "quote": "Vantis Parcel and Ebro Parts may join the Plover-13B preview from October 19, 2026."
+            },
+            {
+              "document": "ops-model-council-2026-10",
+              "quote": "No new customer joins the Plover-13B preview until the council has seen a load test with token-based admission."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what had gone wrong at Dorval that made them nervous? the technical reason",
+          "reference": "The input limit was raised from 4,096 to 8,192 tokens, and the admission gate counts requests, not tokens, so the attention cache used up the GPU memory.",
+          "evidence": [
+            {
+              "document": "ops-ir-2026-10",
+              "quote": "`max_input_tokens` for the Dorval Books deployment raised from 4,096 to 8,192"
+            },
+            {
+              "document": "ops-ir-2026-10",
+              "quote": "The gate that admits requests counts requests, not tokens."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Now Heron-S: how big was the native/non-native gap in the new candidate they looked at in November?",
+          "reference": "0.058 in macro recall, still above the limit.",
+          "evidence": [
+            {
+              "document": "ops-model-council-2026-11",
+              "quote": "Its gap in macro recall is 0.058. That is better than 0.071 and still above the limit."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "so what happened to the exception then?",
+          "reference": "It was withdrawn with effect from November 30, 2026; since then Heron-S 3.2 tickets with a confidence below 0.70 go to a person.",
+          "evidence": [
+            {
+              "document": "ops-model-council-2026-11",
+              "quote": "Exception FX-2026-03 is withdrawn with effect from November 30, 2026. From that date, tickets that Heron-S 3.2 classifies with a confidence below 0.70 go to a person."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    },
+    {
+      "id": "ops-c3",
+      "goal": "Check rules for using AI tools with customer data, then on-call rules, then return to the tools",
+      "turns": [
+        {
+          "question": "Can I put raw support tickets into one of the approved external AI tools?",
+          "reference": "No, never. Raw support tickets are restricted data.",
+          "evidence": [
+            {
+              "document": "ops-generative-ai-use-policy",
+              "quote": "| Restricted | shoppers' names and addresses, payment records, raw support tickets, credentials | no, except in the review workspace | never |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what if I strip the names out first?",
+          "reference": "They stay restricted until data governance has confirmed the masking method.",
+          "evidence": [
+            {
+              "document": "ops-generative-ai-use-policy",
+              "quote": "A support ticket with names removed stays restricted until data governance has confirmed the masking method."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Unrelated, I'm primary next week. how fast do I have to be at my laptop?",
+          "reference": "Within 15 minutes.",
+          "evidence": [
+            {
+              "document": "ops-oncall-incident-guide",
+              "quote": "The primary must be able to reach a laptop within 15 minutes."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and if I don't pick up, who gets it next and after how long",
+          "reference": "The secondary, automatically after 10 minutes; the lead of the owning team after 20; the VP engineering after 45.",
+          "evidence": [
+            {
+              "document": "ops-oncall-incident-guide",
+              "quote": "After 10 minutes without an answer the secondary is paged automatically."
+            },
+            {
+              "document": "ops-oncall-incident-guide",
+              "quote": "After 20 minutes the lead of the owning team is paged."
+            },
+            {
+              "document": "ops-oncall-incident-guide",
+              "quote": "After 45 minutes the VP engineering is paged."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "going back to the tickets, that review workspace, how long does access to it last?",
+          "reference": "14 days.",
+          "evidence": [
+            {
+              "document": "ops-generative-ai-use-policy",
+              "quote": "Access lasts 14 days and is requested through Beatrice Nolan's team."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    }
+  ]
+}

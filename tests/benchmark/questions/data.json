@@ -1,0 +1,938 @@
+{
+  "documents": [
+    {
+      "id": "data-ticketbank-v4",
+      "title": "TicketBank v4 Datasheet",
+      "language": "en",
+      "published_at": "2025-04-08",
+      "authors": [
+        "Beatrice Nolan",
+        "Marcus Oller"
+      ],
+      "tags": [
+        "datasheet",
+        "ticketbank",
+        "support-tickets"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "data-ticketbank-v5",
+      "title": "TicketBank v5 Datasheet",
+      "language": "en",
+      "published_at": "2026-02-17",
+      "authors": [
+        "Beatrice Nolan",
+        "Marcus Oller"
+      ],
+      "tags": [
+        "datasheet",
+        "ticketbank",
+        "support-tickets"
+      ],
+      "status": "current",
+      "supersedes": "data-ticketbank-v4"
+    },
+    {
+      "id": "data-shelfseries-v7",
+      "title": "ShelfSeries v7 Datasheet",
+      "language": "en",
+      "published_at": "2025-01-21",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "datasheet",
+        "shelfseries",
+        "forecasting"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "data-shelfseries-v8",
+      "title": "ShelfSeries v8 Datasheet",
+      "language": "en",
+      "published_at": "2026-03-10",
+      "authors": [
+        "Lucia Ferrer"
+      ],
+      "tags": [
+        "datasheet",
+        "shelfseries",
+        "forecasting"
+      ],
+      "status": "current",
+      "supersedes": "data-shelfseries-v7"
+    },
+    {
+      "id": "data-ledgergraph-v11",
+      "title": "LedgerGraph v11 Datasheet",
+      "language": "en",
+      "published_at": "2026-05-19",
+      "authors": [
+        "Diego Arriaga"
+      ],
+      "tags": [
+        "datasheet",
+        "ledgergraph",
+        "fraud"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "data-docpairs-v2",
+      "title": "DocPairs v2 Datasheet",
+      "language": "en",
+      "published_at": "2024-12-10",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "datasheet",
+        "docpairs",
+        "question-answering"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "data-docpairs-v3",
+      "title": "DocPairs v3 Datasheet",
+      "language": "en",
+      "published_at": "2025-11-18",
+      "authors": [
+        "Marcus Oller"
+      ],
+      "tags": [
+        "datasheet",
+        "docpairs",
+        "question-answering"
+      ],
+      "status": "current",
+      "supersedes": "data-docpairs-v2"
+    },
+    {
+      "id": "data-ticket-labeling-ed3",
+      "title": "Support Ticket Labeling Guidelines, Edition 3",
+      "language": "en",
+      "published_at": "2024-02-05",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "labeling",
+        "support-tickets",
+        "guideline"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "data-ticket-labeling-ed4",
+      "title": "Support Ticket Labeling Guidelines, Edition 4",
+      "language": "en",
+      "published_at": "2026-01-12",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "labeling",
+        "support-tickets",
+        "guideline"
+      ],
+      "status": "current",
+      "supersedes": "data-ticket-labeling-ed3"
+    },
+    {
+      "id": "data-qa-labeling-guideline",
+      "title": "Question and Answer Pair Labeling Guideline",
+      "language": "en",
+      "published_at": "2025-09-08",
+      "authors": [
+        "Marcus Oller",
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "labeling",
+        "question-answering",
+        "guideline"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "data-retention-policy-2024",
+      "title": "Data Retention and Access Policy (2024)",
+      "language": "en",
+      "published_at": "2024-03-01",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "policy",
+        "retention",
+        "access"
+      ],
+      "status": "superseded",
+      "supersedes": null
+    },
+    {
+      "id": "data-retention-policy-2026",
+      "title": "Data Retention and Access Policy (2026)",
+      "language": "en",
+      "published_at": "2026-04-01",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "policy",
+        "retention",
+        "access"
+      ],
+      "status": "current",
+      "supersedes": "data-retention-policy-2024"
+    },
+    {
+      "id": "data-personal-data-standard",
+      "title": "Personal Data in Training Data: Handling Standard",
+      "language": "en",
+      "published_at": "2025-06-02",
+      "authors": [
+        "Beatrice Nolan",
+        "Priya Raman"
+      ],
+      "tags": [
+        "standard",
+        "privacy",
+        "masking"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "data-quality-checks",
+      "title": "Data Quality Checks Catalog",
+      "language": "en",
+      "published_at": "2026-04-20",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "data-quality",
+        "release",
+        "checks"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "data-synthetic-data-standard",
+      "title": "Synthetic Data Standard",
+      "language": "en",
+      "published_at": "2025-08-04",
+      "authors": [
+        "Priya Raman",
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "standard",
+        "synthetic-data",
+        "provenance"
+      ],
+      "status": "current",
+      "supersedes": null
+    },
+    {
+      "id": "data-drift-monitoring",
+      "title": "Data Drift Monitoring Guide",
+      "language": "en",
+      "published_at": "2026-06-22",
+      "authors": [
+        "Beatrice Nolan"
+      ],
+      "tags": [
+        "drift",
+        "monitoring",
+        "guide"
+      ],
+      "status": "current",
+      "supersedes": null
+    }
+  ],
+  "pairs": [
+    {
+      "id": "data-001",
+      "kind": "paraphrase",
+      "question": "A client gave us a heads-up that they're redesigning their intake page. How long will monitoring stay quiet for them?",
+      "reference": "Up to 21 days, once the steward has entered it in the change calendar.",
+      "evidence": [
+        {
+          "document": "data-drift-monitoring",
+          "quote": "the steward enters it in the change calendar, and alerts for that customer are muted for up to 21 days."
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "data-002",
+      "kind": "paraphrase",
+      "question": "9% of what I spot-checked from an LLM-written lot was garbage. ok to just delete those and keep the rest?",
+      "reference": "No. Above 8% unacceptable in the sample, the complete batch is thrown away; removing only the bad ones found is not allowed.",
+      "evidence": [
+        {
+          "document": "data-synthetic-data-standard",
+          "quote": "If more than 8% of the sample is unacceptable, the complete batch is thrown away. It must not be cleaned by removing the bad ones that were found, since the unread part has just as many."
+        }
+      ],
+      "distractors": [
+        "data-qa-labeling-guideline"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-003",
+      "kind": "paraphrase",
+      "question": "someone typed their full Visa digits into a support message, do we redact it and keep the row for training?",
+      "reference": "No, the whole record is dropped.",
+      "evidence": [
+        {
+          "document": "data-personal-data-standard",
+          "quote": "| Payment card number | whole record dropped | none |"
+        }
+      ],
+      "distractors": [
+        "data-ledgergraph-v11"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-004",
+      "kind": "paraphrase",
+      "question": "What happens to a support message when the two referees can't settle on a category for it?",
+      "reference": "It is discarded and does not go into any dataset.",
+      "evidence": [
+        {
+          "document": "data-ticket-labeling-ed4",
+          "quote": "When the two adjudicators do not agree with each other, the ticket is discarded and does not go into any dataset."
+        }
+      ],
+      "distractors": [
+        "data-ticket-labeling-ed3",
+        "data-qa-labeling-guideline"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-005",
+      "kind": "paraphrase",
+      "question": "why do we hide the source text from the folks authoring queries for the document QA set",
+      "reference": "Because people who read the passage first borrow its words.",
+      "evidence": [
+        {
+          "document": "data-qa-labeling-guideline",
+          "quote": "This order matters: people who read the passage first borrow its words."
+        }
+      ],
+      "distractors": [
+        "data-docpairs-v2",
+        "data-docpairs-v3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-006",
+      "kind": "paraphrase",
+      "question": "Can I fill the blanks with 0 before training a demand model on the 2026 retail sales data?",
+      "reference": "No. A null means there was no store file for that day (is_observed = false), so those rows must be masked, not read as zeros.",
+      "evidence": [
+        {
+          "document": "data-shelfseries-v8",
+          "quote": "a day without a store file has null units and `is_observed = false`. Models and metrics must mask these rows; reading the nulls as zeros is the most frequent mistake we see with this dataset."
+        }
+      ],
+      "distractors": [
+        "data-shelfseries-v7"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-007",
+      "kind": "identifier",
+      "question": "DQ-124 failed on my build. what's the limit and whose check is it?",
+      "reference": "At most 0.05% of LedgerGraph edges may point to a node that does not exist; the fraud team owns the check.",
+      "evidence": [
+        {
+          "document": "data-quality-checks",
+          "quote": "| DQ-124 | LedgerGraph | Edges pointing to a node that does not exist | at most 0.05% | Block | fraud team |"
+        }
+      ],
+      "distractors": [
+        "data-ledgergraph-v11"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-008",
+      "kind": "identifier",
+      "question": "both NA-1 and NA-3 fit this question, which code do I put?",
+      "reference": "NA-3; it always wins over NA-1.",
+      "evidence": [
+        {
+          "document": "data-qa-labeling-guideline",
+          "quote": "If two codes fit, use the lower number, except that NA-3 always wins over NA-1."
+        }
+      ],
+      "distractors": [
+        "data-docpairs-v3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-009",
+      "kind": "identifier",
+      "question": "How do I find the rows hit by TB5-03?",
+      "reference": "Filter on truncated = true. They are about 7,300 Maple & Finch Grocers chats cut at 1,000 characters.",
+      "evidence": [
+        {
+          "document": "data-ticketbank-v5",
+          "quote": "**TB5-03.** Around 7,300 Maple & Finch Grocers chats were cut at 1,000 characters by the customer's export tool. They can be recognized by `truncated = true`."
+        }
+      ],
+      "distractors": [
+        "data-ticketbank-v4"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-010",
+      "kind": "identifier",
+      "question": "What is LG11-01 and which week should I expect it to show up in features?",
+      "reference": "Ebro Parts migrated its payment processor on August 12, 2025, so existing cards got different hashes and look new; expect a jump in \"first use of card\" that week.",
+      "evidence": [
+        {
+          "document": "data-ledgergraph-v11",
+          "quote": "**LG11-01.** Ebro Parts migrated its payment processor on August 12, 2025. Cards seen before and after the migration have different hashes and look like new cards. Expect a jump in \"first use of card\" that week."
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "data-011",
+      "kind": "version",
+      "question": "max length of an access grant for a masked training dataset right now?",
+      "reference": "90 days.",
+      "evidence": [
+        {
+          "document": "data-retention-policy-2026",
+          "quote": "| R2, R4, R5 | dataset steward | 90 days |"
+        }
+      ],
+      "distractors": [
+        "data-retention-policy-2024"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-012",
+      "kind": "version",
+      "question": "A customer left us in October 2024. Under the rules at that time, how many days did we have to wipe their raw text?",
+      "reference": "90 days from the contract end.",
+      "evidence": [
+        {
+          "document": "data-retention-policy-2024",
+          "quote": "When a customer leaves, all of that customer's R1 and R3 data is deleted within 90 days of the contract end."
+        }
+      ],
+      "distractors": [
+        "data-retention-policy-2026"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-013",
+      "kind": "version",
+      "question": "what overall kappa were ticket annotators supposed to hit back in mid 2024?",
+      "reference": "0.75 or better (Cohen's kappa, measured weekly).",
+      "evidence": [
+        {
+          "document": "data-ticket-labeling-ed3",
+          "quote": "Agreement is measured weekly with Cohen's kappa over all labels. - The target is 0.75 or better."
+        }
+      ],
+      "distractors": [
+        "data-ticket-labeling-ed4",
+        "data-qa-labeling-guideline"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-014",
+      "kind": "version",
+      "question": "Vase showed up smashed and the customer wants a new one sent. Which label should I use these days?",
+      "reference": "return.damaged_item",
+      "evidence": [
+        {
+          "document": "data-ticket-labeling-ed4",
+          "quote": "| Damaged on arrival, customer wants a replacement or to send it back | `return.damaged_item` |"
+        }
+      ],
+      "distractors": [
+        "data-ticket-labeling-ed3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-015",
+      "kind": "sibling",
+      "question": "At what PSI does LedgerGraph go into alert, not just warning?",
+      "reference": "0.15",
+      "evidence": [
+        {
+          "document": "data-drift-monitoring",
+          "quote": "| LedgerGraph | 37 | 0.08 | 0.15 | 0.05 | daily, 6:00 a.m. Denver time |"
+        }
+      ],
+      "distractors": [
+        "data-ledgergraph-v11",
+        "data-quality-checks"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-016",
+      "kind": "sibling",
+      "question": "share of store-product days with zero sales in ShelfSeries v7?",
+      "reference": "58.4%",
+      "evidence": [
+        {
+          "document": "data-shelfseries-v7",
+          "quote": "Zero units were sold on 58.4% of the store-product days."
+        }
+      ],
+      "distractors": [
+        "data-shelfseries-v8"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-017",
+      "kind": "sibling",
+      "question": "How many hard negatives per question does DocPairs v3 have, and where do they come from?",
+      "reference": "Seven: four found with BM25 and three with an embedding model.",
+      "evidence": [
+        {
+          "document": "data-docpairs-v3",
+          "quote": "Each question has seven hard negatives, four found with BM25 and three with an embedding model."
+        }
+      ],
+      "distractors": [
+        "data-docpairs-v2"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-018",
+      "kind": "sibling",
+      "question": "jaccard cutoff used for near dupes in TicketBank v4?",
+      "reference": "0.90 or more (estimated with MinHash over 5-word shingles).",
+      "evidence": [
+        {
+          "document": "data-ticketbank-v4",
+          "quote": "any pair with an estimated Jaccard similarity of 0.90 or more was reduced to its earliest ticket."
+        }
+      ],
+      "distractors": [
+        "data-ticketbank-v5"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-019",
+      "kind": "multi_hop",
+      "question": "TicketBank v4 is frozen now. On what date does its 12-month retention run out, given when its successor came out?",
+      "reference": "February 17, 2027: 12 months after the release of v5 on February 17, 2026.",
+      "evidence": [
+        {
+          "document": "data-retention-policy-2026",
+          "quote": "The frozen version is deleted 12 months after its successor was released."
+        },
+        {
+          "document": "data-ticketbank-v5",
+          "quote": "**Version:** 5 · **Released:** February 17, 2026 · **Steward:** Data Governance"
+        }
+      ],
+      "distractors": [
+        "data-retention-policy-2024",
+        "data-ticketbank-v4"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-020",
+      "kind": "multi_hop",
+      "question": "would the masking audit result of TicketBank v4 get through our current release rule on missed identifiers?",
+      "reference": "No. The v4 audit found 5 unmasked direct identifiers in 2,000 tickets, and four or more blocks the release.",
+      "evidence": [
+        {
+          "document": "data-ticketbank-v4",
+          "quote": "The audit on this version found 5 unmasked direct identifiers in a sample of 2,000 tickets"
+        },
+        {
+          "document": "data-personal-data-standard",
+          "quote": "Four or more: the release is blocked. Detection is improved, and a fresh sample is drawn."
+        }
+      ],
+      "distractors": [
+        "data-ticketbank-v5"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-021",
+      "kind": "multi_hop",
+      "question": "How many more percentage points of generated records could DocPairs v3 train take before hitting the cap?",
+      "reference": "4.5 points: synthetic records are 25.5% of train and the maximum for question answering and embeddings is 30%.",
+      "evidence": [
+        {
+          "document": "data-docpairs-v3",
+          "quote": "All synthetic records are in train. That puts their share within train at 25.5%."
+        },
+        {
+          "document": "data-synthetic-data-standard",
+          "quote": "| Question answering and embeddings | 30% | no more than 40% in any one language |"
+        }
+      ],
+      "distractors": [
+        "data-docpairs-v2"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-022",
+      "kind": "multi_hop",
+      "question": "ShelfSeries v8: is the overall rate of days w/o a store record inside the quality gate? give me both numbers",
+      "reference": "Yes. 2.1% of the expected days have no record, and the limit is 3.0% (DQ-122).",
+      "evidence": [
+        {
+          "document": "data-shelfseries-v8",
+          "quote": "2.1% of the expected days have no record from the store."
+        },
+        {
+          "document": "data-quality-checks",
+          "quote": "| DQ-122 | ShelfSeries | Expected days without a store record | at most 3.0% | Block | forecasting team |"
+        }
+      ],
+      "distractors": [
+        "data-shelfseries-v7"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-023",
+      "kind": "aggregate",
+      "question": "In the current TicketBank, DocPairs and ShelfSeries, which customer has an extra usage restriction in each one, and what is it?",
+      "reference": "TicketBank v5: Dorval Books, ticket classification only. DocPairs v3: Alcor Beauty, search and embeddings only, no generative models. ShelfSeries v8: Dorval Books, forecasting use until December 31, 2027 unless renewed.",
+      "evidence": [
+        {
+          "document": "data-ticketbank-v5",
+          "quote": "Dorval Books additionally limits use to ticket classification, which means its rows must be filtered out (`source != 'DORV'`) before the data is used for question answering, embeddings, or anything else."
+        },
+        {
+          "document": "data-docpairs-v3",
+          "quote": "The agreement with Alcor Beauty covers search and embeddings but excludes generative models"
+        },
+        {
+          "document": "data-shelfseries-v8",
+          "quote": "Dorval Books allows use for forecasting until December 31, 2027, after which its rows must be removed unless the contract is renewed."
+        }
+      ],
+      "distractors": [
+        "data-ticketbank-v4",
+        "data-docpairs-v2",
+        "data-shelfseries-v7"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-024",
+      "kind": "aggregate",
+      "question": "need the test split date ranges for TicketBank v5, ShelfSeries v8 and LedgerGraph v11",
+      "reference": "TicketBank v5: October 1 to November 30, 2025. ShelfSeries v8: November 1, 2025 to January 31, 2026. LedgerGraph v11: February to March 2026.",
+      "evidence": [
+        {
+          "document": "data-ticketbank-v5",
+          "quote": "| Test | October 1 to November 30, 2025 | 264,700 | 6% |"
+        },
+        {
+          "document": "data-shelfseries-v8",
+          "quote": "| Test | November 1, 2025 to January 31, 2026 |"
+        },
+        {
+          "document": "data-ledgergraph-v11",
+          "quote": "| Test | February to March 2026 | 15.5 million | 55,800 | 0.36% |"
+        }
+      ],
+      "distractors": [
+        "data-ticketbank-v4",
+        "data-shelfseries-v7"
+      ],
+      "split": "tune"
+    }
+  ],
+  "unanswerable": [
+    {
+      "id": "data-u01",
+      "kind": "near_miss",
+      "question": "how much did it cost us to label the gold subset of TicketBank v5?",
+      "missing": "The size, period and agreement of the gold subset are given, but no cost or annotator pay.",
+      "near": [
+        "data-ticketbank-v5",
+        "data-ticket-labeling-ed4"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-u02",
+      "kind": "near_miss",
+      "question": "How many rows in ShelfSeries v8 come from Dorval Books?",
+      "missing": "Stores and series are given per customer; rows are only given for the whole dataset.",
+      "near": [
+        "data-shelfseries-v8"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-u03",
+      "kind": "near_miss",
+      "question": "What's the fraud rate for Ebro Parts in LedgerGraph v11?",
+      "missing": "Only the lowest and highest customer rates are given (Norrland Freight and Cartavio Retail), not the one of Ebro Parts.",
+      "near": [
+        "data-ledgergraph-v11"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-u04",
+      "kind": "near_miss",
+      "question": "what evidence-overlap F1 did annotators actually reach on DocPairs v3",
+      "missing": "The guideline gives the target of 0.85; no measured value is reported.",
+      "near": [
+        "data-qa-labeling-guideline",
+        "data-docpairs-v3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-u05",
+      "kind": "near_miss",
+      "question": "KS warning level for TicketBank drift?",
+      "missing": "For KS only an alert threshold is defined; there is no warning level.",
+      "near": [
+        "data-drift-monitoring"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "data-u06",
+      "kind": "false_premise",
+      "question": "Which simulator generated the synthetic fraud cases in the LedgerGraph v11 train split?",
+      "missing": "There are none: simulated transactions are forbidden in fraud training data, and the labels come from chargebacks and manual confirmation.",
+      "near": [
+        "data-ledgergraph-v11",
+        "data-synthetic-data-standard"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-u07",
+      "kind": "false_premise",
+      "question": "Who signs the waiver when DQ-130 fails, and how long is it good for?",
+      "missing": "DQ-130 cannot be waived by anyone; signatures and duration apply to other checks only.",
+      "near": [
+        "data-quality-checks",
+        "data-personal-data-standard"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "data-u08",
+      "kind": "false_premise",
+      "question": "what percentage of TicketBank v5 is German tickets?",
+      "missing": "The dataset has only English, Spanish and French tickets.",
+      "near": [
+        "data-ticketbank-v5",
+        "data-ticketbank-v4"
+      ],
+      "split": "held_out"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "data-c1",
+      "goal": "Prepare a ticket classification run on the current data and learn its access and drift rules",
+      "turns": [
+        {
+          "question": "how many tickets are in TicketBank v5?",
+          "reference": "4,412,300 tickets.",
+          "evidence": [
+            {
+              "document": "data-ticketbank-v5",
+              "quote": "The release holds 4,412,300 tickets created between January 1, 2023 and November 30, 2025."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and which label is the rarest in it?",
+          "reference": "customs.document_request, with 8,400 tickets (0.19%).",
+          "evidence": [
+            {
+              "document": "data-ticketbank-v5",
+              "quote": "The smallest label is `customs.document_request` with 8,400 tickets (0.19%)."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "which group do I ask for to read it? I already had access to the old one",
+          "reference": "tb5-read. Membership in the previous version's group does not carry over.",
+          "evidence": [
+            {
+              "document": "data-ticketbank-v5",
+              "quote": "Access is through the group `tb5-read`. Membership in the group for the previous version does not carry over."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "ok different thing, how often does drift monitoring run for DocPairs?",
+          "reference": "Monthly, on the first business day.",
+          "evidence": [
+            {
+              "document": "data-drift-monitoring",
+              "quote": "| DocPairs | 6 | 0.10 | 0.25 | 0.10 | monthly, first business day |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "back to the rare label you mentioned, what was its count again?",
+          "reference": "8,400 tickets (customs.document_request, 0.19%).",
+          "evidence": [],
+          "route": "sufficient"
+        }
+      ]
+    },
+    {
+      "id": "data-c2",
+      "goal": "Find out how to get raw customer text now and when it must be deleted",
+      "turns": [
+        {
+          "question": "Who has to approve access to raw customer text now?",
+          "reference": "The data owner and Beatrice Nolan, both.",
+          "evidence": [
+            {
+              "document": "data-retention-policy-2026",
+              "quote": "| R1 | data owner and Beatrice Nolan, both | 30 days |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "can a contractor get it too?",
+          "reference": "No. Contractors cannot be given R1 (raw customer text) under any circumstances.",
+          "evidence": [
+            {
+              "document": "data-retention-policy-2026",
+              "quote": "Contractors can be given R2, R4, and R5. They cannot be given R1, R3, or R7 under any circumstances."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "and how long do we keep that stuff before it expires",
+          "reference": "12 months from receipt.",
+          "evidence": [
+            {
+              "document": "data-retention-policy-2026",
+              "quote": "| R1 | Raw customer text before masking | 12 months from receipt | restricted zone |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Switching topics: when we mask it, what happens to postal codes?",
+          "reference": "They are shortened to the first three digits.",
+          "evidence": [
+            {
+              "document": "data-personal-data-standard",
+              "quote": "| Postal code | shortened to the first three digits | `802` |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "great, thanks a lot",
+          "reference": "A short, friendly acknowledgment with no new facts.",
+          "evidence": [],
+          "route": "casual"
+        }
+      ]
+    },
+    {
+      "id": "data-c3",
+      "goal": "Add generated records to a dataset and understand the review and labeling rules",
+      "turns": [
+        {
+          "question": "I want to add LLM-generated tickets to a classification train set. what's the max share?",
+          "reference": "15% of the training records, and no more than half of the records of any single label.",
+          "evidence": [
+            {
+              "document": "data-synthetic-data-standard",
+              "quote": "| Ticket classification | 15% | no more than half of the records of any single label |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "what about for forecasting?",
+          "reference": "5%, and only for products with under 90 days of history.",
+          "evidence": [
+            {
+              "document": "data-synthetic-data-standard",
+              "quote": "| Demand forecasting | 5% | only for products with under 90 days of history |"
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "Different question. how many real tickets do two annotators label independently at the moment?",
+          "reference": "20% of all tickets.",
+          "evidence": [
+            {
+              "document": "data-ticket-labeling-ed4",
+              "quote": "Two people independently label 20% of all tickets."
+            }
+          ],
+          "route": "retrieve"
+        },
+        {
+          "question": "going back to the generated ones, how many of them does a person have to read per batch?",
+          "reference": "A random 5% of the records, with a minimum of 500; a batch smaller than 500 is read in full.",
+          "evidence": [
+            {
+              "document": "data-synthetic-data-standard",
+              "quote": "For each batch, a person reads a random 5% of the records, with a minimum of 500 records per batch. A batch smaller than 500 is read in full."
+            }
+          ],
+          "route": "retrieve"
+        }
+      ]
+    }
+  ]
+}

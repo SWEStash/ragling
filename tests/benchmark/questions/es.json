@@ -1,0 +1,165 @@
+{
+  "pairs": [
+    {
+      "id": "es-001",
+      "kind": "cross_language",
+      "question": "¿Qué se hace con un ticket sin etiquetar cuando Heron-L no lo tiene nada claro, al entrenar a Heron-S?",
+      "reference": "Se descarta si la probabilidad suavizada más alta del modelo maestro es menor que 0,35. El filtro elimina alrededor del 6 %.",
+      "evidence": [
+        {
+          "document": "model-note-heron-distillation",
+          "quote": "If the highest softened probability of the teacher is under 0.35 the ticket is dropped"
+        }
+      ],
+      "distractors": [
+        "model-recipe-heron-family"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "es-002",
+      "kind": "cross_language",
+      "question": "una tienda reabrió después de unas obras y Tern-1 pedía muy poco, ¿cuánto tiempo duraba ese error?",
+      "reference": "Unas seis semanas.",
+      "evidence": [
+        {
+          "document": "model-card-tern-1-1-9",
+          "quote": "A store that reopens after works is forecast too low for about six weeks."
+        }
+      ],
+      "distractors": [
+        "model-card-tern-2-2-3"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "es-003",
+      "kind": "cross_language",
+      "question": "Si paso un ticket real de inglés a español con un modelo, ¿cuenta como dato sintético?",
+      "reference": "Sí. Traducir un ticket real con un modelo lo convierte en sintético.",
+      "evidence": [
+        {
+          "document": "data-synthetic-data-standard",
+          "quote": "Translating a real ticket with a model makes it synthetic."
+        }
+      ],
+      "distractors": [
+        "data-personal-data-standard"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "es-004",
+      "kind": "cross_language",
+      "question": "¿Cuántas personas como máximo pueden leer los datos personales sin enmascarar cuando se aprueba una excepción, y cuánto dura?",
+      "reference": "Cinco personas como máximo, identificadas en una lista, y hasta 60 días después de la aprobación, sin renovación.",
+      "evidence": [
+        {
+          "document": "data-personal-data-standard",
+          "quote": "a named list of no more than five readers,"
+        },
+        {
+          "document": "data-personal-data-standard",
+          "quote": "an end date no later than 60 days after approval. There are no renewals; you ask again."
+        }
+      ],
+      "distractors": [
+        "ops-fairness-testing-standard",
+        "ops-generative-ai-use-policy"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "es-005",
+      "kind": "cross_language",
+      "question": "¿A qué turno le sirvieron más las respuestas sugeridas en Maple & Finch, y cuánto mejoró?",
+      "reference": "Al turno noche: 5,9 puntos (IC del 95 %: 1,9 a 9,9). Era un subgrupo no planificado, así que es una pista y no una conclusión.",
+      "evidence": [
+        {
+          "document": "exp-ab-maple-finch-suggested-answers",
+          "quote": "Night-shift associates were 11% of the sample and gained the most: 5.9 points (95% CI 1.9 to 9.9)."
+        }
+      ],
+      "distractors": [
+        "exp-ab-cartavio-suggested-answers"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "es-006",
+      "kind": "cross_language",
+      "question": "no cambiamos ni el modelo juez ni su prompt, ¿igual hay que volver a calibrarlo? ¿cada cuánto?",
+      "reference": "Sí, cada 90 días como máximo.",
+      "evidence": [
+        {
+          "document": "exp-llm-evaluation-handbook",
+          "quote": "Calibrate again when the judge model or its prompt changes, and in any case every 90 days."
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "es-007",
+      "kind": "cross_language",
+      "question": "¿Por qué no alcanza con el autoescalado para los picos repentinos en los endpoints de modelos de lenguaje?",
+      "reference": "Porque una réplica tarda de 3 a 6 minutos en estar lista, sobre todo por la copia de los pesos. Por eso se mantienen réplicas de reserva.",
+      "evidence": [
+        {
+          "document": "plat-model-serving-guide",
+          "quote": "A language model needs 3 to 6 minutes, most of it copying weights."
+        }
+      ],
+      "distractors": [
+        "plat-serving-profiles"
+      ],
+      "split": "held_out"
+    },
+    {
+      "id": "es-008",
+      "kind": "cross_language",
+      "question": "Quiero que otro workspace también use mi feature view, ¿quién tiene que revisar el pull request?",
+      "reference": "Una persona de otro equipo.",
+      "evidence": [
+        {
+          "document": "plat-feature-store-guide",
+          "quote": "A reviewer from another team is required if the view will be shared between workspaces."
+        }
+      ],
+      "distractors": [
+        "plat-roles-and-permissions"
+      ],
+      "split": "tune"
+    },
+    {
+      "id": "es-009",
+      "kind": "cross_language",
+      "question": "¿Puedo pedirle al asistente interno que me haga el primer borrador de la evaluación de desempeño de alguien de mi equipo?",
+      "reference": "No. Escribir evaluaciones de desempeño está prohibido, incluso el primer borrador.",
+      "evidence": [
+        {
+          "document": "ops-generative-ai-use-policy",
+          "quote": "write performance reviews, including \"just the first draft\";"
+        }
+      ],
+      "distractors": [],
+      "split": "held_out"
+    },
+    {
+      "id": "es-010",
+      "kind": "cross_language",
+      "question": "¿Hay alguna forma de conseguir una excepción si Gannet supera el límite de falsos positivos entre grupos?",
+      "reference": "No. Para la proporción de falsos positivos de Gannet no se admite ninguna excepción.",
+      "evidence": [
+        {
+          "document": "ops-fairness-testing-standard",
+          "quote": "No exception is possible for the false positive ratio of Gannet."
+        }
+      ],
+      "distractors": [
+        "model-card-gannet-5-1"
+      ],
+      "split": "tune"
+    }
+  ]
+}
