@@ -1,0 +1,106 @@
+# Working on Ragling
+
+What you need to change the code: setup, a map, and how changes are made. To use Ragling, see
+the [user guide](../README.md).
+
+## Setup
+
+You need Python 3.12 or later, [uv](https://docs.astral.sh/uv/), Docker for the database, and
+Tesseract to read images of text (`sudo apt-get install tesseract-ocr` on Debian and Ubuntu).
+
+```bash
+git clone https://github.com/SWEStash/ragling.git && cd ragling
+make setup         # installs the dependencies
+make test-unit     # needs nothing else
+```
+
+That is enough for many changes. To run the service from the code:
+
+```bash
+docker run -d --name ragling-db -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=ragling pgvector/pgvector:pg18
+cp .env.example .env        # set AI_SERVICE_API_KEY, M2M_API_KEYS and OVERRIDE_AUTH_DISABLED
+uv run alembic upgrade head
+make dev                    # http://localhost:8000/docs, restarts when you save
+```
+
+The first PDF or image you index downloads the models that read them. `make help` lists the other
+commands. **The ones called `seed-*`, `generate-*-data`, `run-e2e`, `run-eval*`, `run-benchmark-*`
+and `measure-cost` call your AI provider and cost money.**
+
+## The big picture
+
+One Python process serves the API and indexes documents in the background. PostgreSQL does
+everything else: data, vectors, keyword search, the job queue and conversations.
+
+```mermaid
+flowchart TB
+  web[Website or app] -- user token --> api
+  bot[Trusted backend] -- service key --> api
+  loader[Script that<br>manages documents] -- API key --> api
+  subgraph ragling[Ragling process]
+    api[API<br>FastAPI] --> chat[Conversation graph<br>LangGraph]
+    worker[Indexing worker]
+  end
+  api -- jobs --> db[(PostgreSQL<br>pgvector)]
+  worker --> db
+  chat --> db
+  api --> files[(Uploads)] --> worker
+  chat --> ai[AI provider]
+  worker --> ai
+  chat -.-> langfuse[Langfuse<br>optional]
+  api -.-> redis[(Redis<br>optional)]
+```
+
+## Map of the code
+
+| Where | What |
+|---|---|
+| `rag_api/main.py` | The application, its headers and its log |
+| `rag_api/config.py` | Every setting |
+| `rag_api/dependencies.py` | Startup, who is calling, limits, and what each endpoint receives |
+| `rag_api/routers/` | The endpoints |
+| `rag_api/models/` | Database tables (`db.py`) and the shapes of requests and answers |
+| `rag_api/services/chat.py` | The conversation graph, its prompts and the search |
+| `rag_api/services/citations.py` | Turns the model's citations into `[1]` |
+| `rag_api/services/indexing.py` | The queue and everything from file to chunks |
+| `rag_api/services/documents.py`, `storage.py` | Submitted documents and their files |
+| `rag_api/services/ai.py` | The only place where models are created |
+| `rag_api/services/languages.py` | Languages of the keyword search, and the fixed replies |
+| `rag_api/providers/` | One module per AI provider |
+| `rag_api/auth/` | One module per way of checking tokens |
+| `alembic/versions/` | Changes to the database, in order |
+| `scripts/` | Maintenance, evaluation and documentation tools |
+| `tests/` | [Tests](testing.md), sample documents and the benchmark |
+
+Follow a question from `routers/responses.py` to `services/chat.py`, and a document from
+`routers/documents.py` to `services/documents.py`, the queue and `services/indexing.py`. The
+[architecture](architecture.md) and [indexing](indexing.md) pages explain each step.
+
+## Common changes
+
+| To | Do |
+|---|---|
+| Add a provider, a login method, a language or a file type | See [extending](extending.md) |
+| Add a setting | Add it to `Settings` in `config.py`, to `.env.example` and to [the settings page](../configuration.md). A test compares them |
+| Change an endpoint | Run `make api-docs` afterwards, to update [the API page](../api.md). A test checks it |
+| Change a table | Edit `models/db.py`, then `uv run alembic revision --autogenerate -m "what changes"`, and read what it wrote |
+| Change a prompt | Update it in `services/chat.py` and in Langfuse if you use it. [Measure before and after](evaluation.md) |
+| Change how search works | [Measure before and after](evaluation.md#benchmark), and write the result in [decisions](decisions.md) |
+
+Before opening a pull request, read
+[CONTRIBUTING.md](https://github.com/SWEStash/ragling/blob/main/CONTRIBUTING.md).
+
+## This documentation
+
+The pages in `docs/` are the only source. GitHub shows them as they are, and
+[the website](https://swestash.github.io/ragling/) is built from them:
+
+```bash
+make docs         # builds it in site/ and checks every link
+make docs-serve   # shows it at http://localhost:8001
+```
+
+- Add new pages to the list in `docs/README.md` and to `nav` in `zensical.toml`.
+- Leave an empty line before a list, and indent four spaces inside one. The website needs it.
+- Diagrams are written in [Mermaid](https://mermaid.js.org), which GitHub and the website draw.

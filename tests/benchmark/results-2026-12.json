@@ -1,5 +1,5 @@
 {
- "note": "Wrong according to the automatic grader. docs/decisions.md explains the setups and where reading the answers by hand disagreed.",
+ "note": "Wrong according to the automatic grader. docs/developers/decisions.md explains the setups and where reading the answers by hand disagreed.",
  "answer_step_12x512_full_headers": {
   "setup": "12 chunks of 512 tokens, full headers",
   "answered": 170,

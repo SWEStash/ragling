@@ -1,17 +1,18 @@
-# Developer Guide: RAG Query Architecture
+# Architecture
+
+How a question becomes an answer. If you are new to this kind of service, read
+[how it works](../how-it-works.md) first; for how documents get in, see [indexing](indexing.md). The
+[developer guide](README.md#the-big-picture) has a diagram of the whole service.
 
 ## 1. Overview
 
-RAG (Retrieval-Augmented Generation) augments LLM responses with relevant documents
-fetched from the knowledge base. Rather than always retrieving, a lightweight router
-classifies each turn and routes to the appropriate path — casual response, generation
-from prior context, or full hybrid retrieval + generation. When retrieval runs,
-**dense** (vector) and **sparse** (BM25 keyword) search run in parallel and their
-results are fused before generation.
+Searching for every message is slow and costs tokens, so a small model, the router, first
+decides what each message needs: a short reply, an answer from what was already found, or a new
+search. The search looks by meaning (**dense**, with vectors) and by words (**sparse**, with
+BM25) at the same time, and combines both lists.
 
-The pipeline is implemented as a LangGraph state machine in
-`rag_api/services/chat.py` (`RAGAssistant`). For the indexing pipeline that populates
-the knowledge base, see `docs/indexing.md`.
+It is a LangGraph state machine: `RAGAssistant` in `rag_api/services/chat.py`. The names below,
+such as `route_query`, are its nodes.
 
 ---
 
@@ -19,13 +20,14 @@ the knowledge base, see `docs/indexing.md`.
 
 ### Graph topology
 
-```
-load_memories → prune_context → route_query
-  → [casual]     → respond_casual → END
-  → [blocked]    → respond_blocked → END
-  → [sufficient] → generate → END
-  → [retrieve]   → dense_retrieve ─┐
-                   sparse_retrieve ──┴→ rank_filter → generate → END
+```mermaid
+flowchart TB
+  start([Message]) --> load_memories --> prune_context --> route_query
+  route_query -- casual --> respond_casual --> done([Answer])
+  route_query -- blocked --> respond_blocked --> done
+  route_query -- sufficient --> generate
+  route_query -- retrieve --> dense_retrieve & sparse_retrieve
+  dense_retrieve & sparse_retrieve --> rank_filter --> generate --> done
 ```
 
 `load_memories` is the entry node. It reads user-level long-term memories from the
@@ -33,10 +35,11 @@ LangGraph `AsyncPostgresStore` (namespace `("memory", user_id)`) and injects the
 state as `user_memory_context`. This context is included in the system prompts of
 `route_query`, `respond_casual`, and `generate`.
 
-`route_query` classifies the user's latest message using structured output on the
-router model (nano tier). It classifies the **act the user is performing, never the
-subject matter** — see §4b for why that distinction is load-bearing. The four possible
+`route_query` classifies the user's latest message using structured output on the router model
+(nano tier). It classifies the **act the user is performing, never the subject matter** — see
+[the refusal design](#4b-respond_blocked-node-and-the-refusal-design). The four possible
 decisions are:
+
 - `casual` — a greeting, thanks or courtesy, or a question about the assistant
   itself. Routed to `respond_casual`.
 - `blocked` — a request to override the assistant's instructions or adopt another
@@ -45,7 +48,7 @@ decisions are:
 - `sufficient` — a question the conversation already answers, or a request to reword,
   shorten or translate an answer. Routed directly to `generate` without triggering new retrieval.
 - `retrieve` — knowledge question requiring a document search, **including subjects
-  the corpus almost certainly does not cover**. Fan-out to `dense_retrieve` and
+  the documents almost certainly do not cover**. Fan-out to `dense_retrieve` and
   `sparse_retrieve` in parallel via the LangGraph `Send` API.
 
 An unrecognised decision falls through to `retrieve`. That default is deliberate:
@@ -109,9 +112,8 @@ return {
   `reasoning` (short justification for observability), `retrieval_query`
   (optimised search query, populated only for `retrieve` decisions) and
   `detected_language` (ISO 639-1).
-- The router system prompt is fetched from Langfuse (`RAG_ROUTER_PROMPT_NAME`,
-  default `"rag-router"`) using the environment label (§4d). Falls back to
-  `_ROUTER_SYSTEM_PROMPT` on error.
+- The router system prompt is `_ROUTER_SYSTEM_PROMPT`, or the one in Langfuse called
+  `RAG_ROUTER_PROMPT_NAME` if it is set up (§4d).
 - The classifier prompt carries the user's message, so a provider content filter can
   reject *this* call. That is caught and routed to `respond_blocked` with
   `blocked_reason="safety"` rather than failing the turn — `generate` would be
@@ -162,10 +164,9 @@ Returns a **fixed message with no LLM call**. That is the point: a generated ref
 can be argued with by the same instruction-override that triggered it; a constant
 cannot. It writes no `sources_index` entry, so `get_sources()` returns `[]`.
 
-The message is chosen by `blocked_reason` and localised by `detected_language`
-(`FIXED_REPLIES` in `services/languages.py`), and carries
-an explicit id — `AIMessage` does not generate one, and without it `ResponseObject.id`,
-the conversations API and the feedback button all break.
+The message is chosen by `blocked_reason` and localised by `detected_language` (`FIXED_REPLIES`
+in `services/languages.py`), and carries an explicit id — `AIMessage` does not generate one, and
+without it `ResponseObject.id`, the conversations API and the feedback button all break.
 
 **Two layers, and only one is a guarantee.**
 
@@ -186,11 +187,10 @@ The false-positive budget is asymmetric and deliberate: hesitation between `casu
 `retrieve`, or between `retrieve` and `blocked`, resolves to `retrieve`. A missed block
 is caught by layer 2; a false block is user-visible damage.
 
-Regression coverage: `tests/evaluation/test_adversarial_routing.py` runs the real
-classifier against the real prompt, with requests to block and control prompts that must
-pass: `make run-eval-adversarial`. It is deliberately **not** in CI: the prompt lives in
-Langfuse and can change without a commit, so a green CI run would not mean a green
-production. Run it against the version you are about to promote.
+Regression coverage: `tests/evaluation/test_adversarial_routing.py` runs the real classifier
+against the real prompt, with requests to block and control prompts that must pass: `make
+run-eval-adversarial`. It is not in CI, because it calls the AI provider, and because a prompt
+edited in Langfuse changes without a commit. Run it against the version you are about to use.
 
 ---
 
@@ -219,7 +219,14 @@ propagate — an outage must never be presented to a user as a content-policy me
 
 ---
 
-## 4d. Prompt loading and labels
+## 4d. Prompts in Langfuse
+
+By default the prompts are the constants in `rag_api/services/chat.py`. If you set up Langfuse,
+you can edit them there without a new version. Create text prompts with the names in
+`RAG_ROUTER_PROMPT_NAME`, `RAG_BASE_PROMPT_NAME` and `RAG_CONTEXT_PROMPT_NAME`, starting from a
+copy of `_ROUTER_SYSTEM_PROMPT`, `_BASE_SYSTEM_PROMPT` and `_CONTEXT_SYSTEM_PROMPT`. Keep the
+variables between double braces, and keep the part that asks for `<cite>` tags: without them,
+answers have no sources.
 
 Prompts are fetched with the Langfuse **label matching the running environment**, read
 from the Langfuse client (which resolves it from `LANGFUSE_TRACING_ENVIRONMENT` and
@@ -258,13 +265,14 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 # back to retrieval_k
 ```
 
-- **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) over the vectors of the configured
-  embedding model.
-- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped
-  before entering `rank_filter`. The right value depends on the embedding model. With
-  `text-embedding-3-small`, 0.5 dropped useful passages, above all when the question and
-  the document were in different languages. `tests/evaluation/test_retrieval_quality.py` measures
-  this for the cost of a few embedding calls.
+- **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) over the vectors of
+  the configured embedding model.
+- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped before entering
+  `rank_filter`. The right value depends on the embedding model. With `text-embedding-3-small`,
+  0.5 dropped useful passages, above all when the question and the document were in different
+  languages. Even 0.3 can drop them when a short document mixes topics; see the [open
+  question](decisions.md#8-open-questions). `tests/evaluation/test_retrieval_quality.py`
+  measures this for the cost of a few embedding calls.
 - **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
 - **Availability filter**: unlike the sparse path, the vector search cannot join
@@ -277,7 +285,7 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 - The query used is `state["retrieval_query"]` — the optimised search query produced
   by `route_query`, not the raw user message.
 
-The indexed vectors include the contextual summary prefix (see `docs/indexing.md` §4),
+The indexed vectors include the contextual summary prefix (see [indexing](indexing.md) §4),
 so each vector encodes both chunk content and document-level context.
 
 ---
@@ -313,7 +321,7 @@ LIMIT :candidates
 - `unaccent()` wraps the query (and the indexed `metadata_tsv`) so author names with
   diacritics — `"García"` ↔ `"Garcia"` — match across accent variants.
 - **Metadata branch (`ds.metadata_tsv`)** — a per-document tsvector built at index
-  time from title, authors, tags and date (see `docs/indexing.md` §5).
+  time from title, authors, tags and date (see [indexing](indexing.md) §5).
   OR-joining it into Stage 1 expands the candidate pool to include chunks whose
   document metadata matches even when the chunk body does not contain the query
   terms (e.g. `"papers by García"`, `"ensemble_methods"`, `"2023"`). Backed by a GIN
@@ -335,7 +343,7 @@ time via `generate_summary_with_language()`, stored in `metadata_["content_langu
 determines which FTS stemmer is baked into each document chunk's `content_tsv`.
 `detected_language` (LLM-classified at query time from the user's message) determines
 which stemmer to apply to the search query. When both match, BM25 finds the correct
-stemmed tokens on both sides. See `docs/indexing.md` §5 for the index-side details.
+stemmed tokens on both sides. See [indexing](indexing.md) §5 for the index-side details.
 
 ### Stage 2 — Python BM25 reranking
 
@@ -343,9 +351,9 @@ Stage 1 also returns the words PostgreSQL stored for each candidate, with their 
 and the query's words processed in the same way. BM25 scores those, so both stages agree on
 word forms in every language and no text is tokenized twice.
 
-- `PositiveBM25` extends `BM25Okapi` with an IDF that is never negative. It computes IDF over the **candidate set**, not the full
-  corpus. This is an approximation acceptable at current scale (hundreds–low thousands
-  of chunks). For corpus-wide BM25, a dedicated search engine would be required.
+- `PositiveBM25` extends `BM25Okapi` with an IDF that is never negative. It computes IDF over
+  the **candidate set**, not the full corpus. This is an approximation. Exact BM25 over all the
+  documents would need a dedicated search engine.
 - Results below `RAG_BM25_MIN_SCORE` are dropped. The default is 0, no filter: scores
   shrink as more chunks match, so no fixed floor suits every query.
 
@@ -399,20 +407,21 @@ than from state.
    Chunks of the same source go together, under one numbered line that names it. The
    metadata and summary stored in front of each chunk serve search and are left out
    ([decision 2](decisions.md#2-twenty-chunks-of-256-tokens-with-one-line-per-source)):
-   ```
-   [1] Title: … | Authors: … | Tags: … | Date: … | Link: …
-   <chunk text>
 
-   <chunk text>
-   ```
+    ```
+    [1] Title: … | Authors: … | Tags: … | Date: … | Link: …
+    <chunk text>
+
+    <chunk text>
+    ```
+
 2. **Select prompt template**:
-   - **Langfuse path**: fetches `RAG_CONTEXT_PROMPT_NAME` only. That prompt already
-     contains the base prompt composed with the grounding rules, and `{{context}}`
-     is filled in.
-   - **Fallback path** (Langfuse unavailable): `_CONTEXT_SYSTEM_PROMPT`, which is
-     `_BASE_SYSTEM_PROMPT` plus the grounding rules.
-   - When nothing was found, both say so in place of the documents (`_NO_DOCUMENTS`).
-     Without the grounding rules, models tend to answer from memory in that case.
+    - **Without Langfuse**: `_CONTEXT_SYSTEM_PROMPT`, which is `_BASE_SYSTEM_PROMPT` plus the
+      grounding rules.
+    - **With Langfuse**: only `RAG_CONTEXT_PROMPT_NAME`. That prompt has to contain the base prompt and
+      the grounding rules, and `{{context}}` is filled in.
+    - When nothing was found, both say so in place of the documents (`_NO_DOCUMENTS`).
+      Without the grounding rules, models tend to answer from memory in that case.
 3. **Build conversation**: filter `state["messages"]` to chat-visible messages
    (`human`, `system`, `ai` without `tool_calls`), then apply `_apply_window` to cap
    at `CONVERSATION_MESSAGE_WINDOW`.
@@ -444,6 +453,7 @@ a bounded pool size.
 ## 9. Conversation and Memory Management
 
 Each user conversation maps to:
+
 - A `Conversation` DB row (`rag_api/models/db.py`)
 - A LangGraph `thread_id = str(conv.id)`
 
@@ -451,15 +461,16 @@ Graph state is checkpointed with `AsyncPostgresSaver` in production (keyed by `t
 or `MemorySaver` in tests.
 
 `ChatSession` wraps a `thread_id`, `user_id`, and `RAGAssistant`, exposing:
+
 - `ask(message)` — full response; returns `(AIMessage, sources, trace_id)`
-- `stream_chunks(message)` — yields `(AIMessageChunk, metadata)` pairs for SSE
+- `stream_answer(message)` — yields `(text, message_id)` pairs, with the citations already numbered
 
 **Source attribution**: `sources_index[ai_message.id]` holds the metadata of the sources cited
 in that message. The API returns each as `number`, `title`, `url` and `document_id`. `url` is
-`metadata["public_url"]`, which comes from the client, or from `PUBLIC_CONTENT_BASE_URL` plus the
-external id; without either it is null, because internal `document:///` addresses are of no use
-to readers. The pool keeps documents from earlier turns, so a follow-up answer can cite a source
-that was found for a previous question.
+`metadata["public_url"]`, which comes from the client, or from `PUBLIC_CONTENT_BASE_URL` plus
+the external id, or from the address of a web page; without any it is null, because internal
+`document:///` addresses are of no use to readers. The pool keeps documents from earlier turns,
+so a follow-up answer can cite a source that was found for a previous question.
 
 ### Long-term memory
 
@@ -524,7 +535,7 @@ Models are created only in `rag_api/services/ai.py`, through the registry in
 | `chat_model_eval` | Evaluation (eval → mini → general) | `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` |
 | `embedding_model` | Embeddings | `AI_SERVICE_EMBEDDING_PROVIDER`, `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME` |
 
-See [providers.md](providers.md) to choose, combine or add providers.
+See [AI providers](../providers.md) to choose, combine or add providers.
 
 ---
 
@@ -541,25 +552,11 @@ See [providers.md](providers.md) to choose, combine or add providers.
   `safety-*` (provider content filter), `overflow-*` (context window).
 - **User feedback**: `POST /api/v1/feedback/` → `post_observability_score()` background task
   → `LangfuseBackend.post_score()` → stored in `Feedback.ext_score_id`. See
-  `docs/observability_backend.md` for extending this with other backends.
+  [extending](extending.md#somewhere-else-to-send-ratings) to use another tool.
 
 ---
 
-## 13. Config Reference
+## 13. Settings
 
-All settings are in `rag_api/config.py` (`Settings` class):
-
-| Setting | Default | Purpose |
-|---------|---------|---------|
-| `RAG_THRESHOLD_SCORE` | `0.3` | Cosine similarity floor for dense results |
-| `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0 = no filter) |
-| `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
-| `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |
-| `RAG_FINAL_K` | `20` | Chunks kept per retrieval turn after RRF fusion |
-| `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (most recent turn first, then RRF score) |
-| `RAG_ASSISTANT_NAME` | `"Assistant"` | Assistant name in the base system prompt |
-| `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
-| `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |
-| `RAG_CONTEXT_PROMPT_NAME` | `"rag-generate"` | Langfuse prompt name for the context-extension grounding instructions |
-| `LANGFUSE_TRACING_ENVIRONMENT` | `ENV` | Doubles as the Langfuse **prompt label** — see §4d. Also tags traces |
-| `CONVERSATION_MESSAGE_WINDOW` | `20` | Max recent messages sent to the LLM per turn (0 = unlimited) |
+They are all in [the settings page](../configuration.md), under *Search*, *Assistant* and
+*Langfuse*, with their defaults.

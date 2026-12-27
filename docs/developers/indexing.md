@@ -1,43 +1,26 @@
 # Indexing
 
-How content gets from the API into search. For the query side see
-[rag_architecture.md](rag_architecture.md).
+How a document becomes searchable. To add documents, see [managing documents](../documents.md).
+For what happens with a question, see the [architecture](architecture.md).
 
-## 1. Submitting content
+## 1. Overview
 
-`POST /api/v1/documents` (`multipart/form-data`, header `X-API-Key`) accepts files,
-URLs and text in any combination, and answers `202` with the document and a job id.
-
-```bash
-curl -H "X-API-Key: $KEY" http://localhost:8000/api/v1/documents \
-  -F files=@report.pdf -F urls=https://example.org/page \
-  -F external_id=report-2024 -F title="Annual report" \
-  -F authors="Ana Example" -F tags=finance -F tags=2024 -F published_at=2024-12-31
+```mermaid
+flowchart TB
+  client[Script] -- "files, addresses, text" --> api["POST /documents"]
+  api -- "202 and a job id" --> client
+  api --> files[(Uploads)]
+  api -- "job, replacing one not started" --> queue[(indexing_queue)]
+  queue --> worker{Worker}
+  worker -- index --> load[Read files and pages] --> same{Same as before?}
+  same -- yes --> done[Completed]
+  same -- no --> sum[Summarize and<br>detect language] --> split[Split] --> embed[Embed] --> swap[Write new vectors,<br>swap chunks,<br>remove old vectors] --> done
+  worker -- delete --> remove[Remove chunks,<br>vectors and files] --> done
+  load -- fails --> retry[Retry in 5 and 25 minutes,<br>then failed]
 ```
 
-| Field | Notes |
-|---|---|
-| `files`, `urls` | Repeatable, up to 20 of each |
-| `text` | Plain text or Markdown |
-| `external_id` | Your id for the document. Submitting it again **replaces** the document, metadata included |
-| `title`, `description`, `authors`, `tags`, `published_at`, `language`, `public_url` | All optional. `authors` and `tags` are repeatable |
-| `available` | `false` stores and indexes the document but keeps it out of answers |
-
-At least one file, URL or non-empty text is required.
-
-| Request | Effect |
-|---|---|
-| `GET /documents?external_id=&status=` | List |
-| `GET /documents/{id}` | State, detected language, summary, and any input that could not be read |
-| `GET /documents/{id}/chunks` | Exactly what was embedded |
-| `PATCH /documents/{id}` | Change metadata or `available`. Only the fields sent change |
-| `DELETE /documents/{id}` | Out of answers immediately; content removed shortly after |
-| `GET /indexing/queue`, `POST /indexing/queue/{job_id}/retry` | Follow and retry jobs |
-
-Accepted files: PDF, DOCX, PPTX, XLSX, HTML, Markdown, plain text, images (OCR) and
-ZIP or RAR archives of those. The exact list is `UPLOAD_EXTENSIONS` in
-`rag_api/services/indexing.py`. YouTube URLs are indexed from their transcript,
-in the language spoken in the video when it can be told.
+The code is in `rag_api/services/indexing.py`. `UPLOAD_EXTENSIONS` there is the exact list of
+accepted files.
 
 ## 2. Tables
 
@@ -78,15 +61,16 @@ The worker is a background task of the API process.
    [why](decisions.md#2-twenty-chunks-of-256-tokens-with-one-line-per-source)).
 5. **Embed** each chunk with its context in front:
 
-   ```
-   [Metadata: Title: … | Authors: … | Tags: … | Date: …]
-   [Summary: …]
+    ```
+    [Metadata: Title: … | Authors: … | Tags: … | Date: …]
+    [Summary: …]
 
-   <chunk text>
-   ```
+    <chunk text>
+    ```
 
-   A chunk taken out of its document often does not say what it is about. This header
-   does, and it makes names, tags and dates searchable.
+    A chunk taken out of its document often does not say what it is about. This header
+    does, and it makes names, tags and dates searchable.
+
 6. **Swap.** New vectors are written first. Then, in one transaction, the new chunk rows
    replace the old ones. Old vectors go last. A failure at any point leaves the previous
    version working.
@@ -116,9 +100,8 @@ URLs come from API clients and are fetched by the server, so:
 - only `INDEXING_ALLOWED_URL_SCHEMES` are accepted, and private, loopback and link-local
   addresses are refused;
 - the address that was checked is the one connected to, which prevents DNS rebinding;
-- downloads, archive members and extracted size are capped
-  (`INDEXING_MAX_DOWNLOAD_MB`, `INDEXING_MAX_ARCHIVE_MEMBERS`,
-  `INDEXING_MAX_DECOMPRESSED_MB`, `INDEXING_MEMORY_LIMIT_MB`);
+- downloads, archive members and extracted size are capped (`INDEXING_MAX_DOWNLOAD_MB`,
+  `INDEXING_MAX_ARCHIVE_MEMBERS`, `INDEXING_MAX_DECOMPRESSED_MB`, `INDEXING_MEMORY_LIMIT_MB`);
 - archives with links, or with members that would be written outside the temporary folder,
   are rejected.
 
@@ -128,8 +111,7 @@ and upload the file.
 ## 7. Changing the embedding model
 
 Vectors from different models cannot be compared. After changing
-`AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME`, the API logs a warning on start; run
-`make reindex-all`.
+`AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME`, the API logs a warning on start; run `make reindex-all`.
 
 A new `INDEXING_CHUNK_SIZE` also applies to existing documents only after
 `make reindex-all`.
@@ -146,9 +128,9 @@ scans the whole collection.
 
 ## 8. Docling models
 
-PDF and image parsing uses Docling's layout and table models. The Docker image downloads
-them while building, so the running container needs no access to Hugging Face. Outside
-Docker they are downloaded on first use. OCR uses Tesseract, which has to be installed
-with the language packs you need. English is the default; for others set `OCR_LANGUAGES`, for
-example `eng+fra`, and rebuild the image. RAR archives need
-`bsdtar` (package `libarchive-tools`), also included.
+PDF and image parsing uses Docling's layout and table models. The Docker image downloads them
+while building, so the running container needs no access to Hugging Face. Outside Docker they
+are downloaded on first use. OCR uses Tesseract, which has to be installed with the language
+packs you need. It is used only for image files: a PDF without text, such as a scan, is not
+read. English is the default; for others set `OCR_LANGUAGES`, for example `eng+fra`, and rebuild
+the image. RAR archives need `bsdtar` (package `libarchive-tools`), also included.

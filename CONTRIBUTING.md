@@ -3,18 +3,21 @@
 Bug reports, reports on how a provider or language works for you, and pull requests are all
 welcome. For a large change, open an issue first.
 
+[Working on Ragling](docs/developers/README.md) has the setup and a map of the code. In short:
+
 ```bash
 make setup
 make lint
 make test-unit
-make test-integration   # needs PostgreSQL, see docs/testing.md
+make test-integration   # needs PostgreSQL, see docs/developers/testing.md
 ```
 
 - A bug fix needs a test that fails without it.
 - Code and comments are in English. Conventional commit messages (`fix:`, `feat:`, `docs:`).
 - Changes to prompts or retrieval should come with scores from before and after
-  (`docs/evaluation.md`).
-- Run `make lint` before pushing.
+  ([how](docs/developers/evaluation.md)).
+- Run `make lint` before pushing, and `make docs` if you changed the documentation.
+- Add what users will notice to `CHANGELOG.md`, under *Unreleased*.
 - Do not commit real documents, conversations or keys. Test data must be written for this
   project or be under a license compatible with MIT.
 - A new dependency must have a license compatible with MIT and a good reason to exist.

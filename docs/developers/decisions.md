@@ -17,14 +17,15 @@ low token cost. Update this page when a new measurement changes a decision.
 
 ## How it was measured
 
-**Test set.** [`tests/benchmark`](../tests/benchmark/README.md): 80 look-alike documents, 130
+**Test set.** [`tests/benchmark`](../../tests/benchmark/README.md): 80 look-alike documents, 130
 questions with an answer, 40 without one and 15 conversations (74 messages).
 
 **Models.** GPT-5 mini for answers and grading, GPT-5 nano for routing and
-`text-embedding-3-small`, in December 2026. Costs use list prices per million tokens (mini
-$0.25 in and $2 out, nano $0.05 and $0.40) and ignore the discount for cached input, which
-varied from run to run. Reasoning was left at the models' default, except in
-[decision 6](#6-low-reasoning-is-worth-setting) and on the samples.
+`text-embedding-3-small`, in December 2026. OpenAI retired both chat models that same month, so
+with the current ones costs and scores will differ, while the comparisons should still hold.
+Costs use list prices per million tokens (mini $0.25 in and $2 out, nano $0.05 and $0.40) and
+ignore the discount for cached input, which varied from run to run. Reasoning was left at the
+models' default, except in [decision 6](#6-low-reasoning-is-worth-setting) and on the samples.
 
 **Measures.** *Evidence found* is the share of the 130 questions for which every quote needed
 for the answer reached the prompt. *Correct* is the grader's verdict against the reference.
@@ -39,7 +40,7 @@ for the answer reached the prompt. *Correct* is the grader's verdict against the
 - One question is 0.8 points of evidence found.
 
 Which questions each run got wrong is in
-[`results-2026-12.json`](../tests/benchmark/results-2026-12.json).
+[`results-2026-12.json`](../../tests/benchmark/results-2026-12.json).
 
 ## Before and after
 
@@ -89,9 +90,9 @@ And the 20 sample conversations (76 messages):
 | Faithfulness lost by the last turn (limit 0.15) | −0.05 | 0.05 |
 | Routing accuracy (limit 0.85) | 0.99 | 0.85 |
 
-**No metric shows a real gain or loss in answer quality.** Every range in the first table includes
-zero, and with 30 questions only a large difference would show. Long conversations are worth watching:
-faithfulness fell slightly by the last turn, where it used to rise.
+**No metric shows a real gain or loss in answer quality.** Every range in the first table
+includes zero, and with 30 questions only a large difference would show. Long conversations are
+worth watching: faithfulness fell slightly by the last turn, where it used to rise.
 
 Routing accuracy fell just below its limit because the router searched on 2 of the 7 requests to
 reword an answer, which costs a search but does no harm. Those 7 requests were then routed 12
@@ -152,15 +153,15 @@ answers are after reading the failures by hand:
 | **20 × 256 (now)** | one line | 123 | 40 | $2.27 |
 | 12 × 256 | one line | 118 | 38 | $1.84 |
 
-**Evidence against, on the samples.** On the nine sample documents the new setup found **81 of 86
-passages, against 85 before**. Fetching more candidates only brought it to 82. Answer
-correctness went from 0.82 to 0.79 and faithfulness from 0.86 to 0.84 (30 questions, one run), while
-the cost of a new question fell 14%
-([all scores](evaluation.md#results-on-the-samples)). With few documents, 12 chunks of 512
-tokens already cover much of the collection.
+**Evidence against, on the samples.** On the nine sample documents the new setup found **81 of
+86 passages, against 85 before**. Fetching more candidates only brought it to 82. Answer
+correctness went from 0.82 to 0.79 and faithfulness from 0.86 to 0.84 (30 questions, one run),
+while the cost of a new question fell 14% ([all scores](evaluation.md#results-on-the-samples)).
+With few documents, 12 chunks of 512 tokens already cover much of the collection.
 
-**Decision.** 20 × 256 with one line per source: as good as before on the larger test set, with 37%
-less context, and slightly worse on the small one. 12 × 256 is cheaper still, but found less and answered fewer questions.
+**Decision.** 20 × 256 with one line per source: as good as before on the larger test set, with
+37% less context, and slightly worse on the small one. 12 × 256 is cheaper still, but found less
+and answered fewer questions.
 
 **Consequences.**
 
@@ -186,7 +187,8 @@ document in the conversation, although its instructions only ask about what was 
 | Messages routed as expected | 69 | 71 |
 
 One of the three unexpected routes did harm: a question about on-call duty was treated as small
-talk and answered without searching. The router had routed it well before the change, so this cost is real, if rare.
+talk and answered without searching. The router had routed it well before the change, so this
+cost is real, if rare.
 
 **Decision.** Send only the conversation. A poisoned document can also no longer influence
 routing directly.
@@ -285,10 +287,16 @@ default**, because not every provider accepts it. With GPT-5 models, set both to
 
 ## 8. Open questions
 
-- **Searching with the user's words as well as the router's query.** With 20 × 256, and averaged over
-  six sets of router queries (both prompt versions of decision 3), the router's query found
+- **Searching with the user's words as well as the router's query.** With 20 × 256, and averaged
+  over six sets of router queries (both prompt versions of decision 3), the router's query found
   89.7%, the user's words 91.5% and both together 92.9%. It would cost one more embedding per
   question. Promising, but not yet tried in the assistant.
+- **A lower limit of similarity.** `RAG_THRESHOLD_SCORE` is 0.3. Searching the benchmark with
+  the user's own words, 0.2 found all the evidence for 92.3% of the questions, against 91.5%,
+  and for 10 of the 10 in Spanish about English documents, against 9. The text sent grew by less
+  than 1%. In a handbook of one page, "how many books can a reader borrow?" asked in Spanish was
+  only answered with 0.2. What it does to questions without an answer, and to small collections,
+  is not measured yet.
 - **A stronger embedding model.** Most missed evidence is worded very differently from the
   question. `text-embedding-3-large` was not available for these tests.
 - **Questions about rules that look like requests.** "Can I ask the assistant to write a

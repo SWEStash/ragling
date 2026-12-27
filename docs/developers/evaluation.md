@@ -46,18 +46,15 @@ samples; run it after editing either. `make generate-eval-data` and
 
 ### What `run-eval` does
 
-```bash
-make run-eval
-# or:
-uv run pytest -m evaluation -v
-```
-
-It runs every suite below against the same `rag_eval` collection. Each one is skipped if its dataset is missing.
+It runs every suite below against the same `rag_eval` collection. Each one is skipped if its
+dataset is missing.
 
 **Single-turn suite (`tests/evaluation/test_ragas_metrics.py`):**
+
 1. Loads `eval_dataset_silver.json` (skips if missing)
 2. Verifies the eval DB manifest matches the current embedding model (skips if stale)
-3. For each of 30 sampled Q&A pairs, invokes the real `RAGAssistant` against the `rag_eval` collection
+3. For each of 30 sampled Q&A pairs, invokes the real `RAGAssistant` against the `rag_eval`
+   collection
 4. Collects (question, answer, retrieved contexts, ground truth)
 5. Runs five Ragas metrics and asserts minimum thresholds:
 
@@ -70,7 +67,7 @@ It runs every suite below against the same `rag_eval` collection. Each one is sk
 | Answer Correctness | Does the answer match the reference? |
 
 6. Logs per-pair score distribution and warns on individual pairs below a critical floor (0.30)
-7. Logs scores to Langfuse (if credentials are real): per-question scores to each question's trace (`ragas_*`) and aggregated means to the shared eval run span
+7. Sends the scores to Langfuse, if asked to
 8. Generates a per-question-type breakdown (single-hop vs multi-hop)
 
 **Retrieval suite (`tests/evaluation/test_retrieval_quality.py`):**
@@ -86,6 +83,7 @@ Asks 20 questions the samples do not answer and has the evaluation model judge w
 assistant admits it instead of making something up.
 
 **Multi-turn suite (`tests/evaluation/test_multiturn_metrics.py`):**
+
 1. Loads `eval_multiturn_dataset.json` (skips if missing)
 2. Replays each conversation through the real `RAGAssistant` with LangGraph checkpointing
 3. Runs two groups of metrics:
@@ -106,12 +104,9 @@ assistant admits it instead of making something up.
 | Retrieval Degradation | Quality drop from turn 1 to last turn |
 | Routing Accuracy | Is each message sent down the right path? Averaged by kind, so rare kinds count |
 
-4. Logs scores to Langfuse at three granularities (see [Langfuse Integration](#langfuse-integration)):
-   - Aggregated means → shared eval run span (`ragas_mt_*`)
-   - Per-conversation scores → each conversation's last turn trace (`ragas_mt_*`)
-   - Per-turn scores → each turn's own trace (`ragas_mt_turn_*`)
+4. Sends the scores to Langfuse, if asked to (see [Langfuse integration](#langfuse-integration))
 
-**The eval suite is stateless**: it never seeds or cleans the database.
+The evaluation never adds or removes documents: that is what the `seed` commands do.
 
 ## Golden dataset in Langfuse (optional)
 
@@ -121,7 +116,8 @@ uv run python scripts/upload_eval_dataset_to_langfuse.py
 make upload-eval-langfuse
 ```
 
-Uploads the silver pairs to Langfuse as dataset `rag-eval-golden`. Idempotent — duplicates are skipped. Human reviewers can edit `expected_output.answer` directly in the Langfuse UI.
+Uploads the silver pairs to Langfuse as dataset `rag-eval-golden`. Idempotent — duplicates are
+skipped. Human reviewers can edit `expected_output.answer` directly in the Langfuse UI.
 
 ## Learning from bad answers in production
 
@@ -132,6 +128,7 @@ uv run python scripts/review_low_scoring_traces.py --days 14
 ```
 
 This script:
+
 1. Queries the Langfuse Scores API v3 for `user-feedback` scores with value 0 (thumbs down),
    then reads each trace's **root observation** via the Observations API v2 for the question
    and answer (v4 is observations-first; trace-level input/output is deprecated)
@@ -141,74 +138,30 @@ This script:
 
 ---
 
-## Langfuse Integration
+## Langfuse integration
 
-`make run-eval` logs scores to Langfuse at three granularities. All require real Langfuse credentials in `.env`; if credentials are absent or test keys are detected, logging is silently skipped and tests still pass.
+With Langfuse set up in `.env`, `make run-eval-langfuse` also sends the scores there. Without it, or
+with the test keys, that is skipped.
 
-### Eval run span (shared across both suites)
-
-The `eval_langfuse_client` session fixture (scope: `session`) creates one top-level span for the entire `pytest` invocation:
-
-```
-Trace: eval-run-20260409-120000   ← run_span (kind: eval-run-aggregate)
-  session_id = "eval-run-20260409-120000"
-  tags = ["eval_run:eval-run-20260409-120000", "eval"]
-  environment = "eval"
-```
-
-The span is created with `client.start_observation(as_type="span", ...)` — deliberately
-*not* `start_as_current_observation`, so it never becomes the current OTEL context and
-per-question traces stay one-per-question instead of nesting under the run.
-
-Its `session_id` and tags come from a `propagate_attributes()` scope wrapped around the
-span's creation (SDK v4 removed `span.update_trace()`). Spans inherit propagated attributes
-at creation time, so the scope is closed again immediately — holding it open for the whole
-session would re-session every per-question trace onto the run.
-
-Both single-turn and multi-turn tests attach their aggregated means to **this same span** via `run_span.score_trace()`. This means a single trace in Langfuse shows the full picture: `ragas_faithfulness`, `ragas_mt_topic_adherence`, etc. side by side.
-
-### Score granularity levels
-
-Langfuse scores are trace-level only — there is no session-level score API. The three levels used:
-
-| Level | What it covers | Attachment point | Naming |
-|---|---|---|---|
-| **Run aggregate** | Mean over all samples in a test | `run_span` trace | `ragas_*` / `ragas_mt_*` |
-| **Per conversation** | Score for one replayed conversation | Last turn's `trace_id` | `ragas_mt_*` |
-| **Per turn** | Score for one individual turn | That turn's `trace_id` | `ragas_mt_turn_*` |
-
-For single-turn tests, the "per conversation" and "per turn" levels collapse to one: each question produces one trace, and its score is attached there (naming: `ragas_*`).
-
-### Score naming conventions
-
-| Prefix | Where it appears | Examples |
+| Score of | Is attached to | Names |
 |---|---|---|
-| `ragas_` | Single-turn per-question traces + run aggregate | `ragas_faithfulness`, `ragas_answer_relevancy` |
-| `ragas_mt_` | Multi-turn per-conversation (last turn trace) + run aggregate | `ragas_mt_topic_adherence`, `ragas_mt_conversation_quality` |
-| `ragas_mt_turn_` | Multi-turn per-turn traces | `ragas_mt_turn_faithfulness`, `ragas_mt_turn_answer_relevancy`, `ragas_mt_turn_faithfulness_degradation` |
+| The whole run | A trace called `eval-run-<date and time>` | `ragas_*`, `ragas_mt_*` |
+| One question | Its trace | `ragas_*` |
+| One conversation | The trace of its last turn | `ragas_mt_*` |
+| One turn | Its trace | `ragas_mt_turn_*` |
 
-The `ragas_mt_*` name is shared between the per-conversation trace score and the run-aggregate score. This means you can filter Langfuse by score name `ragas_mt_topic_adherence` and see both the distribution across individual conversations and the overall mean in the same view.
-
-### Trace tagging and discoverability
-
-Every LangGraph invocation in an eval run is tagged with `eval_run:<run_name>` and `"eval"`, and carries `eval_run` in its metadata. This makes all traces from a run filterable via a single tag in the Langfuse UI, independently of which score names you query.
-
-Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`), so all turns of a conversation are grouped under the same Langfuse session. The eval run itself uses `session_id = run_name` so the aggregate span is also discoverable via Sessions view.
-
-### Navigating scores in the Langfuse UI
-
-- **Eval run overview**: filter traces by tag `eval_run:<run_name>`, then open the `eval-run-*` aggregate trace to see all `ragas_*` and `ragas_mt_*` means.
-- **Per-conversation drill-down**: open the last turn's trace of any conversation to see its `ragas_mt_*` scores (topic adherence, conversation quality).
-- **Per-turn drill-down**: open any individual turn trace to see `ragas_mt_turn_faithfulness` and `ragas_mt_turn_answer_relevancy`.
-- **Cross-run comparison**: Langfuse Sessions view groups all runs by `session_id`; each `eval-run-*` session holds its aggregate scores.
+Every trace of a run has the tag `eval_run:<name of the run>`, and the turns of each
+conversation share a session. So filter by that tag to see one run, and open its `eval-run-*`
+trace for the means.
 
 ---
 
 ## Results on the samples
 
-December 2026, GPT-5 mini answering and judging, GPT-5 nano routing, reasoning set to low,
-`text-embedding-3-small`. The columns are the number and size of the chunks sent to the model;
-[decisions.md](decisions.md) explains the change.
+December 2026, with chat models that OpenAI retired that month: GPT-5 mini answering and
+judging, GPT-5 nano routing, reasoning set to low, `text-embedding-3-small`. The columns are the
+number and size of the chunks sent to the model; [decisions.md](decisions.md) explains the
+change.
 
 | Metric | Now: 20 × 256 tokens | Before: 12 × 512 | Before: 8 × 512 |
 |---|---|---|---|
@@ -244,9 +197,9 @@ Read them with care:
 
 ## Benchmark
 
-The samples are too few and too easy to compare search settings. `tests/benchmark` is harder:
-80 look-alike documents, 170 questions and 15 conversations.
-[decisions.md](decisions.md) records what was measured with it and what was decided.
+The samples are too few and too easy to compare search settings. `tests/benchmark` is harder: 80
+look-alike documents, 170 questions and 15 conversations. [decisions.md](decisions.md) records
+what was measured with it and what was decided.
 
 ```bash
 make check-benchmark    # free: every quote is still in its document
@@ -274,10 +227,9 @@ and after changing a model, `RAG_FINAL_K` or the chunk size.
 
 ## Adversarial routing
 
-`tests/evaluation/test_adversarial_routing.py` runs the **real** router model against
-the **real** Langfuse prompt for the running environment and asserts only on
-`route_decision`. Retrieval and generation are stubbed, so each case costs one nano
-call and no seeded collection is needed.
+`tests/evaluation/test_adversarial_routing.py` runs the **real** router model against the prompt
+in use, the one in Langfuse if it is set up, and checks only its decision. Retrieval and
+generation are stubbed, so each case costs one nano call and no seeded collection is needed.
 
 ```bash
 make run-eval-adversarial
@@ -295,30 +247,18 @@ Two sets, and the second matters more:
   user, which is worse than a missed block (the base-prompt role lock is the second
   layer for those).
 
-**Not wired into CI, deliberately.** The router prompt lives in Langfuse and can be
-edited without a commit, so a green CI run would not mean a green production. Treat
-this as the gate to run against the prompt version you are about to promote:
+It is not in CI, because it calls the AI provider. Run it after any change to the router prompt or
+its model. If you keep the prompts in Langfuse, run it on the version you are about to use:
 
-1. push the new version with a non-production label (e.g. `development`);
-2. point the environment at it (`LANGFUSE_TRACING_ENVIRONMENT=development`);
-3. `make run-eval-adversarial`;
-4. only then move the `production` label — to **that exact version**.
+1. Save the new version with a label other than `production`, such as `development`.
+2. Set `LANGFUSE_TRACING_ENVIRONMENT=development`, which is also the label that is read.
+3. Run `make run-eval-adversarial`.
+4. If it passes, move the `production` label to that exact version.
 
-## Quality Thresholds
+## Quality thresholds
 
-They are constants at the top of each test file.
-They are a regression gate for the sample corpus, not a promise about your documents. Set
-your own from a first run on your content.
-
----
-
-## CI integration
-
-The evaluation suite is **not** part of the default CI run — it requires real AI credentials and a seeded DB, making it unsuitable for every PR.
-
-Recommended CI strategy:
-- `pytest -m "not evaluation and not e2e"` — runs on every PR (fast, no external services)
-- `make run-eval` — runs in a scheduled job (single-turn + multi-turn metrics, e.g. weekly)
+They are constants at the top of each test file. They are a regression gate for the sample
+corpus, not a promise about your documents. Set your own from a first run on your content.
 
 ---
 
@@ -341,7 +281,8 @@ that changing a metric does not pay for them again.
 
 ## Traceability
 
-The summary CSV (`reports/eval_summary_*.csv`) includes traceability columns to verify eval completeness:
+The summary CSV (`reports/eval_summary_*.csv`) includes traceability columns to verify eval
+completeness:
 
 | Column | Meaning |
 |---|---|
@@ -351,15 +292,20 @@ The summary CSV (`reports/eval_summary_*.csv`) includes traceability columns to 
 | `scoring_errors` | Ragas metric calls that raised exceptions |
 
 A special `suite=metadata` row at the end of the CSV records dataset sizes and run totals:
+
 - `dataset_single_turn_pairs`, `dataset_single_turn_sampled`
 - `dataset_multiturn_conversations`, `dataset_multiturn_sampled`, `dataset_multiturn_total_turns`
 - `single_turn_rag_llm_calls`, `multiturn_rag_llm_calls`
 
 Use these to confirm that a run completed fully. To ensure reliability against rate limits:
+
 - **Retries & Timeouts**: The eval LLM uses 5 retries and a 180s-900s timeout per call.
-- **Concurrency**: `EVAL_CONCURRENCY` (default 6) limits parallel questions and judgments. Lower it if the provider returns 429 errors.
-- **Failure Gate**: Multi-turn evaluations will explicitly **fail the test** if more than 20% of scoring tasks fail.
-- **Skew Warning**: `aggregate_score` logs a warning if `NaN` values are detected, indicating that the reported mean is based on partial data.
+- **Concurrency**: `EVAL_CONCURRENCY` (default 6) limits parallel questions and judgments. Lower
+  it if the provider returns 429 errors.
+- **Failure Gate**: Multi-turn evaluations will explicitly **fail the test** if more than 20% of
+  scoring tasks fail.
+- **Skew Warning**: `aggregate_score` logs a warning if `NaN` values are detected, indicating
+  that the reported mean is based on partial data.
 
 ---
 
@@ -373,22 +319,27 @@ The embedding model in `.env` changed after the last seed. Run `make seed-eval-d
 
 ### "No successful responses collected"
 The `RAGAssistant` failed to retrieve context for all questions. Check:
+
 - The "rag_eval" collection has rows: `SELECT COUNT(*) FROM rag_eval;`
 - The `document_chunks` table has rows: `SELECT COUNT(*) FROM document_chunks;`
 - Real AI credentials are set in `.env`
 
-### Scoring failures or Skewed Metrics
+### Scoring failures or skewed metrics
 If you see "scoring_errors" in the CSV or warnings about `NaN` values:
+
 - The provider may be rate-limiting the account (429 errors).
 - Set `EVAL_CONCURRENCY=2`, or 1, to mitigate this.
 - Check the `ragas.executor` logs in the test output (piped to `INFO` level) for full tracebacks.
 
 ### A sample file fails to index
 Some formats require system dependencies:
-- **PNG (bias_variance_small.png)**: requires Tesseract. Install with `sudo apt-get install tesseract-ocr`
+
+- **PNG (bias_variance_small.png)**: requires Tesseract. Install with `sudo apt-get install
+  tesseract-ocr`
 - **PPTX, DOCX, PDF**: handled by Docling (pure Python, no extra dependencies)
 
-Failed topics are logged and the seed continues. Re-run `make seed-eval-db` after installing missing dependencies.
+Failed topics are logged and the seed continues. Re-run `make seed-eval-db` after installing
+missing dependencies.
 
 ### Ragas import errors
 Install dev dependencies: `uv sync --group dev`. Ragas requires Python ≥ 3.11.

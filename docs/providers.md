@@ -9,11 +9,39 @@
 | Mistral | `mistral` | `uv sync --extra mistral` | yes |
 | Ollama (local) | `ollama` | `uv sync --extra ollama` | yes |
 
-With Docker, set `EXTRAS="anthropic ollama"` before `docker compose build`.
+With Docker, name the ones you need when you build: `EXTRAS="anthropic ollama" docker compose
+build`.
 
-**How far each is tested.** Unit tests check that every provider builds its clients with
-the right settings. OpenAI and Ollama have also been run for real. If you use another one,
-please report how it goes.
+## Choosing models
+
+You choose two chat models and an embedding model, by the names your provider gives them:
+
+```bash
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=...        # writes the answers
+AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME=...   # routing, titles and summaries. Optional
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=...
+```
+
+- **For answers**, a small current model is enough: the work is mostly reading and quoting.
+- **For the small jobs**, use the cheapest one your provider has. If you leave it empty, the main
+  one does everything.
+- **For embeddings**, choose one that handles your languages. Changing it later means
+  [indexing everything again](developers/indexing.md#7-changing-the-embedding-model).
+
+**Providers retire models**, often within one or two years, and the service stops answering when
+that happens. Watch their announcements, such as [OpenAI's
+list](https://developers.openai.com/api/docs/deprecations). Changing a chat model is one line in
+`.env`.
+
+`.env.example` uses OpenAI's `gpt-6-luna` and `text-embedding-3-small`. We have not measured
+`gpt-6-luna`: the results in this documentation were obtained with GPT-5 mini and GPT-5 nano,
+which OpenAI retired in December 2026 and which it recommends replacing with newer models such
+as this one.
+
+## How far each is tested
+
+Unit tests check that every provider builds its clients with the right settings. OpenAI and
+Ollama have also been run for real. If you use another one, please report how it goes.
 
 The model has to support structured output, because the router depends on it. Small local
 models vary a lot here; try yours with `make run-eval-adversarial`.
@@ -57,10 +85,9 @@ For chat we tried `qwen2.5:3b-instruct` and `qwen3:1.7b`. Things to know:
   it should have refused. Use the largest model your hardware runs comfortably.
 - **Turn reasoning off** with `{"reasoning": false}` in `AI_SERVICE_CHAT_OPTIONS` and
   `AI_SERVICE_CHAT_NANO_OPTIONS`. Some models, such as `qwen3:4b`, ignore it: avoid them.
-- **Context window.** Ollama's default without a GPU is 4,096 tokens, and it cuts longer
-  prompts without an error. Ragling asks for 16,384.
-  To change it: `AI_SERVICE_CHAT_OPTIONS={"num_ctx": 8192}`, and the same in
-  `AI_SERVICE_CHAT_NANO_OPTIONS`.
+- **Context window.** Ollama's default without a GPU is 4,096 tokens, and it cuts longer prompts
+  without an error. Ragling asks for 16,384. To change it: `AI_SERVICE_CHAT_OPTIONS={"num_ctx":
+  8192}`, and the same in `AI_SERVICE_CHAT_NANO_OPTIONS`.
 
 ## Models that reason first
 
@@ -88,19 +115,8 @@ AI_SERVICE_EMBEDDING_DIMENSIONS=768
 ```
 
 Credentials are shared only when both use the same provider. `AI_SERVICE_EMBEDDING_DIMENSIONS`
-must match what the model returns. See
-[changing the embedding model](indexing.md#7-changing-the-embedding-model) before switching
-on a database that already has documents.
+must match what the model returns. See [changing the embedding
+model](developers/indexing.md#7-changing-the-embedding-model) before switching on a database
+that already has documents.
 
-## Adding a provider
-
-Publish a package that exposes a `ProviderSpec` under the entry point group
-`ragling.providers`. No change to Ragling is needed:
-
-```toml
-[project.entry-points."ragling.providers"]
-acme = "ragling_acme:SPEC"
-```
-
-`rag_api/providers/mistral.py` is a short example to copy. A package cannot replace a
-built-in provider.
+To use a provider that is not in the list, see [extending](developers/extending.md#an-ai-provider).

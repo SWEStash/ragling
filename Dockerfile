@@ -37,7 +37,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 # home dir, so that cache is unwritable. Instead of relying on a writable runtime
 # cache, we bake the models into a fixed image path and point docling at it via
 # DOCLING_ARTIFACTS_PATH — the runtime then loads models straight from disk with no
-# HuggingFace download at all (see docs/indexing.md).
+# HuggingFace download at all (see docs/developers/indexing.md).
 ENV DOCLING_ARTIFACTS_PATH=/app/.cache/docling/models
 ENV HF_HOME=/app/.cache/huggingface
 
@@ -63,7 +63,7 @@ USER app
 # This layer only re-runs when the venv changes (i.e. a dependency bump), NOT on every
 # source edit — it sits before the COPY rag_api/ layers below.
 # CAVEAT: this step requires network access to huggingface.co AT BUILD TIME, so the
-# CI/build host must be able to reach it. See docs/indexing.md.
+# CI/build host must be able to reach it. See docs/developers/indexing.md.
 RUN python -c "from pathlib import Path; from docling.utils.model_downloader import download_models; download_models(output_dir=Path('/app/.cache/docling/models'), with_layout=True, with_tableformer=True, with_code_formula=False, with_picture_classifier=False, with_rapidocr=False)"
 
 # Application source — copied LAST so day-to-day code edits only re-run these cheap

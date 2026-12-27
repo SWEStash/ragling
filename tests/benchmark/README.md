@@ -20,6 +20,6 @@ uv run python scripts/benchmark_answers.py --out answers.json  # about 80 cents
 ```
 
 `results-2026-12.json` lists the questions each measured setup got wrong.
-[docs/decisions.md](../../docs/decisions.md) explains the setups and what was decided.
+[docs/developers/decisions.md](../../docs/developers/decisions.md) explains the setups and what was decided.
 
 The company, its people, its models and all figures are fictional.

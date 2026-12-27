@@ -5,7 +5,7 @@
 | `unit` | Nothing | `make test-unit` |
 | `integration` | PostgreSQL with pgvector | `make test-integration` |
 | `e2e` | The above and an AI provider | `make seed-e2e-db && make run-e2e` |
-| `evaluation` | The above and generated datasets | see [evaluation.md](evaluation.md) |
+| `evaluation` | The above and generated datasets | see [evaluation](evaluation.md) |
 
 CI runs the first two on every pull request. The other two cost money and depend on a live
 service, so they are run by hand.
@@ -49,7 +49,7 @@ fixed fake embeddings, so similarity results are repeatable.
 model output varies.
 
 **Benchmark.** Compares search and answer settings on 80 harder documents. It is a set of
-scripts, not tests: see [evaluation.md](evaluation.md#benchmark).
+scripts, not tests: see [evaluation](evaluation.md#benchmark).
 
 ## Conventions
 
