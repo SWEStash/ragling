@@ -3,7 +3,8 @@
 	generate-eval-data generate-multiturn-data check-eval-data run-eval run-eval-csv \
 	run-eval-cached run-eval-langfuse run-eval-adversarial measure-cost upload-eval-langfuse \
 	check-benchmark seed-benchmark run-benchmark-search run-benchmark-answers \
-	seed-own-eval-db generate-own-eval-data run-own-eval
+	seed-own-eval-db generate-own-eval-data run-own-eval \
+	docs docs-serve api-docs
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-26s %s\n", $$1, $$2}'
@@ -25,6 +26,15 @@ test-integration: ## Tests that need PostgreSQL with pgvector
 	uv run pytest -m integration --no-cov
 
 test: test-unit test-integration ## Both of the above
+
+docs: ## Check the documentation and build its website in site/
+	uv run python scripts/build_docs.py
+
+docs-serve: docs ## The same, and show it at http://localhost:8001
+	python3 -m http.server 8001 --bind 127.0.0.1 --directory site
+
+api-docs: ## Write docs/api.md again after changing an endpoint
+	uv run python scripts/generate_api_docs.py
 
 generate-samples: ## Rebuild the sample documents from tests/samples/content
 	uv run python tests/samples/generate.py
