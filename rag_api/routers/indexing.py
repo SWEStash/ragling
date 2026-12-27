@@ -38,8 +38,8 @@ async def list_queue(
     _: None = Depends(require_content_access),
 ):
     """
-    Returns queue items ordered by created_at descending.
-    Optionally filter by status (pending|processing|completed|failed|cancelled).
+    The indexing jobs, latest first. `status_filter` can be `pending`, `processing`,
+    `completed`, `failed` or `cancelled`.
     """
     q = select(IndexingQueue).order_by(IndexingQueue.created_at.desc())
     if status_filter:

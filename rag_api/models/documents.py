@@ -58,7 +58,7 @@ class DocumentPatch(DocumentMetadata):
 
 
 class DocumentInput(BaseModel):
-    kind: str
+    kind: str = Field(description="`file`, `url` or `text`.")
     name: str | None = None
     url: str | None = None
     size: int | None = None
@@ -67,8 +67,8 @@ class DocumentInput(BaseModel):
 class DocumentOut(BaseModel):
     id: UUID
     external_id: str
-    status: str
-    available: bool
+    status: str = Field(description="`pending`, `indexed` or `error`.")
+    available: bool = Field(description="False: hidden from answers.")
     title: str | None
     description: str | None = None
     authors: list[str] = []

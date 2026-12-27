@@ -46,9 +46,8 @@ async def create_feedback(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Submit thumbs-up (score=1) or thumbs-down (score=0) feedback for an AI response.
-    Idempotent: posting the same message_id again updates score and comment.
-    If trace_id is provided, the score is forwarded to Langfuse asynchronously.
+    Rate an answer: 1 for good, 0 for bad. Rating it again replaces the rating.
+    With a `trace_id`, the rating is also sent to Langfuse.
     """
     await require_own_conversation(db, body, current_user)
     feedback = await upsert_feedback(db, body)
@@ -71,7 +70,7 @@ async def get_feedback(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Return the feedback row for a given message_id, scoped to the caller's conversations."""
+    """The rating of an answer in one of the caller's conversations."""
     # Join Feedback → Conversation on Conversation.id == Feedback.thread_id (UUID stored as
     # VARCHAR). Filter by current_user to prevent IDOR. Returns 404 on miss to avoid leaking
     # whether a message_id exists for another user.

@@ -10,10 +10,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class FeedbackInput(BaseModel):
-    message_id: str = Field(..., max_length=255)
-    thread_id: str = Field(..., max_length=255)
+    message_id: str = Field(..., max_length=255, description="The `id` of the answer.")
+    thread_id: str = Field(..., max_length=255, description="The `conversation_id`.")
     trace_id: str | None = Field(default=None, max_length=255)
-    score: int  # 0 = thumbs down, 1 = thumbs up
+    score: int = Field(description="1 for good, 0 for bad.")
     comment: str | None = Field(default=None, max_length=2000)
     feedback_scope: Literal["message", "conversation"] = "message"
 

@@ -98,6 +98,7 @@ async def _get_owned_conversation(
 async def list_conversations_endpoint(
     conversations: list[Conversation] = Depends(list_chat_sessions),
 ):
+    """The caller's conversations, latest first. Archived ones are left out."""
     data = [_db_conv_to_object(conv) for conv in conversations]
     first_id = data[0].id if data else None
     last_id = data[-1].id if data else None
@@ -114,6 +115,7 @@ async def get_conversation_endpoint(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
+    """One conversation, without its messages."""
     conv = await _get_owned_conversation(conversation_id, db, current_user)
     return _db_conv_to_object(conv)
 
@@ -129,6 +131,7 @@ async def update_conversation_endpoint(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Rename or archive a conversation. Only the fields sent change."""
     conv = await _get_owned_conversation(conversation_id, db, current_user)
 
     if body.title is not None:
@@ -160,6 +163,7 @@ async def list_conversation_items_endpoint(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
+    """The messages of a conversation, oldest first, with the sources of each answer."""
     conv = await _get_owned_conversation(conversation_id, db, current_user)
     chat_session = ChatSession(
         assistant=assistant, thread_id=str(conv.id), title=conv.title

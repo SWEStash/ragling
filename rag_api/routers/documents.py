@@ -63,16 +63,25 @@ async def get_document(
 async def submit_document(
     files: Annotated[list[UploadFile], File(max_length=MAX_FILES)] = [],
     urls: Annotated[list[HttpUrlStr], Form(max_length=MAX_URLS)] = [],
-    text: Annotated[str | None, Form()] = None,
-    external_id: Annotated[str | None, Form(min_length=1, max_length=255)] = None,
+    text: Annotated[str | None, Form(description="Plain text or Markdown.")] = None,
+    external_id: Annotated[
+        str | None,
+        Form(min_length=1, max_length=255, description="Your own id for the document."),
+    ] = None,
     title: Annotated[str | None, Form()] = None,
     description: Annotated[str | None, Form()] = None,
     authors: Annotated[list[str], Form()] = [],
     tags: Annotated[list[str], Form()] = [],
-    published_at: Annotated[date | None, Form()] = None,
-    language: Annotated[str | None, Form()] = None,
-    public_url: Annotated[str | None, Form()] = None,
-    available: Annotated[bool, Form()] = True,
+    published_at: Annotated[date | None, Form(description="As YYYY-MM-DD.")] = None,
+    language: Annotated[
+        str | None, Form(description="ISO 639-1 code. Detected when omitted.")
+    ] = None,
+    public_url: Annotated[
+        str | None, Form(description="Where readers can open it. Answers link to it.")
+    ] = None,
+    available: Annotated[
+        bool, Form(description="False indexes it but keeps it out of answers.")
+    ] = True,
     svc: DocumentService = Depends(get_document_service),
 ):
     """Submit content for indexing: files, URLs and text, in any combination.
@@ -128,6 +137,7 @@ async def list_documents(
     offset: Annotated[int, Query(ge=0)] = 0,
     svc: DocumentService = Depends(get_document_service),
 ):
+    """All documents, latest first, hidden ones included."""
     docs = await svc.list_documents(
         external_id=external_id, status=document_status, limit=limit, offset=offset
     )
@@ -136,6 +146,7 @@ async def list_documents(
 
 @router.get("/{document_id}", response_model=DocumentOut)
 async def read_document(doc: DocumentSource = Depends(get_document)):
+    """The state, details and summary of a document."""
     return to_out(doc)
 
 

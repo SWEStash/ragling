@@ -14,4 +14,5 @@ class ConfigResponse(BaseModel):
 async def get_assistant_name(
     settings: Settings = Depends(get_settings),
 ) -> ConfigResponse:
+    """The assistant's name, for your interface."""
     return ConfigResponse(assistant_name=settings.RAG_ASSISTANT_NAME)

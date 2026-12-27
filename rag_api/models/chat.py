@@ -47,12 +47,29 @@ class TextInputItem(BaseModel):
     content: str = Field(..., max_length=MAX_USER_INPUT_CHARS)
 
 
+_IGNORED = "Accepted for compatibility and ignored."
+
+
 class CreateResponseRequest(BaseModel):
-    input: str | list[TextInputItem]
-    conversation_id: str | None = Field(default=None, max_length=64)
-    previous_response_id: str | None = Field(default=None, max_length=64)
-    store: bool = True  # reserved; no-op for now
-    instructions: str | None = Field(default=None, max_length=4000)
+    input: str | list[TextInputItem] = Field(
+        description="The message, up to 8,000 characters. Of a list, only the last item "
+        "is used."
+    )
+    conversation_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Continues that conversation. Without it, a new one starts.",
+    )
+    # Part of the OpenAI Responses format.
+    previous_response_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Has no effect, and is refused without `conversation_id`.",
+    )
+    store: bool = Field(default=True, description=_IGNORED)
+    instructions: str | None = Field(
+        default=None, max_length=4000, description=_IGNORED
+    )
 
     @field_validator("input")
     @classmethod
@@ -104,15 +121,19 @@ class Source(BaseModel):
 
 class ResponseObject(BaseModel):
     object: Literal["response"] = "response"
-    id: str  # message_id
-    created_at: int  # Unix timestamp
+    id: str = Field(description="Id of the message. Use it to rate the answer.")
+    created_at: int = Field(description="Unix time.")
     status: Literal["completed", "in_progress", "failed"] = "completed"
     output: list[AssistantOutputItem]
-    output_text: str  # convenience shortcut
-    conversation_id: str  # thread_id
-    title: str | None = None
-    sources: list[Source]  # the ones cited in the text, and no others
-    trace_id: str | None = None
+    output_text: str = Field(description="The answer, as Markdown.")
+    conversation_id: str = Field(description="Send it back to continue.")
+    title: str | None = Field(default=None, description="Title of the conversation.")
+    sources: list[Source] = Field(
+        description="The ones cited in the text, and no others."
+    )
+    trace_id: str | None = Field(
+        default=None, description="Id of the trace in Langfuse, if it is set up."
+    )
 
 
 # --- Conversation objects ---
@@ -121,7 +142,7 @@ class ResponseObject(BaseModel):
 class ConversationObject(BaseModel):
     object: Literal["conversation"] = "conversation"
     id: str
-    created_at: int  # Unix timestamp
+    created_at: int = Field(description="Unix time.")
     title: str | None = None
     status: Literal["active", "archived"] = "active"
     is_archived: bool = False
@@ -185,7 +206,9 @@ class ListResponse(BaseModel, Generic[T]):
     data: list[T]
     first_id: str | None = None
     last_id: str | None = None
-    has_more: bool = False
+    has_more: bool = Field(
+        default=False, description="Always false: lists are not split in pages."
+    )
 
 
 # ---------------------------------------------------------------------------

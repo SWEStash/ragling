@@ -185,6 +185,7 @@ async def create_response_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),
 ):
+    """Ask something and get the whole answer at once."""
     run_id = uuid4()
     aimessage, sources, trace_id = await chat_session.ask(
         body.input_text, run_id=run_id
@@ -207,6 +208,7 @@ async def create_response_stream_endpoint(
     body: CreateResponseRequest,
     chat_session: ChatSession = Depends(get_chat_session),
 ):
+    """Ask something and get the answer while it is being written."""
     return StreamingResponse(
         _stream_v2_events(chat_session, body.input_text),
         media_type="text/event-stream",
@@ -223,11 +225,10 @@ async def get_response_endpoint(
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
-    """
-    Retrieve a response by conversation ID (response_id = conversation/thread ID).
+    """Read again an answer already given.
 
-    Note: message_id → conversation_id lookup is not yet implemented.
-    Pass the conversation_id as response_id to retrieve the latest (or specific) response.
+    `response_id` is the id of the conversation. The latest answer is returned unless
+    `message_id` says which one.
     """
     try:
         conv_id = UUID(response_id)

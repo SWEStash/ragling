@@ -286,7 +286,7 @@ def _format_source(chunks: list[ContextDoc]) -> str:
     """One source for the prompt: a line that names it, then the text of its chunks.
 
     The metadata and summary stored in front of each chunk are there for search.
-    Answers are as good without them, and cheaper (docs/decisions.md).
+    Answers are as good without them, and cheaper (docs/developers/decisions.md).
     """
     metadata = chunks[0].metadata
     link = _get_public_url(metadata)
