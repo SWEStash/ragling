@@ -16,5 +16,7 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
 - Hidden documents keep their chunks, so all four read paths filter on `available`
   (`docs/rag_architecture.md`, section 10). A new read path needs the filter too.
 - Languages for keyword search are listed twice, in `indexing.py` and `chat.py`.
-- `make seed-*`, `generate-*`, `run-e2e` and `run-eval*` call the AI provider and cost money.
+- Record measurements behind a design choice in `docs/decisions.md`. Any edit of the router
+  prompt changes the search queries it writes: measure search again.
+- `make seed-*`, `generate-*`, `run-e2e`, `run-eval*` and `run-benchmark-*` call the AI provider and cost money.
 - Code, comments and docs in English.

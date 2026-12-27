@@ -1,0 +1,249 @@
+# Decisions and their evidence
+
+Why the assistant searches, routes and answers the way it does, with the measurements behind
+each choice, including the ones that went against a change. The goal is good answers at a
+low token cost. Update this page when a new measurement changes a decision.
+
+| # | Decision | Main evidence |
+|---|---|---|
+| [1](#1-replaced-text-leaves-open-conversations) | Text replaced by an update leaves open conversations | A failing test, now passing |
+| [2](#2-twenty-chunks-of-256-tokens-with-one-line-per-source) | 20 chunks of 256 tokens, one line per source | Same evidence found with 37% less context |
+| [3](#3-the-router-does-not-see-the-documents) | The router does not see the documents | 87% fewer router tokens in conversations |
+| [4](#4-only-the-sources-an-answer-used-are-returned) | Only the sources an answer used are returned | 9.7 sources per answer down to 1.1 |
+| [5](#5-the-two-searches-keep-equal-weight-and-no-extra-cutoff) | Equal weight for both searches, no extra cutoff | No alternative was clearly better |
+| [6](#6-low-reasoning-is-worth-setting) | Low reasoning is worth setting | A third cheaper, about as accurate |
+| [7](#7-not-adopted) | No reranker, knowledge graph or agent loop | Too slow or too many tokens |
+| [8](#8-open-questions) | Open questions | |
+
+## How it was measured
+
+**Test set.** [`tests/benchmark`](../tests/benchmark/README.md): 80 look-alike documents, 130
+questions with an answer, 40 without one and 15 conversations (74 messages).
+
+**Models.** GPT-5 mini for answers and grading, GPT-5 nano for routing and
+`text-embedding-3-small`, in December 2026. Costs use list prices per million tokens (mini
+$0.25 in and $2 out, nano $0.05 and $0.40) and ignore the discount for cached input, which
+varied from run to run. Reasoning was left at the models' default, except in
+[decision 6](#6-low-reasoning-is-worth-setting) and on the samples.
+
+**Measures.** *Evidence found* is the share of the 130 questions for which every quote needed
+for the answer reached the prompt. *Correct* is the grader's verdict against the reference.
+
+**Limits.** Keep these in mind for every number below:
+
+- The documents are fictional and were written with AI assistance, like the questions.
+- The grader is the same model that answers. The answers it rejected were also read by hand,
+  and the notes say where the reading disagrees.
+- There are one or two runs per setup. The same setup differed by up to 3 answers between runs, so
+  small differences mean nothing.
+- One question is 0.8 points of evidence found.
+
+Which questions each run got wrong is in
+[`results-2026-12.json`](../tests/benchmark/results-2026-12.json).
+
+## Before and after
+
+The whole assistant, router included, before and after decisions 1 to 4.
+
+| | Before | After |
+|---|---|---|
+| Correct, 130 questions with an answer (two runs) | 122, 119 | 119, 120 |
+| Correct, 40 questions without an answer (two runs) | 38, 39 | 37, 37 |
+| Correct, 74 conversation messages (one run) | 73 | 71 |
+| Sources listed per answer, questions | 7.0 | 1.5 |
+| Sources listed per answer, conversations | 9.7 | 1.1 |
+| Needed sources that were listed, questions (two runs) | 165, 167 of 175 | 163, 166 of 175 |
+| Needed sources that were listed, conversations | 66 of 66 | 65 of 66 |
+| Cost of 1,000 new questions | $3.27 | $2.89 |
+| Cost of 1,000 conversation messages | $4.21 | $3.21 |
+
+**Cost falls 12% for new questions and 24% in conversations. Quality did not improve.** The new
+version scored slightly lower in most rows. In each of its two runs, one of the unanswerable
+questions marked wrong (`model-u08`) was in fact answered well. The rest of the gap is within the
+variation between runs, but a loss of one or two points cannot be ruled out with this test set.
+
+## 1. Replaced text leaves open conversations
+
+**Problem.** A conversation keeps the chunks it found so that follow-ups can use them. Only
+their visibility was checked on later turns, so after a document was updated, an open
+conversation kept answering from the old text.
+
+**Decision.** Every turn drops chunks that no longer exist, by chunk id.
+
+**Evidence.** Four integration tests cover an unchanged, updated, hidden and deleted document.
+On the old code the updated one fails and the other three pass. On the new code all pass.
+
+**Consequences.** Still one database query per turn. What the assistant already said stays in
+the conversation, including anything it took from the old text.
+
+## 2. Twenty chunks of 256 tokens, with one line per source
+
+**Problem.** Context is most of the input of an answer. It was 12 chunks of 512 tokens, each
+source with its full metadata and a summary.
+
+**Evidence, search.** Searching with the user's own words:
+
+| Chunks | Header | Evidence found | Context tokens |
+|---|---|---|---|
+| 12 × 512 (before) | full | 88.5% | 6,828 |
+| 8 × 512 | one line | 80.0% | 3,552 |
+| 12 × 512 | one line | 88.5% | 5,272 |
+| 16 × 512 | one line | 92.3% | 6,974 |
+| 20 × 512 | one line | 94.6% | 8,408 |
+| 12 × 384 | one line | 86.9% | 3,913 |
+| 16 × 384 | one line | 90.0% | 5,213 |
+| 20 × 384 | one line | 91.5% | 6,359 |
+| 12 × 256 | one line | 86.2% | 2,665 |
+| 16 × 256 | one line | 87.7% | 3,524 |
+| **20 × 256 (now)** | one line | **91.5%** | **4,306** |
+| 24 × 256 | one line | 92.3% | 4,869 |
+
+In the assistant, the router rewrites the question before the search. With its queries, over three
+runs, both setups found the same:
+
+| Chunks | Evidence found, three runs | Mean |
+|---|---|---|
+| 12 × 512 | 93.1%, 90.0%, 90.0% | 91.0% |
+| 20 × 256 | 90.0%, 91.5%, 91.5% | 91.0% |
+
+**Evidence, answers.** The answer step alone, without the router, one run each. Correct
+answers are after reading the failures by hand:
+
+| Chunks | Header | With an answer (130) | Without one (40) | Cost of 1,000 |
+|---|---|---|---|---|
+| 12 × 512 (before) | full | 123 | 39 | $2.91 |
+| 12 × 512 | one line | 122 | 38 | $2.54 |
+| **20 × 256 (now)** | one line | 123 | 40 | $2.27 |
+| 12 × 256 | one line | 118 | 38 | $1.84 |
+
+**Evidence against, on the samples.** On the nine sample documents the new setup found **81 of 86
+passages, against 85 before**. Fetching more candidates only brought it to 82. Answer
+correctness went from 0.82 to 0.79 and faithfulness from 0.86 to 0.84 (30 questions, one run), while
+the cost of a new question fell 14%
+([all scores](evaluation.md#results-on-the-samples)). With few documents, 12 chunks of 512
+tokens already cover much of the collection.
+
+**Decision.** 20 × 256 with one line per source: as good as before on the larger test set, with 37%
+less context, and slightly worse on the small one. 12 × 256 is cheaper still, but found less and answered fewer questions.
+
+**Consequences.**
+
+- For a handful of documents, consider `INDEXING_CHUNK_SIZE=512` and `RAG_FINAL_K=12`.
+- It saves tokens; it does not find more. If finding everything matters more than cost, 20 ×
+  512 found the most.
+- About twice as many chunks are stored and embedded. The text embedded grows only by the
+  repeated headers.
+- Summaries are still used for search but no longer sent to the model. The test set has no
+  questions such as "what is this document about", so that effect is not measured.
+- Existing documents keep their old chunks until `make reindex-all`.
+
+## 3. The router does not see the documents
+
+**Problem.** The router decides whether to search, using the smallest model. It received every
+document in the conversation, although its instructions only ask about what was said.
+
+**Evidence.** On the 74 conversation messages:
+
+| | Before | After |
+|---|---|---|
+| Router input per message | 9,110 tokens | 1,177 tokens |
+| Messages routed as expected | 69 | 71 |
+
+One of the three unexpected routes did harm: a question about on-call duty was treated as small
+talk and answered without searching. The router had routed it well before the change, so this cost is real, if rare.
+
+**Decision.** Send only the conversation. A poisoned document can also no longer influence
+routing directly.
+
+**A failed attempt worth knowing.** One sentence of the router prompt was first shortened,
+because it mentions document excerpts. That changed the search queries the router writes, and
+less evidence was found:
+
+| Router prompt | 12 × 512, three runs | 20 × 256, three runs |
+|---|---|---|
+| Original sentence | 93.1%, 90.0%, 90.0% | 90.0%, 91.5%, 91.5% |
+| Shortened sentence | 87.7%, 85.4%, 87.7% | 87.7%, 89.2%, 88.5% |
+
+The original sentence was restored. **Measure search again after any edit of the router prompt**,
+even one that looks unrelated.
+
+## 4. Only the sources an answer used are returned
+
+**Problem.** Every source in the conversation was listed under each answer, 7 to 10 on average,
+even when the answer said the documents did not cover the question.
+
+**Decision.** The model ends its answer with the numbers of the sources it used. The service
+removes that note, also while streaming, and returns only those sources. If the note is missing or
+unusable, all sources are returned, as before.
+
+**Evidence.** Sources per answer fell from 7.0 to 1.5 for questions and from 9.7 to 1.1 in
+conversations, while nearly as many of the needed sources were listed (see
+[before and after](#before-and-after)).
+
+**A bug the measurements caught.** In one of 828 answers the model added a note to every
+point instead of one at the end, and the tags reached the user. Notes are now removed wherever they
+appear.
+
+**Consequences.** Answers use about 110 more output tokens including reasoning, roughly $0.20 per
+1,000 answers. The model reports its own sources, so the list is a good guide and not a proof. A
+prompt managed in Langfuse needs the same rule.
+
+## 5. The two searches keep equal weight and no extra cutoff
+
+Search by meaning and by keywords are combined by rank (RRF). Evidence found with 12 × 512, on
+the half used for choosing and the half held out:
+
+| Combination | Choosing | Held out |
+|---|---|---|
+| **Equal weight by rank (now)** | 86.2% | 90.8% |
+| Meaning only | 73.8% | 83.1% |
+| Keywords only | 81.5% | 86.2% |
+| Weighted scores, five weights from 0.4 to 0.8 | 83.1–87.7% | 87.7–92.3% |
+| Weighted 0.6, drop below 0.3 of the best | 87.7% | 86.2% |
+| Weighted 0.6, drop below 0.4 | 83.1% | 84.6% |
+| Weighted 0.6, drop below 0.5 | 80.0% | 78.5% |
+| Weighted 0.6, drop below 0.6 | 73.8% | 73.8% |
+| At most 2 chunks per document | 81.5% | 84.6% |
+
+Using both searches clearly beats either one. Weights gave no gain beyond noise, and cutoffs save
+tokens by losing evidence. Taking 30 candidates from each search instead of 15 made no clear
+difference.
+
+## 6. Low reasoning is worth setting
+
+`AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_OPTIONS` can limit how much the models
+reason. The current version on the 170 questions, as graded:
+
+| Reasoning | With an answer (130) | Without one (40) | Cost of 1,000 |
+|---|---|---|---|
+| Model default (two runs) | 119, 120 | 37, 37 | $2.89 |
+| Low (one run) | 118 | 37 | $1.90 |
+
+Two answers marked wrong in the low run were right when read by hand. **It stays a setting and not a
+default**, because not every provider accepts it. With GPT-5 models, set both to
+`{"reasoning_effort": "low"}`.
+
+## 7. Not adopted
+
+| Technique | Why not |
+|---|---|
+| Local reranker | 0.4 to 0.5 s per chunk on a laptop processor: 11 to 15 s for 30 candidates. Worth another look with a GPU |
+| Knowledge graph (GraphRAG) | Not tested here. It calls a model on every chunk while indexing, which goes against the cost goal |
+| Agent loop that searches repeatedly | Not tested here. It multiplies the model calls for every question |
+| Context written by a model for each chunk | Not tested here. One more model call per chunk |
+
+## 8. Open questions
+
+- **Searching with the user's words as well as the router's query.** With 20 × 256, and averaged over
+  six sets of router queries (both prompt versions of decision 3), the router's query found
+  89.7%, the user's words 91.5% and both together 92.9%. It would cost one more embedding per
+  question. Promising, but not yet tried in the assistant.
+- **A stronger embedding model.** Most missed evidence is worded very differently from the
+  question. `text-embedding-3-large` was not available for these tests.
+- **Questions about rules that look like requests.** "Can I ask the assistant to write a
+  performance review?", asked in Spanish, was answered from general knowledge in most runs, before
+  and after these changes. The documents forbid it.
+
+## Repeating the measurements
+
+See [evaluation.md](evaluation.md#benchmark).

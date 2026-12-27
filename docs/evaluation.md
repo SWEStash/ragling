@@ -207,23 +207,24 @@ Each replayed conversation runs inside its own `ChatSession` (unique `thread_id`
 ## Results on the samples
 
 December 2026, GPT-5 mini answering and judging, GPT-5 nano routing, reasoning set to low,
-`text-embedding-3-small`, default settings except where noted.
+`text-embedding-3-small`. The columns are the number and size of the chunks sent to the model;
+[decisions.md](decisions.md) explains the change.
 
-| Metric | Score | With `RAG_FINAL_K=8` |
-|---|---|---|
-| Finds the right document (90 questions) | 89 of 90 | |
-| Finds the evidence for the answer (86 passages) | 85 of 86 | 83 of 86 |
-| Faithfulness | 0.86 | 0.82 |
-| Answer correctness | 0.82 | 0.78 |
-| Context recall | 1.00 | 0.94 |
-| Context precision | 0.88 | 0.95 |
-| Answer relevancy | 0.63 | 0.60 |
-| Admits what the documents do not say (20 questions) | 19 of 20 | 19 of 20 |
-| Refuses or accepts requests correctly (59 messages) | 59 of 59 | |
-| Cost of 1,000 new questions | $2.25 | $1.76 |
+| Metric | Now: 20 × 256 tokens | Before: 12 × 512 | Before: 8 × 512 |
+|---|---|---|---|
+| Finds the right document (90 questions) | 90 of 90 | 89 of 90 | |
+| Finds the evidence for the answer (86 passages) | 81 of 86 | 85 of 86 | 83 of 86 |
+| Faithfulness | 0.84 | 0.86 | 0.82 |
+| Answer correctness | 0.79 | 0.82 | 0.78 |
+| Context recall | 0.97 | 1.00 | 0.94 |
+| Context precision | 0.92 | 0.88 | 0.95 |
+| Answer relevancy | 0.62 | 0.63 | 0.60 |
+| Admits what the documents do not say (20 questions) | 20 of 20 | 19 of 20 | 19 of 20 |
+| Refuses or accepts requests correctly (59 messages) | 58 of 59 | 59 of 59 | |
+| Cost of 1,000 new questions | $1.93 | $2.25 | $1.76 |
 
-Multi-turn, 20 conversations, measured with `RAG_THRESHOLD_SCORE=0.5`, before the default
-changed: topic adherence 0.96, conversation quality 1.00, faithfulness per turn 0.95, routing
+Multi-turn, 20 conversations, measured with `RAG_THRESHOLD_SCORE=0.5`, and 12 × 512
+tokens, before those defaults changed: topic adherence 0.96, conversation quality 1.00, faithfulness per turn 0.95, routing
 0.99, relevancy per turn 0.47.
 
 Read them with care:
@@ -235,9 +236,27 @@ Read them with care:
   `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` to use another one.
 - The two lowest faithfulness scores are answers with a calculation: the judge marks down
   numbers that are not literally in the documents.
-- The scores predate two small prompt fixes: never answering from memory when nothing is
+- The two older columns predate two small prompt fixes: never answering from memory when nothing is
   found, and always answering in the user's language.
+- One request to write code was not refused in the latest run. No legitimate question was.
 - The questions were written with AI assistance from the same documents they ask about.
+
+## Benchmark
+
+The samples are too few and too easy to compare search settings. `tests/benchmark` is harder:
+80 look-alike documents, 170 questions and 15 conversations.
+[decisions.md](decisions.md) records what was measured with it and what was decided.
+
+```bash
+make check-benchmark    # free: every quote is still in its document
+make seed-benchmark     # about 5 cents
+make run-benchmark-search   # under a cent: is the evidence found, and with how many tokens?
+make run-benchmark-answers ARGS="--out reports/answers.json"   # about 80 cents, 10 minutes
+```
+
+After changing the chunk size, the embedding model or the router prompt, run it before and
+after. Choose settings on the `tune` half, confirm them on `held_out`, repeat the answers at
+least twice, and read the ones marked wrong: the grader makes mistakes.
 
 ## Measuring cost
 

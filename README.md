@@ -29,10 +29,10 @@ message queue.
 
 | | Cost per 1,000 | Median time |
 |---|---|---|
-| New questions | $2.25 | 6 s |
-| Follow-up questions | $2.86 | 6 s |
-| Greetings | $0.14 | 3 s |
-| Documents indexed (about 2,000 tokens each) | $0.58 | |
+| New questions | $1.93 | 7 s |
+| Follow-up questions | $2.24 | 7 s |
+| Greetings | $0.12 | 3 s |
+| Documents indexed (about 2,000 tokens each) | $0.57 | |
 
 Measured in December 2026 on the nine sample documents with GPT-5 mini for answers, GPT-5
 nano for the small jobs and `text-embedding-3-small`, all through Azure, with reasoning set to

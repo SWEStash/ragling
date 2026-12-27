@@ -74,7 +74,8 @@ The worker is a background task of the API process.
 3. **Summarize.** One call to the nano model for a document with a single input. With
    several, one per input plus one overall. The call also detects the language. A
    failure is not fatal, and `INDEXING_SUMMARIES_ENABLED=false` skips the step.
-4. **Split** into chunks of `INDEXING_CHUNK_SIZE` tokens (512, with 50 of overlap).
+4. **Split** into chunks of `INDEXING_CHUNK_SIZE` tokens (256, with 30 of overlap;
+   [why](decisions.md#2-twenty-chunks-of-256-tokens-with-one-line-per-source)).
 5. **Embed** each chunk with its context in front:
 
    ```
@@ -128,6 +129,9 @@ and upload the file.
 
 Vectors from different models cannot be compared. After changing
 `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME`, the API logs a warning on start; run
+`make reindex-all`.
+
+A new `INDEXING_CHUNK_SIZE` also applies to existing documents only after
 `make reindex-all`.
 
 If the number of dimensions changes too, set a new `VECTORSTORE_COLLECTION_NAME` as well,

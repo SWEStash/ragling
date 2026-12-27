@@ -6,9 +6,11 @@ start
 :load_memories
 (hydrate user memories + active_context);
 :prune_context
-(drop pool docs that are now hidden);
+(drop pool chunks that were hidden,
+ deleted or replaced);
 :route_query
-(LLM classifies the turn);
+(LLM classifies the turn
+ from the conversation alone);
 
 if (route_decision?) then (casual)
   :respond_casual
@@ -38,7 +40,7 @@ else (retrieve)
   (Reciprocal Rank Fusion, BM25 floor,
    cap RAG_FINAL_K, update active_context);
   :generate
-  (grounded answer + sources);
+  (grounded answer + sources it used);
   stop
 endif
 

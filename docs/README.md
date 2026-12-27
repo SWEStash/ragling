@@ -5,6 +5,7 @@ Developer and operator documentation.
 | Doc | Audience | What's in it |
 |---|---|---|
 | [rag_architecture.md](rag_architecture.md) | Devs, architects | LangGraph topology, state schema, each node, hybrid retrieval + RRF, active-context pool, provider abstraction, full tuning-config table |
+| [decisions.md](decisions.md) | Devs, architects | Why search, routing and answers work as they do, with the measurements for and against |
 | [indexing.md](indexing.md) | Devs | Indexing data model, worker loop, loaders (OCR/PDF/HTML), chunking, BM25 shadow + `metadata_tsv`, config |
 | [providers.md](providers.md) | Everyone | Choosing, mixing and adding AI providers |
 | [security.md](security.md) | Devs, ops | Auth mechanisms (JWT / service key / M2M), authorization, rate limiting, input validation, CORS, pre-prod checklist, known limitations |

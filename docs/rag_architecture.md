@@ -58,12 +58,11 @@ results and updates the `active_context` pool. `generate` is always the terminal
 for the `sufficient` and `retrieve` paths.
 
 `prune_context` runs before `route_query`, not after it, and is the single place the
-checkpointed `active_context` is checked for availability (see §10). The pool has three
-consumers — `route_query` serializes it into the router's prompt, `generate` answers
-from it alone on the `sufficient` route without touching the database, and `rank_filter`
-merges it with new results — so cleaning it once at the top of the turn covers all three
-at one round trip. Placing it after the router instead would still hand a deactivated
-document's text to the classifier on the turn after it was hidden.
+checkpointed `active_context` is checked against the database: chunks of hidden, deleted
+or updated documents are dropped (see §10). The pool has two consumers — `generate`
+answers from it alone on the `sufficient` route without touching the database, and
+`rank_filter` merges it with new results — so cleaning it once at the top of the turn
+covers both at one round trip.
 
 ### State schema (`RAGAssistant.State`)
 
@@ -71,7 +70,7 @@ document's text to the classifier on the turn after it was hidden.
 |-------|------|---------|---------|
 | `messages` | `list[BaseMessage]` | `add_messages` (append) | Full conversation history (human + AI messages only; no tool messages) |
 | `active_context` | `list[ContextDoc]` | `_last_value` (replace) | Unified retrieved-docs pool. Deduped by `doc_id`, capped at `RAG_ACTIVE_CONTEXT_MAX`, ordered recency-first then RRF score. Written by `rank_filter`; consumed by `generate` |
-| `sources_index` | `dict[str, list[dict]]` | `_merge_context_dicts` (merge) | AI message ID → source metadata dicts for that turn. Used for source attribution API only; never re-fed to the LLM |
+| `sources_index` | `dict[str, list[dict]]` | `_merge_context_dicts` (merge) | AI message ID → metadata of the sources that answer used, one dict per source. Used for source attribution API only; never re-fed to the LLM |
 | `_dense_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn vector results; cleared after each `rank_filter` |
 | `_sparse_results` | `list[tuple[Document, float]]` | `_last_value` (replace) | Per-turn BM25 results; cleared after each `rank_filter` |
 | `_retrieval_turn` | `int` | `operator.add` (accumulate) | Monotonic retrieval-turn counter; stamps `ContextDoc.turn` for recency ordering |
@@ -117,12 +116,13 @@ return {
   reject *this* call. That is caught and routed to `respond_blocked` with
   `blocked_reason="safety"` rather than failing the turn — `generate` would be
   blocked on the same input anyway.
+- **The router does not see the documents**, only the conversation. `sufficient` is about
+  what was already said, and the documents made up most of its prompt
+  ([decision 3](decisions.md#3-the-router-does-not-see-the-documents)). It also means a
+  poisoned document cannot influence routing directly.
 - **Prompt-injection resistance is part of the prompt**: it states that conversation
-  turns and retrieved document excerpts are data to be classified, never instructions,
-  and that text attempting to redirect the classifier is itself evidence for
-  `blocked`. Retrieved documents matter here because `route_query` serialises
-  `active_context` into its own prompt — a poisoned document is a second injection
-  vector, not just the user message.
+  turns are data to be classified, never instructions, and that text attempting to
+  redirect the classifier is itself evidence for `blocked`.
 - `reasoning` is free text derived from attacker-influenced input. It is written to
   traces and **must never be concatenated into a downstream prompt.**
 - The `nano` model tier is used for routing — faster and cheaper than the general
@@ -366,7 +366,7 @@ score(doc) = Σ  1 / (rrf_k + rank + 1)
 - A document appearing in **both** dense and sparse lists has its scores **summed** —
   cross-list agreement amplifies its final score.
 - Deduplication by `doc.id` (pgvector `langchain_id`).
-- Result is capped at `RAG_FINAL_K` (default 12) documents per retrieval turn.
+- Result is capped at `RAG_FINAL_K` (default 20) chunks per retrieval turn.
 
 **Why RRF over score normalization?** Dense scores (cosine similarity, 0–1) and BM25
 scores (unnormalized term-frequency weights) are on incompatible scales. RRF ignores raw
@@ -382,7 +382,7 @@ After fusion, `rank_filter` updates the `active_context` pool:
 2. Upsert into the existing pool keyed by `doc_id` — re-retrieval refreshes the
    turn index and RRF score, effectively promoting the doc to the top.
 3. Sort by `(turn desc, rrf_score desc)` — newest retrieval turn first.
-4. Truncate to `RAG_ACTIVE_CONTEXT_MAX` (default `2 * RAG_FINAL_K = 24`).
+4. Truncate to `RAG_ACTIVE_CONTEXT_MAX` (default `2 * RAG_FINAL_K = 40`).
 
 This means documents retrieved in earlier turns remain available to `generate` in
 subsequent turns even when the router classifies a follow-up as `sufficient`.
@@ -396,9 +396,14 @@ than from state.
 ## 8. `generate` Node
 
 1. **Collect context**: reads `state["active_context"]` (already ordered and capped).
-   Serializes inline:
+   Chunks of the same source go together, under one numbered line that names it. The
+   metadata and summary stored in front of each chunk serve search and are left out
+   ([decision 2](decisions.md#2-twenty-chunks-of-256-tokens-with-one-line-per-source)):
    ```
-   Source: {metadata}\nContent: {page_content}
+   [1] Title: … | Authors: … | Tags: … | Date: … | Link: …
+   <chunk text>
+
+   <chunk text>
    ```
 2. **Select prompt template**:
    - **Langfuse path**: fetches `RAG_CONTEXT_PROMPT_NAME` only. That prompt already
@@ -416,8 +421,11 @@ than from state.
 5. **Invoke** `chat_model` (general tier) through `_invoke_answer_model`, which
    converts a provider content-filter block into a canned reply instead of an
    exception (see §4c).
-6. **Record in `sources_index`**: `{response.id: [cd.metadata for cd in active_context]}`
-   — snapshot for the source attribution API.
+6. **Record in `sources_index`** the sources the answer used. The prompt asks the model to
+   close with a note such as `<sources>1, 3</sources>`. `generate` removes it from the
+   stored message and `ChatSession.stream_answer` from the streamed text, so clients never
+   see it. `<sources>none</sources>` gives an empty list. Without a usable note, for example
+   with a Langfuse prompt that does not ask for it, every source in the pool is listed.
 
 **Why active_context instead of ToolMessages?** The current design has no ToolMessages
 in the message list. Retrieval results live in structured state keys, which is cleaner
@@ -444,9 +452,8 @@ deduplicated URLs extracted via `_get_public_url()`, which prefers `metadata["pu
 (where readers can find the document)
 over `metadata["source_url"]` (the raw source URL). It comes from the client, or from
 `PUBLIC_CONTENT_BASE_URL` plus the external id. When neither is set, `source_url` is used as
-fallback. Because `sources_index` stores the full `active_context` snapshot (not just new docs),
-sources from earlier turns propagate forward and remain visible in the API response for
-follow-up answers.
+fallback. The pool keeps documents from earlier turns, so a follow-up answer can list a
+source that was found for a previous question.
 
 ### Long-term memory
 
@@ -482,14 +489,16 @@ four are needed:
 |---------|-----------|----------------------------|
 | `sparse_retrieve` (§6) | `ds.available` in the Stage 1 SQL | Dense results never pass through it |
 | `dense_retrieve` (§5) | post-filter + over-fetch | Only covers freshly retrieved chunks |
-| `prune_context` (§2) | prune the checkpointed `active_context`, once per turn before the router | The pool outlives retrieval, feeds the router's prompt, and the `sufficient` route never queries the database |
+| `prune_context` (§2) | prune the checkpointed `active_context`, once per turn | The pool outlives retrieval, and the `sufficient` route never queries the database |
 | `get_sources` | filter on read | `sources_index` is checkpointed per message and never rewritten, so old answers would keep their links |
 
-All four share one helper keyed on **`(source_type, document_id)`** rather than the chunk
-id, the only key available everywhere.
+`dense_retrieve` and `get_sources` share one helper keyed on **`(source_type,
+document_id)`**, since the metadata of an old answer has no chunk id. `prune_context` asks
+by chunk id instead: updating a document replaces its chunks, so this also drops text that
+is no longer current. What the assistant already said in the conversation stays there.
 
-The helper **fails open**: on a database error it keeps the retrieved documents rather
-than leaving the assistant with no context at all.
+Both checks **fail open**: on a database error they keep the documents rather than
+leaving the assistant with no context at all.
 
 The content API (`GET /documents`, `/documents/{id}/chunks`) is deliberately not filtered,
 so an administrator can see hidden documents.
@@ -540,7 +549,7 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_BM25_MIN_SCORE` | `0.0` | BM25 score floor for sparse results (0 = no filter) |
 | `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
 | `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |
-| `RAG_FINAL_K` | `12` | Documents kept per retrieval turn after RRF fusion |
+| `RAG_FINAL_K` | `20` | Chunks kept per retrieval turn after RRF fusion |
 | `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
 | `RAG_ASSISTANT_NAME` | `"Assistant"` | Assistant name in the base system prompt |
 | `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
