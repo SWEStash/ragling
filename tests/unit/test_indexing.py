@@ -211,6 +211,25 @@ class TestLoadWithDocling:
 
         assert result == []
 
+    async def test_reads_scanned_pages_of_pdfs_and_images(self, monkeypatch):
+        from docling.datamodel.base_models import InputFormat
+
+        from rag_api.config import get_settings
+        from rag_api.services.indexing import _load_with_docling
+
+        monkeypatch.setattr(get_settings(), "OCR_LANGUAGES", "eng+spa")
+        mock_converter = self._make_converter_mock("text of the scan")
+        with patch(
+            "docling.document_converter.DocumentConverter", return_value=mock_converter
+        ) as converter:
+            await _load_with_docling("/tmp/scan.pdf")
+
+        formats = converter.call_args.kwargs["format_options"]
+        for kind in (InputFormat.PDF, InputFormat.IMAGE):
+            options = formats[kind].pipeline_options
+            assert options.do_ocr
+            assert options.ocr_options.lang == ["eng", "spa"]
+
     async def test_propagates_docling_errors(self):
         from rag_api.services.indexing import _load_with_docling
 

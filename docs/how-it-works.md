@@ -25,8 +25,8 @@ flowchart LR
 
 ## When you add a document
 
-1. **Reading.** The text is taken out of the file or web page. Images of text go through text
-   recognition (OCR).
+1. **Reading.** The text is taken out of the file or web page. Scanned pages and images go
+   through text recognition (OCR).
 2. **Splitting.** The text is cut into *chunks* of about 200 words, because a whole document
    would be too much, and too expensive, to send with each question.
 3. **Describing.** A small model writes a summary of the document. The title, authors, tags, date

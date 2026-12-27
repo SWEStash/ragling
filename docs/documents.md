@@ -33,15 +33,13 @@ All of them are in the [API reference](api.md#documents).
 | Kind | Details |
 |---|---|
 | Documents | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), HTML, Markdown and plain text |
-| Scans and photos of text | As images: JPG, PNG, TIFF, BMP, GIF and WebP. The languages they are written in must be in [`OCR_LANGUAGES`](configuration.md#indexing) |
+| Scans and photos of text | PDF, JPG, PNG, TIFF, BMP, GIF and WebP. A scanned page takes several seconds to read. The languages they are written in must be in [`OCR_LANGUAGES`](configuration.md#indexing) |
 | Archives | ZIP and RAR containing any of the above |
 | Web pages | Public ones. Pages that need JavaScript or a login cannot be read: download them and send the file |
 | YouTube | The transcript of the video |
 
 **Not supported:**
 
-- **Scanned PDFs**, those whose pages are pictures and where you cannot select the text. Export the
-  pages as images and send them together, as the `files` of one document.
 - The old Office formats (`.doc`, `.xls`, `.ppt`). Save them in the new ones first.
 
 ## Load a folder

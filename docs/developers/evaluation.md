@@ -334,9 +334,9 @@ If you see "scoring_errors" in the CSV or warnings about `NaN` values:
 ### A sample file fails to index
 Some formats require system dependencies:
 
-- **PNG (bias_variance_small.png)**: requires Tesseract. Install with `sudo apt-get install
+- **PDF and PNG**: require Tesseract. Install with `sudo apt-get install
   tesseract-ocr`
-- **PPTX, DOCX, PDF**: handled by Docling (pure Python, no extra dependencies)
+- **PPTX and DOCX**: handled by Docling (pure Python, no extra dependencies)
 
 Failed topics are logged and the seed continues. Re-run `make seed-eval-db` after installing
 missing dependencies.

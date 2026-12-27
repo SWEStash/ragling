@@ -357,19 +357,14 @@ async def _fetch_youtube_transcript(url: str) -> str:
     return await loop.run_in_executor(None, _get)
 
 
-async def _load_with_docling(
-    path_or_url: str, enable_ocr: bool = False
-) -> list[Document]:
+async def _load_with_docling(path_or_url: str) -> list[Document]:
     """Run Docling DocumentConverter (sync) in a thread-pool executor.
 
     Uses DocumentConverter directly instead of DoclingLoader to avoid the
     langchain_docling plugin registration requirement (allow_external_plugins).
 
-    Args:
-        path_or_url: Local filesystem path or public URL to load.
-        enable_ocr: When True, activates OCR via the Tesseract CLI engine so
-                    that scanned pages inside PDFs are converted to text before
-                    chunking. Requires the `tesseract` binary to be installed.
+    PDFs and images need the `tesseract` binary. In a PDF, Docling runs it only on
+    the parts without text of their own, such as scanned pages and figures.
     """
     loop = asyncio.get_running_loop()
 
@@ -385,11 +380,12 @@ async def _load_with_docling(
             PdfFormatOption,
         )
 
-        pdf_options = PdfPipelineOptions(do_ocr=enable_ocr)
-        if enable_ocr:
-            pdf_options.ocr_options = TesseractCliOcrOptions(
+        pdf_options = PdfPipelineOptions(
+            do_ocr=True,
+            ocr_options=TesseractCliOcrOptions(
                 lang=get_settings().OCR_LANGUAGES.split("+")
-            )
+            ),
+        )
         converter = DocumentConverter(
             format_options={
                 InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options),
@@ -397,7 +393,7 @@ async def _load_with_docling(
             }
         )
 
-        logger.info("Docling processing: %s (ocr=%s)", path_or_url, enable_ocr)
+        logger.info("Docling processing: %s", path_or_url)
         result = converter.convert(path_or_url)
         text = result.document.export_to_markdown()
         if not text.strip():
@@ -628,7 +624,7 @@ async def _load_local_file(path: Path, source_url: str) -> list[Document]:
         if not text.strip():
             raise RuntimeError(f"Empty file: {source_url}")
         return [Document(page_content=text, metadata={"source_url": source_url})]
-    docs = await _load_with_docling(str(path), enable_ocr=suffix in _IMAGE_EXTENSIONS)
+    docs = await _load_with_docling(str(path))
     for doc in docs:
         doc.metadata["source_url"] = source_url
     return docs
@@ -709,9 +705,7 @@ async def _load_source(url: str, settings: Settings) -> list[Document]:
             docling_src = str(tmp_file)
         else:
             docling_src = url
-        docs = await _load_with_docling(
-            docling_src, enable_ocr=ext in _IMAGE_EXTENSIONS
-        )
+        docs = await _load_with_docling(docling_src)
         for d in docs:
             d.metadata["source_url"] = url
     except Exception as exc:

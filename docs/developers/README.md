@@ -6,7 +6,7 @@ the [user guide](../README.md).
 ## Setup
 
 You need Python 3.12 or later, [uv](https://docs.astral.sh/uv/), Docker for the database, and
-Tesseract to read images of text (`sudo apt-get install tesseract-ocr` on Debian and Ubuntu).
+Tesseract to read PDFs and images (`sudo apt-get install tesseract-ocr` on Debian and Ubuntu).
 
 ```bash
 git clone https://github.com/SWEStash/ragling.git && cd ragling
