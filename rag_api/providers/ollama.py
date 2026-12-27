@@ -8,6 +8,9 @@ from rag_api.providers.base import (
 )
 
 DEFAULT_ENDPOINT = "http://localhost:11434"
+# Room for the documents of a long conversation. Without a GPU, Ollama's own default
+# is 4,096 tokens, and it cuts longer prompts without an error.
+DEFAULT_CONTEXT = 16384
 
 
 def build_chat(model: str, config: ProviderConfig, options: ChatOptions):
@@ -17,7 +20,7 @@ def build_chat(model: str, config: ProviderConfig, options: ChatOptions):
         base_url=config.endpoint or DEFAULT_ENDPOINT,
         disable_streaming=not options.streaming,
         client_kwargs={"timeout": options.timeout},
-        **options.extra,
+        **{"num_ctx": DEFAULT_CONTEXT, **options.extra},
     )
 
 

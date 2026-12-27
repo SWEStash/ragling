@@ -131,3 +131,16 @@ def test_filtered_completions_are_recognised(metadata):
 
     message = AIMessage(content="", response_metadata=metadata)
     assert _is_content_filtered_message(message)
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"), [({}, 16384), ({"num_ctx": 8192}, 8192)]
+)
+def test_ollama_context_fits_the_documents(extra, expected):
+    """Ollama's own default is 4,096 tokens without a GPU, and it cuts longer
+    prompts without an error."""
+    pytest.importorskip("langchain_ollama")
+    model = providers.build_chat_model(
+        "ollama", "qwen3:4b", ProviderConfig(), ChatOptions(extra=extra)
+    )
+    assert model.num_ctx == expected
