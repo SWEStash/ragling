@@ -1,0 +1,101 @@
+{
+  "realm": "ragling",
+  "enabled": true,
+  "clientScopes": [
+    {
+      "name": "ragling",
+      "description": "Who the user is, for Ragling",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "included.custom.audience": "ragling"
+          }
+        },
+        {
+          "name": "user id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "config": {
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "documents:manage",
+      "description": "Add, change and delete documents in Ragling",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "web",
+      "name": "The website where people ask",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": [
+        "ragling"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "loader",
+      "name": "The script that uploads documents",
+      "publicClient": false,
+      "secret": "loader-example-secret",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "defaultClientScopes": [
+        "ragling",
+        "documents:manage"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "ada",
+      "enabled": true,
+      "firstName": "Ada",
+      "lastName": "Example",
+      "email": "ada@example.org",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "ada",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

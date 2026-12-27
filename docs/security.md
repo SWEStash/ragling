@@ -2,27 +2,79 @@
 
 ## 1. Overview
 
-Ragling is a backend. It trusts the services that call it to authenticate their own users,
-and it expects a TLS proxy in front of it. Three kinds of caller exist: your frontend or
-gateway acting for a user, a trusted backend acting for a user, and machines that manage
-content. Each has its own credential.
+Ragling is a backend. It leaves logging people in to your identity provider or to your own
+backend, and it expects a TLS proxy in front of it. Three kinds of caller exist: people, a
+trusted backend acting for them, and whoever manages the content. Each has its own
+credential.
 
 ---
 
 ## 2. Authentication
 
-Enforced in `rag_api/dependencies.py`, with helpers in `rag_api/services/auth.py`.
+Ragling does not keep accounts or passwords. It checks who is calling, in one of these ways:
 
-### 2.1 User JWT
+| Who calls | Sends | Configure |
+|---|---|---|
+| People, through your identity provider | `Authorization: Bearer` with its token | [`AUTH_PROVIDER=oidc`](#21-your-identity-provider-openid-connect) |
+| People, through your own backend | `Authorization: Bearer` with a token it signs | [`AUTH_PROVIDER=shared_secret`](#22-tokens-signed-by-your-backend), the default |
+| A trusted backend, such as a chat bot | `X-Service-Key` and `X-User-Id` | [`TRUSTED_SERVICE_KEY`](#23-trusted-service-key) |
+| Scripts that manage documents | `X-API-Key`, or a token with a permission | [`M2M_API_KEYS`, `AUTH_CONTENT_SCOPE`](#24-managing-content) |
 
-- **Header**: `Authorization: Bearer <token>`
-- **Algorithm**: HS256, signed with `ASSISTANT_JWT_SECRET`
+People can use the chat, conversation, memory and feedback endpoints. The document and
+indexing endpoints are only for whoever manages content.
+
+If you have no identity provider and no backend with users, run one next to Ragling.
+[`examples/keycloak`](../examples/keycloak/README.md) is a working setup to start from.
+
+`AUTH_PROVIDER` takes one value, so all tokens come from one place. To accept several
+providers, put one in front that connects to the others, such as Keycloak. The service key
+and the API keys work together with any of them. The code is in `rag_api/auth/`.
+
+### 2.1 Your identity provider (OpenID Connect)
+
+Works with Keycloak, Auth0, Google, Authentik, Zitadel, Okta and any other that follows the
+standard. Your website logs people in and sends their token; Ragling checks it with the
+provider's public keys. Nothing secret is stored here.
+
+```bash
+AUTH_PROVIDER=oidc
+AUTH_OIDC_ISSUER=https://id.example.org/realms/main
+AUTH_OIDC_AUDIENCE=ragling
+```
+
+| Setting | What to put |
+|---|---|
+| `AUTH_OIDC_ISSUER` | The `iss` of the tokens, character by character: a final `/` counts. Must be `https` in production |
+| `AUTH_OIDC_AUDIENCE` | The `aud` of the tokens meant for Ragling. Several can be separated by commas. Usually you register Ragling as an API or resource in the provider; with those that only give ID tokens for this, such as Google, it is the client id of your website |
+| `AUTH_OIDC_USER_CLAIM` | What identifies the person. `sub` by default. If you change it, pick something that never changes and is never given to someone else: **not the email** |
+| `AUTH_OIDC_JWKS_URL` | Where the public keys are. Only needed when `<issuer>/.well-known/openid-configuration` cannot be reached from the server, as in some Docker networks |
+
+- The token has to be a JWT. For opaque tokens, write [your own method](#26-another-method).
+- Accepted algorithms: RS, PS and ES (256, 384, 512) and EdDSA. Never HS256.
+- `exp`, `iss`, `aud` and the user claim are required. Clocks may differ by 30 seconds.
+- Keys are fetched when the first token arrives, and again every hour or when an unknown key
+  appears, at most once every 30 seconds. If the provider is down, the known keys stay in
+  use. With none yet, the answer is `503`.
+- A token is valid until it expires, even if the person logs out. Keep them short, about
+  5 to 15 minutes.
+- If browsers call the API directly, add your website to `BACKEND_CORS_ORIGINS`.
+
+### 2.2 Tokens signed by your backend
+
+For a website that already has its own users: its server signs a short token for each of
+them, for example from a NextAuth session.
+
+- **Algorithm**: HS256, with `ASSISTANT_JWT_SECRET`, a secret that only your server and
+  Ragling know. It must never reach the browser
 - **Required claims**: `sub` (your user id) and `exp`
-- **Optional claim**: `name`. Stored once as a memory so the assistant can use it; cut to
-  one line of 100 characters because it becomes part of the prompt
-- `401` when expired or invalid, `500` when the secret is not configured
 
-### 2.2 Trusted service key
+With both this method and 2.1, the optional `name` claim is stored once as a memory so the
+assistant can use it. It is cut to one line of 100 characters because it becomes part of the
+prompt.
+
+Invalid and expired tokens get a `401`. The reason is in the log, not in the response.
+
+### 2.3 Trusted service key
 
 For a backend that identifies users itself, such as a chat bot.
 
@@ -30,30 +82,64 @@ For a backend that identifies users itself, such as a chat bot.
 - **Secret**: `TRUSTED_SERVICE_KEY`, compared in constant time
 - Whoever holds this key can act as any user. Leave it unset if you do not need it
 
-### 2.3 Machine-to-Machine API Keys
+### 2.4 Managing content
 
-Machines that manage content authenticate with static API keys.
+`require_content_access()` in `rag_api/dependencies.py` accepts either of these. The document
+endpoints check it before reading the request body.
 
-- **Header**: `X-API-Key: <key>`
-- **Config**: `M2M_API_KEYS` — comma-separated list of accepted keys
-- **Validation**: constant-time comparison against each key in the list
-- **Implementation**: `require_api_key()` in `rag_api/dependencies.py`
-- No key scoping — all M2M keys grant identical access to all M2M endpoints
-- Raises `401 Unauthorized` if the header is missing or the key is not in the list
-- Raises `500 Internal Server Error` if `M2M_API_KEYS` is not configured
-- The document endpoints check the key before reading the request body
+- **API keys.** `X-API-Key` with one of the keys in `M2M_API_KEYS`, separated by commas and
+  compared in constant time. The simplest option.
+- **Tokens with a permission.** Set `AUTH_CONTENT_SCOPE`, for example to `documents:manage`,
+  and give that scope in your provider only to the clients or people who manage content. It is
+  read from the `scope`, `scp` or `permissions` claim. Scripts get their token with the
+  *client credentials* flow. Off unless you set it. **Do not let clients request the scope
+  freely:** in some providers, any user of a client could then obtain it.
 
-### 2.4 User Identity and Lazy Creation
+Both give full access to all documents. A valid token without the scope gets a `403`.
 
-When a user authenticates for the first time (regardless of mechanism), a `User` row is
-inserted into the database with the resolved `external_id`. Subsequent requests reuse the
-same row.
+### 2.5 User identity
 
-- Internal `user.id` (UUID) is used for all ownership checks
-- `user.external_id` is the `sub` claim or the `X-User-Id` value, exactly as received. Use
-  one id scheme across both, or the same person becomes two users
+The first time somebody calls, a `User` row is created with their id. Ownership checks use
+the internal `user.id`, and `user.external_id` keeps the id exactly as received.
 
-### 2.5 Development Mode Bypass
+- Use the same ids in every method. If the bot sends an email in `X-User-Id` and the website
+  a `sub`, the same person becomes two users.
+- **Changing `AUTH_PROVIDER` on a service already in use changes the ids.** People lose sight of
+  their conversations unless you update `users.external_id`. And if the new provider hands out
+  an id that somebody else had, such as `42`, they would get that person's conversations.
+
+### 2.6 Another method
+
+For anything else, such as opaque tokens or a session service, publish a package that exposes
+an `AuthSpec` under the entry point group `ragling.auth`, and choose it by name in
+`AUTH_PROVIDER`:
+
+```toml
+[project.entry-points."ragling.auth"]
+acme = "ragling_acme:SPEC"
+```
+
+```python
+from rag_api.auth import AuthSpec, AuthUnavailable, Identity, InvalidToken
+
+
+def build(settings):  # once, at startup
+    async def authenticate(token: str) -> Identity:
+        session = await look_up(token)  # raise AuthUnavailable if it cannot be checked
+        if session is None:
+            raise InvalidToken("unknown session")
+        return Identity(user_id=session.user_id, name=session.name)
+
+    return authenticate
+
+
+SPEC = AuthSpec(name="acme", build=build)
+```
+
+It must be fast, or keep a cache: it runs on every request. `scopes` in `Identity` is what
+`AUTH_CONTENT_SCOPE` is compared with.
+
+### 2.7 Development Mode Bypass
 
 Setting `OVERRIDE_AUTH_DISABLED=True` (via environment variable or `.env`) disables all
 authentication and returns a fixed `"dev-user"` identity. This bypass is only active when
@@ -105,18 +191,16 @@ Two tiers are enforced. They are applied as FastAPI dependencies injected via th
 | Tier | Endpoints | Rate limit key | Defaults |
 |---|---|---|---|
 | **LLM Generation** | `POST /chat/responses/`, `POST /chat/responses/stream` | `user.id` | 5 req/min · 50 req/day |
-| **M2M / Internal** | All `/indexing/*`, all `/documents/*` | SHA-256(api_key)[:16] | 100 req/min |
+| **M2M / Internal** | All `/indexing/*`, all `/documents/*` | SHA-256(api_key)[:16], or the owner of the token | 100 req/min |
 
 The M2M key stored in the rate limiter is the first 16 hex characters of the SHA-256 hash
 of the raw API key. The raw key never reaches the storage layer.
 
 ### 4.3 Why Only Two Tiers
 
-This API is internal and its consumers are secured services accessed only by authenticated
-users. Rate limiting conversations, memory, or feedback endpoints would add overhead (~5 µs
-per request for an in-memory counter check) with negligible security benefit at this threat
-level — those endpoints are never called by untrusted callers and carry no significant
-per-request cost.
+Conversations, memory and feedback only read or write a few rows of the caller's own data, so
+they are not limited here. If browsers call the API directly, limit them in your proxy, which
+can also stop callers without a valid token.
 
 The two tiers that are enforced address the two meaningful abuse vectors:
 
@@ -125,15 +209,12 @@ The two tiers that are enforced address the two meaningful abuse vectors:
   dual limit bounds both burst and sustained abuse.
 - **M2M flood** — a client in a loop could queue endless indexing jobs, each costing money.
 
-If the threat model changes (e.g., the API is exposed more broadly), rate limiting should
-be extended to read and write endpoints as well.
-
 ### 4.4 Fixed-Window Trade-off
 
 Fixed windows are O(1) per check and compatible with Redis atomic operations. The trade-off
 is that a user can produce up to 2× the per-minute limit across a window boundary (exhaust
 the tail of one window, then immediately exhaust the head of the next). Given the
-conservative defaults and the internal deployment context, this is acceptable.
+conservative defaults, this is acceptable.
 
 ### 4.5 Configuration
 
@@ -143,7 +224,7 @@ conservative defaults and the internal deployment context, this is acceptable.
 | `RATE_LIMIT_STORAGE_URI` | `"memory://"` | Storage backend URI (`memory://` or `redis://host:6379/0`) |
 | `RATE_LIMIT_LLM_PER_MINUTE` | `5` | LLM tier burst cap per user per minute |
 | `RATE_LIMIT_LLM_PER_DAY` | `50` | LLM tier sustained cap per user per day |
-| `RATE_LIMIT_M2M_PER_MINUTE` | `100` | M2M tier cap per hashed API key per minute |
+| `RATE_LIMIT_M2M_PER_MINUTE` | `100` | M2M tier cap per API key or token owner per minute |
 
 ---
 
@@ -195,7 +276,9 @@ this header should be removed to avoid leaking timing information.
 
 Before deploying to production, verify the following:
 
-- `ASSISTANT_JWT_SECRET` is a strong random secret (≥ 32 bytes). Compromise of this
+- With `AUTH_PROVIDER=oidc`: tokens issued for another app of the same provider are refused
+  (try one), and `AUTH_CONTENT_SCOPE`, if set, is only granted to those who manage content.
+- With `AUTH_PROVIDER=shared_secret`: `ASSISTANT_JWT_SECRET` is a strong random secret (≥ 32 bytes). Compromise of this
   secret allows any party to mint valid user tokens — treat it as a root credential.
 - `M2M_API_KEYS` uses one key per caller (website, scripts, etc.) rather than a single
   shared key. Separate keys allow individual revocation without rotating everything.
@@ -217,16 +300,17 @@ Before deploying to production, verify the following:
 ## 8. Known Limitations
 
 **HS256 is symmetric.** Any party that obtains `ASSISTANT_JWT_SECRET` can mint valid user
-tokens. If the gateway ever becomes a third-party service or the secret is shared with
-untrusted parties, migrating to RS256 (asymmetric) would reduce the blast radius of a
-compromise.
+tokens. `AUTH_PROVIDER=oidc` does not have this problem.
+
+**Tokens cannot be revoked one by one.** They work until they expire.
 
 **M2M keys are unscoped.** All API keys in `M2M_API_KEYS` grant identical permissions.
 There is no way to restrict a key to a subset of M2M endpoints (e.g., read-only access to
 the indexing queue).
 
 **No key expiration or rotation mechanism.** M2M API keys and the trusted service key are
-static. Key rotation requires updating the environment variable and restarting the service.
+static. Rotation requires updating the environment variable and restarting the service.
+Scripts can use expiring tokens instead ([2.4](#24-managing-content)).
 
 **In-memory rate limit counters reset on restart.** With `MemoryStorage`, a process restart
 clears all counters. This is a minor window for abuse immediately after a restart. Redis

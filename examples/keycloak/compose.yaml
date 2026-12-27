@@ -1,0 +1,26 @@
+# Ragling with Keycloak, to try user login. See README.md in this folder.
+# Not for production: Keycloak runs in development mode with published passwords.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The address in the tokens, whoever asks for them.
+      KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8080}
+    volumes:
+      # Relative to the main compose.yaml
+      - ./examples/keycloak/realm.json:/opt/keycloak/data/import/realm.json:ro
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8080}:8080"
+
+  api:
+    environment:
+      OVERRIDE_AUTH_DISABLED: "false"
+      AUTH_PROVIDER: oidc
+      AUTH_OIDC_ISSUER: http://localhost:${KEYCLOAK_PORT:-8080}/realms/ragling
+      AUTH_OIDC_AUDIENCE: ragling
+      AUTH_CONTENT_SCOPE: documents:manage
+      # Inside Docker, localhost is not Keycloak: say where the keys are.
+      AUTH_OIDC_JWKS_URL: http://keycloak:8080/realms/ragling/protocol/openid-connect/certs

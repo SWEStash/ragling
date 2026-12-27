@@ -9,6 +9,7 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
   `rag_api/providers/`.
 - Importing app modules builds settings, engines and clients. In unit tests import them
   inside the test, after the fixtures in `tests/conftest.py`.
+- Ways to verify tokens live in `rag_api/auth/`, one module each, chosen with `AUTH_PROVIDER`.
 - The prompts in `services/chat.py` are used whenever Langfuse is off or unreachable. Keep
   them in step with any prompt edited in Langfuse.
 - The router classifies what the user is doing, never the subject. When in doubt it must

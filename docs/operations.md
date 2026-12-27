@@ -64,7 +64,8 @@ These are the ones to decide first:
 | `AI_SERVICE_CHAT_NANO_DEPLOYMENT_NAME` | A cheaper one for routing, titles and summaries. Optional, but it saves money |
 | `AI_SERVICE_CHAT_OPTIONS`, `AI_SERVICE_CHAT_NANO_OPTIONS` | `{"reasoning_effort": "low"}` with GPT-5 models. [It cuts the cost by a third](decisions.md#6-low-reasoning-is-worth-setting) |
 | `AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME`, `AI_SERVICE_EMBEDDING_DIMENSIONS` | The embedding model and its vector size. Choose well: changing it later means indexing everything again |
-| `M2M_API_KEYS`, and access for your users | See [security](security.md) |
+| `M2M_API_KEYS` | The key your scripts use to manage documents: `openssl rand -hex 32` |
+| `AUTH_PROVIDER` and what it needs | How your users identify themselves: with your [identity provider](security.md#21-your-identity-provider-openid-connect), or through [your own backend](security.md#22-tokens-signed-by-your-backend) |
 | `OCR_LANGUAGES` | Languages of your scanned documents, such as `eng+fra`. Rebuild after changing it |
 | `DEFAULT_LANGUAGE` | Used when the language of a text cannot be detected |
 | `RATE_LIMIT_LLM_PER_MINUTE`, `RATE_LIMIT_LLM_PER_DAY` | How much each user can ask, and so how much they can cost you |
@@ -190,6 +191,7 @@ version can require restoring the backup, because the database may have changed.
 | A document stays `pending` | The queue is processing another one, or the last attempt failed and it is waiting to retry. See the queue and `docker compose logs api` |
 | A document has `failed_inputs` | That file or page could not be read. Pages that need JavaScript cannot: download and upload them |
 | It says the documents do not cover something they do | Look at `GET /documents/{id}/chunks`. If the text is wrong, it was not read well, often a scan in a language missing from `OCR_LANGUAGES`. If it is right, lower `RAG_THRESHOLD_SCORE` or raise `RAG_FINAL_K` |
-| `401` on chat endpoints | The token or key is missing or not valid. See [security](security.md#2-authentication) |
+| `401` on chat endpoints | The token or key is missing or not valid. `docker compose logs api \| grep refused` says why, often a different issuer or audience. See [authentication](security.md#2-authentication) |
+| `503` "Tokens cannot be verified" | The identity provider cannot be reached, or `AUTH_OIDC_ISSUER` is not written as the provider does. The log says which |
 | `429` | A [rate limit](security.md#4-rate-limiting), yours or the provider's |
 | Answers from local models ignore the documents or the rules | A small model, or a context window set too low. See [local models](providers.md#local-models-with-ollama) |

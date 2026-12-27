@@ -13,8 +13,8 @@ System_Ext(langfuse, "Langfuse", "Prompts & tracing")
 
 Container_Boundary(api, "FastAPI app") {
     Component(routers, "Routers", "rag_api/routers/*", "base -> chat {responses, conversations, memory}, documents, feedback, indexing, config")
-    Component(deps, "Dependencies", "rag_api/dependencies.py", "DI wiring, auth resolution (JWT / service key / API key), rate limiter, app lifespan")
-    Component(auth_svc, "Auth service", "services/auth.py", "Verifies HS256 JWT, service key, M2M keys")
+    Component(deps, "Dependencies", "rag_api/dependencies.py", "DI wiring, auth resolution (bearer token / service key / API key), rate limiter, app lifespan")
+    Component(auth_svc, "Auth service", "rag_api/auth/", "Verifies bearer tokens (OIDC, shared secret or plugin) and static keys")
     Component(ratelimit, "Rate limiter", "services/rate_limit.py", "LLM per-minute/day + M2M per-minute tiers")
     Component(chat_svc, "Chat service", "services/chat.py", "RAGAssistant (LangGraph) + ChatSession orchestration")
     Component(ai_svc, "AI service", "services/ai.py", "Provider-agnostic model factory over rag_api/providers — the only place models are created")

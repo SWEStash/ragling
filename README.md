@@ -101,8 +101,9 @@ It has no user interface: it is an API for your website, app or chat bot.
 | `/api/v1/chat/conversations/`, `/api/v1/chat/memory/` | A user's conversations and memories |
 | `POST /api/v1/feedback/` | Rate an answer |
 
-Content endpoints take `X-API-Key`. Chat endpoints take a JWT signed by your own backend, or
-a service key. See [security](docs/security.md).
+Chat endpoints take a token from your identity provider (any with OpenID Connect, such as
+Keycloak, Auth0 or Google) or from your own backend. Content endpoints take an API key, or a
+token with permission. See [authentication](docs/security.md#2-authentication).
 
 ## Before using it with real people
 
