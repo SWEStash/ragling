@@ -29,10 +29,13 @@ Langfuse, [they must ask for citations](docs/developers/architecture.md#4d-promp
   `document_id`.
 - Answers use less text for the same evidence: 20 chunks of 256 tokens.
 - Vector search uses an HNSW index.
+- `RAG_THRESHOLD_SCORE` is 0.1 by default. If your `.env` sets it, compare.
 - An indexing job interrupted by a crash is taken up again.
 
 ### Fixed
 
+- Scanned PDFs are read. Every PDF now needs Tesseract, which the Docker image includes.
+- Questions in a language different from the documents' are answered much more often.
 - Text replaced or removed from a document no longer stays in open conversations.
 - Requests for tables, files and examples about the user's own work are no longer refused.
 - When nothing is found, the assistant says so and does not answer from memory.

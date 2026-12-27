@@ -63,14 +63,12 @@ ready for real users, see [installing and running it](docs/operations.md).
 
 ## What it does
 
-- **Reads** PDF, Word, PowerPoint, Excel, HTML, Markdown, text, images of text, ZIP and RAR files,
-  web pages and YouTube transcripts. [Scanned PDFs](docs/documents.md#what-it-can-read) have to
-  be sent as images.
+- **Reads** PDF, Word, PowerPoint, Excel, HTML, Markdown, text, scans, ZIP and RAR files, web
+  pages and YouTube transcripts. See [what it can read](docs/documents.md#what-it-can-read).
 - **Cites** the exact documents each statement comes from, and says so when they do not have the
   answer.
 - **Keeps** conversations, remembers facts about each user, and streams its answers.
-- **Answers in the user's language**, whichever language the documents are in. For that mix, see
-  [`RAG_THRESHOLD_SCORE`](docs/configuration.md#search).
+- **Answers in the user's language**, whichever language the documents are in.
 - **Accepts your logins**, from any OpenID Connect provider such as Keycloak, Auth0 or Google,
   or from [your own backend](docs/authentication.md).
 - **Lets you check it**, with an evaluation you can [run on your own

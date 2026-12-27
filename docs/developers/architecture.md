@@ -267,12 +267,11 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 
 - **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) over the vectors of
   the configured embedding model.
-- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped before entering
+- **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.1) are dropped before entering
   `rank_filter`. The right value depends on the embedding model. With `text-embedding-3-small`,
-  0.5 dropped useful passages, above all when the question and the document were in different
-  languages. Even 0.3 can drop them when a short document mixes topics; see the [open
-  question](decisions.md#8-open-questions). `tests/evaluation/test_retrieval_quality.py`
-  measures this for the cost of a few embedding calls.
+  0.3 dropped useful passages when the question and the document were in different languages;
+  see [decision 7](decisions.md#7-lower-limit-of-similarity-01).
+  `tests/evaluation/test_retrieval_quality.py` measures this for the cost of a few embedding calls.
 - **Candidate count**: `RAG_RETRIEVAL_K × RAG_DENSE_OVERFETCH` (default 15 × 3 = 45)
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
 - **Availability filter**: unlike the sparse path, the vector search cannot join

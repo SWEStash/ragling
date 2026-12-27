@@ -112,8 +112,8 @@ have changed.
 | The service stops at start with "Insecure production config" | A secret is missing or too short. The message names it |
 | "... is not installed. Run: uv sync --extra ..." | The image lacks your provider. Build it with `EXTRAS="..." docker compose build` |
 | A document stays `pending` | The queue is processing another one, or the last attempt failed and it is waiting to retry. See the queue and `docker compose logs api` |
-| A document has `failed_inputs` | That file or page could not be read. The usual ones are [scanned PDFs](documents.md#what-it-can-read) and pages that need JavaScript |
-| It says the documents do not cover something they do | [Look at the text that was read](documents.md#check-what-was-read). If it is wrong, the usual reason is an image in a language missing from `OCR_LANGUAGES`. If it is right, lower `RAG_THRESHOLD_SCORE` to `0.2`, above all when people ask in a language different from the documents', or raise `RAG_FINAL_K` |
+| A document has `failed_inputs` | That file or page could not be read. The usual ones are web pages that need JavaScript, and PDFs or images when Tesseract or a language of `OCR_LANGUAGES` is not installed. See `docker compose logs api` |
+| It says the documents do not cover something they do | [Look at the text that was read](documents.md#check-what-was-read). If it is wrong, the usual reason is a scan in a language missing from `OCR_LANGUAGES`. If it is right, raise `RAG_FINAL_K`. With another embedding model, try a lower `RAG_THRESHOLD_SCORE` too |
 | Answers have no sources | The prompt in Langfuse does not [ask for citations](developers/architecture.md#4d-prompts-in-langfuse) |
 | Port 8000 is in use | Set `API_PORT` in `.env` to another one |
 | The database refuses the password after you changed it | It keeps the one from the first start. Change it there too, with `ALTER USER` |

@@ -82,7 +82,7 @@ They also cap what each user can cost you.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `OCR_LANGUAGES` | `eng` | Languages of the text in images, as [Tesseract codes](https://tesseract-ocr.github.io/tessdoc/Data-Files-in-different-versions.html) joined by `+`: `eng+fra`. Rebuild the image after changing it |
+| `OCR_LANGUAGES` | `eng` | Languages of the text in scans and images, as [Tesseract codes](https://tesseract-ocr.github.io/tessdoc/Data-Files-in-different-versions.html) joined by `+`: `eng+fra`. Rebuild the image after changing it |
 | `INDEXING_SUMMARIES_ENABLED` | `true` | `false` saves one model call per document, and search finds a little less |
 | `INDEXING_CHUNK_SIZE` | `256` | Size of the chunks in tokens. Existing documents change after `make reindex-all` |
 | `INDEXING_CHUNK_OVERLAP` | `30` | Tokens repeated between one chunk and the next |
@@ -104,7 +104,7 @@ The defaults were [measured](developers/decisions.md). Change one at a time and
 | Setting | Default | What it does |
 |---|---|---|
 | `RAG_FINAL_K` | `20` | Chunks sent to the model. Fewer is cheaper; more finds more |
-| `RAG_THRESHOLD_SCORE` | `0.3` | How similar in meaning, from 0 to 1, a chunk must be. Lower it, for example to `0.2`, if people ask in a language different from the documents' and things are not found. It depends on the embedding model |
+| `RAG_THRESHOLD_SCORE` | `0.1` | How similar in meaning, from 0 to 1, a chunk must be. A higher value misses questions asked in a language different from the documents'. It depends on the embedding model |
 | `RAG_RETRIEVAL_K` | `15` | Candidates taken from each of the two searches |
 | `RAG_ACTIVE_CONTEXT_MAX` | twice `RAG_FINAL_K` | Chunks kept during a conversation |
 | `RAG_BM25_MIN_SCORE` | `0.0` | Minimum score in the search by words. `0` does not filter |

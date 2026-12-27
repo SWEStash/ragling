@@ -12,8 +12,9 @@ low token cost. Update this page when a new measurement changes a decision.
 | [4](#4-answers-cite-their-sources-and-only-those-are-returned) | Answers cite their sources, and only those are returned | 9.7 sources per answer down to 1.1 |
 | [5](#5-the-two-searches-keep-equal-weight-and-no-extra-cutoff) | Equal weight for both searches, no extra cutoff | No alternative was clearly better |
 | [6](#6-low-reasoning-is-worth-setting) | Low reasoning is worth setting | A third cheaper, about as accurate |
-| [7](#7-not-adopted) | No reranker, knowledge graph or agent loop | Too slow or too many tokens |
-| [8](#8-open-questions) | Open questions | |
+| [7](#7-lower-limit-of-similarity-01) | Chunks need a similarity of only 0.1 | With 0.3, questions in another language were often not answered |
+| [8](#8-not-adopted) | No reranker, knowledge graph or agent loop | Too slow or too many tokens |
+| [9](#9-open-questions) | Open questions | |
 
 ## How it was measured
 
@@ -276,7 +277,30 @@ Two answers marked wrong in the low run were right when read by hand. **It stays
 default**, because not every provider accepts it. With GPT-5 models, set both to
 `{"reasoning_effort": "low"}`.
 
-## 7. Not adopted
+## 7. Lower limit of similarity: 0.1
+
+`RAG_THRESHOLD_SCORE` drops the chunks whose meaning is too far from the question. It was 0.3.
+Complete answers were compared on three collections. In the smallest, the one-page handbook of
+`examples/`, the 10 questions with an answer were asked in Spanish, French, German and
+Portuguese. The table counts the correct answers:
+
+| Limit | Handbook, another language (10) | Handbook, no answer (16) | Samples, no answer (20) | Benchmark, no answer (40) |
+|---|---|---|---|---|
+| 0.3 | 2, 5 | 15, 14 | 19 | 38, 38 |
+| 0.2 | 8, 6 | 16, 16 | 19 | 36 |
+| **0.1** | **10, 10** | 16, 16 | 20 | 37 |
+
+Two numbers are two runs. For the handbook questions in another language, the best chunk scored
+between 0.13 and 0.39. Unrelated questions scored from below 0 to 0.17, and the assistant still
+said that the handbook does not cover them.
+
+In the benchmark, 0.1 found all the evidence for 120 of the 130 questions with an answer,
+against 119, and the model read about 2% more text. The differences in the last column are too
+small to tell from chance: some are the same answer graded differently.
+
+These scores belong to `text-embedding-3-small`. Measure again with another model.
+
+## 8. Not adopted
 
 | Technique | Why not |
 |---|---|
@@ -285,18 +309,12 @@ default**, because not every provider accepts it. With GPT-5 models, set both to
 | Agent loop that searches repeatedly | Not tested here. It multiplies the model calls for every question |
 | Context written by a model for each chunk | Not tested here. One more model call per chunk |
 
-## 8. Open questions
+## 9. Open questions
 
 - **Searching with the user's words as well as the router's query.** With 20 × 256, and averaged
   over six sets of router queries (both prompt versions of decision 3), the router's query found
   89.7%, the user's words 91.5% and both together 92.9%. It would cost one more embedding per
   question. Promising, but not yet tried in the assistant.
-- **A lower limit of similarity.** `RAG_THRESHOLD_SCORE` is 0.3. Searching the benchmark with
-  the user's own words, 0.2 found all the evidence for 92.3% of the questions, against 91.5%,
-  and for 10 of the 10 in Spanish about English documents, against 9. The text sent grew by less
-  than 1%. In a handbook of one page, "how many books can a reader borrow?" asked in Spanish was
-  only answered with 0.2. What it does to questions without an answer, and to small collections,
-  is not measured yet.
 - **A stronger embedding model.** Most missed evidence is worded very differently from the
   question. `text-embedding-3-large` was not available for these tests.
 - **Questions about rules that look like requests.** "Can I ask the assistant to write a
