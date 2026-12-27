@@ -71,6 +71,7 @@ RUN python -c "from pathlib import Path; from docling.utils.model_downloader imp
 # Owned by root: the app must not be able to change its own code.
 COPY rag_api/ ./rag_api/
 COPY alembic/ ./alembic/
+COPY scripts/ ./scripts/
 COPY alembic.ini LICENSE ./
 
 VOLUME /app/data

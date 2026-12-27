@@ -2,6 +2,7 @@
 services:
   db:
     image: pgvector/pgvector:pg18
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -20,6 +21,7 @@ services:
       args:
         EXTRAS: ${EXTRAS:-}
         OCR_LANGUAGES: ${OCR_LANGUAGES:-eng}
+    restart: unless-stopped
     env_file: .env
     environment:
       POSTGRES_HOST: db
@@ -33,6 +35,15 @@ services:
       db:
         condition: service_healthy
 
+  # Local models, only with: docker compose --profile ollama up
+  ollama:
+    image: ollama/ollama
+    profiles: [ollama]
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
 volumes:
   db:
   uploads:
+  ollama:
