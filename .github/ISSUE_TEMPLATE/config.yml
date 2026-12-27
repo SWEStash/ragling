@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://swestash.github.io/ragling/
+    about: Installing, settings and troubleshooting.
+  - name: Security problem
+    url: https://github.com/SWEStash/ragling/security/advisories/new
+    about: Report it privately, never in a public issue.

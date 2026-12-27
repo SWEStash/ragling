@@ -1,0 +1,34 @@
+name: Bug
+description: Something Ragling does wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Remove keys, tokens, addresses and private text from what you paste.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What you did, one step per line, with the requests you sent. For wrong answers, include the question and a short made-up document that shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What happened. The lines of `docker compose logs api` around it help.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Version, provider and models
+      placeholder: 0.6.0, Docker, OpenAI, gpt-6-luna, text-embedding-3-small
+    validations:
+      required: true
