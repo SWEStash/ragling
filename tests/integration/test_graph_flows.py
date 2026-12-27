@@ -6,7 +6,7 @@ these tests exercise the full compiled LangGraph state machine end-to-end:
 real graph traversal, multi-turn conversations via ChatSession, error recovery,
 timing constraints, and session isolation.
 
-External services (Azure OpenAI LLM) are mocked with fixed responses.
+External services (the chat models) are mocked with fixed responses.
 Vector store is either mocked (most tests) or real PGVector (DB-dependent tests).
 """
 

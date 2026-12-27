@@ -157,7 +157,7 @@ class EmbeddingModel(Base):
     )
     provider: Mapped[str] = mapped_column(String(50), nullable=False)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    # Azure-specific deployment name; null for OpenAI / Cohere
+    # Only for providers that name their deployments
     deployment_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     dimensions: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

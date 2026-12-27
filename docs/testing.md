@@ -48,6 +48,9 @@ fixed fake embeddings, so similarity results are repeatable.
 **End to end.** Real models against the `rag_e2e` collection. Assertions are loose, because
 model output varies.
 
+**Benchmark.** Compares search and answer settings on 80 harder documents. It is a set of
+scripts, not tests: see [evaluation.md](evaluation.md#benchmark).
+
 ## Conventions
 
 - A bug fix comes with a test that fails without it.

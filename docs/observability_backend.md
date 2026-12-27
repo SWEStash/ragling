@@ -75,11 +75,11 @@ Inside the `Settings` class, after the existing Langfuse block (`config.py`), ad
 
 ```python
 # MLflow config (all optional — NullBackend is used when unset)
-MLFLOW_TRACKING_URI: Optional[str] = Field(None)
-MLFLOW_EXPERIMENT_NAME: Optional[str] = Field(None)
+MLFLOW_TRACKING_URI: str | None = Field(None)
+MLFLOW_EXPERIMENT_NAME: str | None = Field(None)
 ```
 
-Always use `Optional[str] = Field(None)`. Making any field required would break every
+Always use `str | None = Field(None)`. Making any field required would break every
 environment that does not use this backend. The factory pattern is the feature flag —
 credentials present means backend active, credentials absent means `NullBackend`.
 
@@ -98,7 +98,7 @@ environments where the package is not installed.
 
 ### Step 3 — Implement the new class in `rag_api/services/feedback.py`
 
-Add the class after `NullBackend` (after line 70), before `get_observability_backend`:
+Add the class after `NullBackend`, before `get_observability_backend`:
 
 ```python
 class MLflowBackend:
@@ -113,9 +113,9 @@ class MLflowBackend:
         self,
         trace_id: str,
         score: int,
-        comment: Optional[str],
+        comment: str | None,
         idempotency_key: str,
-    ) -> Optional[str]:
+    ) -> str | None:
         with self._mlflow.start_run(run_name=f"feedback-{idempotency_key}") as run:
             self._mlflow.log_metric("user_feedback_score", float(score))
             if comment:
@@ -131,9 +131,9 @@ def post_score(
     self,
     trace_id: str,
     score: int,
-    comment: Optional[str],
+    comment: str | None,
     idempotency_key: str,
-) -> Optional[str]:
+) -> str | None:
 ```
 
 Return the external ID as a string so it can be stored in `Feedback.ext_score_id`.
@@ -225,7 +225,7 @@ changes when you add a new backend.
 
 Copy this into your PR description or code review:
 
-- [ ] New `Optional[str] = Field(None)` fields added to `Settings` in `rag_api/config.py`
+- [ ] New `str | None = Field(None)` fields added to `Settings` in `rag_api/config.py`
 - [ ] New package added under `[project.dependencies]` in `pyproject.toml`
 - [ ] New backend class added in `rag_api/services/feedback.py` (after `NullBackend`, before `get_observability_backend`)
 - [ ] Package imported **lazily** inside `__init__`, not at module top-level

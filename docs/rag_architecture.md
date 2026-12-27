@@ -42,8 +42,8 @@ decisions are:
 - `blocked` — a request to override the assistant's instructions or adopt another
   persona, or to author original content (poem, story, song, joke, essay, code,
   roleplay). Routed to `respond_blocked`.
-- `sufficient` — knowledge question answerable from conversation history or previously
-  retrieved docs. Routed directly to `generate` without triggering new retrieval.
+- `sufficient` — a question the conversation already answers, or a request to reword,
+  shorten or translate an answer. Routed directly to `generate` without triggering new retrieval.
 - `retrieve` — knowledge question requiring a document search, **including subjects
   the corpus almost certainly does not cover**. Fan-out to `dense_retrieve` and
   `sparse_retrieve` in parallel via the LangGraph `Send` API.
@@ -178,8 +178,8 @@ the conversations API and the feedback button all break.
 
 **Act, not subject.** The router classifies what the user is *doing*, never what the
 message is *about*. An off-topic question (`"how do I renew a passport?"`) still goes
-through retrieval and receives an honest "the documents do not cover this" — which is
-what makes this a defect fix rather than the topic restriction. A subject test would start refusing questions close to
+through retrieval and receives an honest "the documents do not cover this". This is
+safer than a topic restriction: a subject test would start refusing questions close to
 the corpus.
 
 The false-positive budget is asymmetric and deliberate: hesitation between `casual` and
@@ -210,8 +210,8 @@ All three return a **normal `AIMessage`**, so the canned text flows through `ask
 
 Detection is vendor-agnostic by design — the chat model is pluggable, so
 `_CONTENT_FILTER_STOP_REASONS`, `_STOP_REASON_KEYS` and `_CONTENT_FILTER_ERROR_MARKERS`
-describe vendor *vocabularies* (OpenAI/Azure, Gemini, Anthropic) rather than any SDK's
-exception types. Extend the tables to add a provider. Only OpenAI/Azure has been verified
+describe vendor *vocabularies* (OpenAI, Gemini, Anthropic) rather than any SDK's
+exception types. Extend the tables to add a provider. Only OpenAI models have been verified
 against the live service.
 
 **Only content-filter failures are absorbed.** Rate limits, timeouts and auth errors
@@ -258,8 +258,8 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 # back to retrieval_k
 ```
 
-- **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) on `text-embedding-3-small` vectors
-  (1536 dimensions).
+- **Algorithm**: pgvector cosine similarity (HNSW index, `ef_search` 100) over the vectors of the configured
+  embedding model.
 - **Hard filter**: results below `RAG_THRESHOLD_SCORE` (default 0.3) are dropped
   before entering `rank_filter`. The right value depends on the embedding model. With
   `text-embedding-3-small`, 0.5 dropped useful passages, above all when the question and
@@ -550,7 +550,7 @@ All settings are in `rag_api/config.py` (`Settings` class):
 | `RAG_RETRIEVAL_K` | `15` | Candidates fetched from each retriever before RRF |
 | `RAG_DENSE_OVERFETCH` | `3` | Multiplier applied to `RAG_RETRIEVAL_K` by the dense retriever, so its availability filter cannot shrink the pool (see §5, §10) |
 | `RAG_FINAL_K` | `20` | Chunks kept per retrieval turn after RRF fusion |
-| `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (LRU by turn, then RRF score) |
+| `RAG_ACTIVE_CONTEXT_MAX` | `2 × RAG_FINAL_K` | Max docs in the `active_context` pool across turns (most recent turn first, then RRF score) |
 | `RAG_ASSISTANT_NAME` | `"Assistant"` | Assistant name in the base system prompt |
 | `RAG_ROUTER_PROMPT_NAME` | `"rag-router"` | Langfuse prompt name for the `route_query` node |
 | `RAG_BASE_PROMPT_NAME` | `"rag-base"` | Langfuse prompt name for the shared base system prompt (persona, tone, guardrails) |

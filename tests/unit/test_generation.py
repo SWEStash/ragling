@@ -9,9 +9,9 @@ Modules under test:
 - rag_api/services/chat.py — RAGAssistant (prompt building in generate,
   route_query, respond_casual), ChatSession (ask, stream_chunks)
 - rag_api/models/chat.py  — ResponseObject / CreateResponseRequest validation
-- rag_api/services/ai.py  — AzureChatOpenAI instantiation parameters
+- rag_api/services/ai.py  — model instantiation parameters
 
-All external services (Azure OpenAI, PostgreSQL, Langfuse) are mocked.
+All external services (the AI provider, PostgreSQL, Langfuse) are mocked.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch

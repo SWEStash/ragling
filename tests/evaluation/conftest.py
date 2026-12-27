@@ -47,7 +47,7 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 class SanitizingChatModel(BaseChatModel):
     """Wraps any BaseChatModel and strips bare control characters from responses.
 
-    Azure OpenAI sometimes embeds literal control characters (carriage returns,
+    Models sometimes embed literal control characters (carriage returns,
     form-feeds, etc.) in JSON-formatted completions when the content is long or
     contains non-ASCII text. Pydantic's model_validate_json rejects these with
     a json_invalid error. This wrapper strips them before the response reaches
@@ -677,7 +677,7 @@ def eval_assistant(
     """RAGAssistant built through the same helper prod uses.
 
     The only eval-specific twist is the chat model: Ragas metrics (notably
-    answer_relevancy) raise LLMDidNotFinishException on Azure OpenAI when
+    answer_relevancy) raise LLMDidNotFinishException when
     streaming is on and max_tokens defaults to a low cap. We build a dedicated
     general-tier model with those knobs overridden via create_chat_model.
 

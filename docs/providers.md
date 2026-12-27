@@ -3,7 +3,6 @@
 | Provider | `AI_SERVICE_CHAT_MODEL_PROVIDER` | Install | Embeddings |
 |---|---|---|---|
 | OpenAI, and any server with its API | `openai` | included | yes |
-| Azure OpenAI | `openai` with the `/openai/v1/` endpoint, or `azure_openai` | included | yes |
 | Anthropic | `anthropic` | `uv sync --extra anthropic` | no |
 | Google Gemini | `google` | `uv sync --extra google` | yes |
 | Amazon Bedrock | `bedrock` | `uv sync --extra bedrock` | yes |
@@ -13,11 +12,55 @@
 With Docker, set `EXTRAS="anthropic ollama"` before `docker compose build`.
 
 **How far each is tested.** Unit tests check that every provider builds its clients with
-the right settings. Only Azure OpenAI has been run against the live service. If you use
-another one, please report how it goes.
+the right settings. OpenAI and Ollama have also been run for real. If you use another one,
+please report how it goes.
 
 The model has to support structured output, because the router depends on it. Small local
 models vary a lot here; try yours with `make run-eval-adversarial`.
+
+## Local models with Ollama
+
+Nothing leaves your server and there is no bill per question. In exchange, answers are
+weaker, and slow without a GPU.
+
+```bash
+AI_SERVICE_CHAT_MODEL_PROVIDER=ollama
+AI_SERVICE_ENDPOINT=http://ollama:11434        # http://localhost:11434 without Docker
+AI_SERVICE_API_KEY=none                        # not used, but the evaluation scripts expect a value
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=qwen2.5:3b-instruct
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=embeddinggemma
+AI_SERVICE_EMBEDDING_DIMENSIONS=768
+RAG_FINAL_K=8                                  # fewer chunks, faster without a GPU
+```
+
+```bash
+docker compose --profile ollama up -d ollama
+docker compose exec ollama ollama pull qwen2.5:3b-instruct
+docker compose exec ollama ollama pull embeddinggemma
+EXTRAS=ollama docker compose build && docker compose up -d
+```
+
+**Tested** in December 2026 on the nine sample documents, from indexing to answers, in English
+and Spanish. Local embeddings searched almost as well as OpenAI's, so they are a good choice
+even with a paid chat model:
+
+| Embeddings | Right document found (of 90) | Evidence found (of 86) |
+|---|---|---|
+| OpenAI `text-embedding-3-small` | 90 | 81 |
+| `embeddinggemma` | 90 | 80 |
+| `nomic-embed-text` | 90 | 77 |
+
+For chat we tried `qwen2.5:3b-instruct` and `qwen3:1.7b`. Things to know:
+
+- **Small models follow the rules less well.** Both answered a general knowledge question from
+  memory, although no document covered it, and `qwen2.5:3b-instruct` let through some requests
+  it should have refused. Use the largest model your hardware runs comfortably.
+- **Turn reasoning off** with `{"reasoning": false}` in `AI_SERVICE_CHAT_OPTIONS` and
+  `AI_SERVICE_CHAT_NANO_OPTIONS`. Some models, such as `qwen3:4b`, ignore it: avoid them.
+- **Context window.** Ollama's default without a GPU is 4,096 tokens, and it cuts longer
+  prompts without an error. Ragling asks for 16,384.
+  To change it: `AI_SERVICE_CHAT_OPTIONS={"num_ctx": 8192}`, and the same in
+  `AI_SERVICE_CHAT_NANO_OPTIONS`.
 
 ## Models that reason first
 

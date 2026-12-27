@@ -4,6 +4,7 @@ Developer and operator documentation.
 
 | Doc | Audience | What's in it |
 |---|---|---|
+| [operations.md](operations.md) | Everyone | Installing, configuring, loading documents, backups, upgrades and troubleshooting |
 | [rag_architecture.md](rag_architecture.md) | Devs, architects | LangGraph topology, state schema, each node, hybrid retrieval + RRF, active-context pool, provider abstraction, full tuning-config table |
 | [decisions.md](decisions.md) | Devs, architects | Why search, routing and answers work as they do, with the measurements for and against |
 | [indexing.md](indexing.md) | Devs | Indexing data model, worker loop, loaders (OCR/PDF/HTML), chunking, BM25 shadow + `metadata_tsv`, config |
@@ -31,7 +32,7 @@ plantuml docs/diagrams/*.puml          # outputs PNGs alongside the .puml files
 
 ## Suggested reading order for a new dev
 
-1. [`README.md`](../README.md) — what the service is, setup, endpoints
+1. [`README.md`](../README.md) and [`operations.md`](operations.md) — what the service is and how to run it
 2. [`rag_architecture.md`](rag_architecture.md) — the retrieval graph and tuning knobs
 3. [`indexing.md`](indexing.md) — how content becomes searchable
 4. [`security.md`](security.md) — auth and hardening

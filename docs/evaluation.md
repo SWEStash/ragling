@@ -113,7 +113,7 @@ assistant admits it instead of making something up.
 
 **The eval suite is stateless**: it never seeds or cleans the database.
 
-### Step 4 — Upload to Langfuse golden dataset (optional)
+## Golden dataset in Langfuse (optional)
 
 ```bash
 uv run python scripts/upload_eval_dataset_to_langfuse.py
@@ -123,7 +123,7 @@ make upload-eval-langfuse
 
 Uploads the silver pairs to Langfuse as dataset `rag-eval-golden`. Idempotent — duplicates are skipped. Human reviewers can edit `expected_output.answer` directly in the Langfuse UI.
 
-### Step 5 — Weekly production feedback loop (ongoing)
+## Learning from bad answers in production
 
 ```bash
 uv run python scripts/review_low_scoring_traces.py
@@ -312,7 +312,7 @@ your own from a first run on your content.
 
 ---
 
-## CI Integration
+## CI integration
 
 The evaluation suite is **not** part of the default CI run — it requires real AI credentials and a seeded DB, making it unsuitable for every PR.
 

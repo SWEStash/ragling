@@ -45,7 +45,7 @@ _ANSWER_CORRECTNESS_THRESHOLD = 0.60
 # Minimum critical floor for individual pairs (warning only)
 _CRITICAL_FLOOR = 0.30
 
-# Concurrency limit for parallel RAG inference (Azure OpenAI rate-limit guard)
+# Concurrency limit for parallel RAG inference (rate-limit guard)
 
 
 # ---------------------------------------------------------------------------

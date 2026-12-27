@@ -1,4 +1,4 @@
-"""OpenAI and any endpoint that speaks its API (vLLM, OpenRouter, Azure /openai/v1/...)."""
+"""OpenAI and any endpoint that speaks its API (vLLM, OpenRouter)."""
 
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 

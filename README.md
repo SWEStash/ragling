@@ -4,8 +4,7 @@
 
 Ragling is a self-hosted RAG service: you give it files, web pages or text, and it answers
 questions about them in natural language, citing its sources. It is meant for non-profits,
-schools, public offices and small teams that cannot pay for a managed platform. The name is
-RAG plus *-ling*, as in duckling: a small one.
+schools, public offices and small teams that cannot pay for a managed platform.
 
 One API process and one PostgreSQL database. No separate vector database, search engine or
 message queue.
@@ -22,8 +21,8 @@ message queue.
   costs nothing.
 - **Off-topic writing requests are refused without calling the main model**, so nobody uses
   your budget as a free writing assistant. Each user also has a rate limit.
-- **Any provider, or none.** OpenAI, Azure, Anthropic, Google, Bedrock, Mistral, or local
-  models through Ollama.
+- **Any provider, or none.** OpenAI, Anthropic, Google, Bedrock, Mistral, or
+  [local models through Ollama](docs/providers.md#local-models-with-ollama).
 
 **What it cost us:**
 
@@ -35,9 +34,8 @@ message queue.
 | Documents indexed (about 2,000 tokens each) | $0.57 | |
 
 Measured in December 2026 on the nine sample documents with GPT-5 mini for answers, GPT-5
-nano for the small jobs and `text-embedding-3-small`, all through Azure, with reasoning set to
-low. Dollars come from the tokens used and OpenAI's list prices, not from a bill. Hosting is
-extra. [Measure your own](docs/evaluation.md#measuring-cost), and see
+nano for the small jobs and `text-embedding-3-small`, with reasoning set to low. Dollars come from
+the tokens used and OpenAI's list prices, not from a bill. Hosting is extra. [Measure your own](docs/evaluation.md#measuring-cost), and see
 [how good the answers were](docs/evaluation.md#results-on-the-samples).
 
 ## Quick start
@@ -76,6 +74,9 @@ curl http://localhost:8000/api/v1/chat/responses/ \
 Indexing runs in the background: `GET /api/v1/documents` shows when the document is
 `indexed`. All endpoints are at http://localhost:8000/docs.
 
+**Next: [installing, configuring and running it](docs/operations.md)**, with backups,
+upgrades and troubleshooting.
+
 ## What it does
 
 - Reads PDF, Word, PowerPoint, Excel, HTML, Markdown, text, scanned images, ZIP and RAR
@@ -105,9 +106,7 @@ a service key. See [security](docs/security.md).
 
 ## Before using it with real people
 
-- Set `ENV=production`, which requires strong secrets and disables the login override.
-- Put it behind a proxy with TLS.
-- Back up the database **and** the uploads volume.
+- Follow the [production steps](docs/operations.md#6-go-to-production).
 - Read what your AI provider does with the text it receives. Documents and questions are
   sent to it, unless you run local models.
 - Answers can be wrong. Show the sources next to them.
@@ -125,7 +124,9 @@ make test-unit    # needs nothing running
 make help         # everything else
 ```
 
+[Installing and running](docs/operations.md) ·
 [Architecture](docs/rag_architecture.md) ·
+[Decisions](docs/decisions.md) ·
 [Indexing](docs/indexing.md) ·
 [Providers](docs/providers.md) ·
 [Security](docs/security.md) ·

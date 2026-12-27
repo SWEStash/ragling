@@ -12,7 +12,7 @@ Nodes under test:
 - rank_filter — fuses results with RRF
 - generate — builds context-aware prompt and generates final answer
 
-All external services (Azure OpenAI, PostgreSQL) are mocked.
+All external services (the AI provider, PostgreSQL) are mocked.
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -1329,7 +1329,7 @@ class TestContentFilterDetection:
 
     The chat model is pluggable via AI_SERVICE_CHAT_MODEL_PROVIDER, so these
     pin the vocabularies rather than one SDK's exception types. Only the
-    OpenAI/Azure rows are verified against a live provider; the others encode
+    OpenAI rows are verified against a live provider; the others encode
     the vendors' documented vocabularies so a future swap does not silently
     disable the handling.
     """
@@ -1340,7 +1340,7 @@ class TestContentFilterDetection:
     @pytest.mark.parametrize(
         "reason,key",
         [
-            ("content_filter", "finish_reason"),  # OpenAI / Azure OpenAI
+            ("content_filter", "finish_reason"),  # OpenAI
             ("SAFETY", "finish_reason"),  # Google Gemini / Vertex AI
             ("PROHIBITED_CONTENT", "finish_reason"),  # Google Gemini
             ("refusal", "stop_reason"),  # Anthropic
@@ -1364,8 +1364,8 @@ class TestContentFilterDetection:
     @pytest.mark.parametrize(
         "text",
         [
-            "Error code: 400 - {'code': 'content_filter'}",  # OpenAI / Azure
-            "ResponsibleAIPolicyViolation",  # Azure innererror
+            "Error code: 400 - {'code': 'content_filter'}",  # OpenAI
+            "ResponsibleAIPolicyViolation",  # OpenAI, inner error
             "PROHIBITED_CONTENT returned in safety_ratings",  # Gemini
             "stop_reason: refusal",  # Anthropic
         ],

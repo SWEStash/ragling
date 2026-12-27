@@ -14,7 +14,7 @@ Tests cover:
 - _retrieval_turn accumulation across turns
 - bm25_min_score filtering in sparse_retrieve
 
-All external services (Azure OpenAI, PostgreSQL) are mocked.
+All external services (the AI provider, PostgreSQL) are mocked.
 """
 
 from collections import Counter

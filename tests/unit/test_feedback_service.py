@@ -27,7 +27,7 @@ def _make_settings_with_langfuse():
 
     return Settings(
         AI_SERVICE_API_KEY="k",
-        AI_SERVICE_ENDPOINT="https://test.openai.azure.com/",
+        AI_SERVICE_ENDPOINT="https://api.example.com/v1/",
         AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-4o-mini",
         AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME="text-embedding-3-small",
         LANGFUSE_PUBLIC_KEY="pub",
@@ -39,7 +39,7 @@ def _make_settings_with_langfuse():
 def _make_settings_without_langfuse(**missing):
     kwargs = dict(
         AI_SERVICE_API_KEY="k",
-        AI_SERVICE_ENDPOINT="https://test.openai.azure.com/",
+        AI_SERVICE_ENDPOINT="https://api.example.com/v1/",
         AI_SERVICE_CHAT_DEPLOYMENT_NAME="gpt-4o-mini",
         AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME="text-embedding-3-small",
         LANGFUSE_PUBLIC_KEY="pub",

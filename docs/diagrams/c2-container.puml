@@ -15,7 +15,7 @@ System_Ext(langfuse, "Langfuse", "Prompts & tracing")
 System_Boundary(rag, "Ragling") {
     Container(api, "FastAPI app", "Python 3.12 / FastAPI / uvicorn", "HTTP API: chat (responses, conversations, memory), feedback, documents, indexing, config. Auth, rate limiting, CORS.")
     Container(worker, "Indexing worker", "asyncio background task", "Polls the indexing_queue; loads (OCR/PDF/HTML), chunks, embeds, writes dense vectors + BM25 shadow rows")
-    Container(graph, "RAG graph", "LangGraph state machine", "load_memories -> route_query -> {casual | sufficient | retrieve}; hybrid retrieval + RRF; grounded generation")
+    Container(graph, "RAG graph", "LangGraph state machine", "load_memories -> prune_context -> route_query -> {casual | sufficient | retrieve}; hybrid retrieval + RRF; grounded generation")
     ContainerDb(pg_rag, "PostgreSQL + pgvector", "pgvector/pg18", "Documents, embeddings, BM25 metadata_tsv, conversations, memories, feedback, LangGraph checkpoints")
     ContainerDb(files, "Uploads", "folder / volume", "Original files, kept for re-indexing")
     ContainerDb(redis, "Redis (optional)", "redis://", "Rate-limit storage for multi-worker deployments (memory:// by default)")
