@@ -13,17 +13,20 @@ pytestmark = pytest.mark.unit
 
 def _model(*usages):
     return GenericFakeChatModel(
+        # A list, because parallel calls run in threads and cannot share a generator.
         messages=iter(
-            AIMessage(
-                "ok",
-                usage_metadata=u
-                and {
-                    "input_tokens": u[0],
-                    "output_tokens": u[1],
-                    "total_tokens": sum(u),
-                },
-            )
-            for u in usages
+            [
+                AIMessage(
+                    "ok",
+                    usage_metadata=u
+                    and {
+                        "input_tokens": u[0],
+                        "output_tokens": u[1],
+                        "total_tokens": sum(u),
+                    },
+                )
+                for u in usages
+            ]
         )
     )
 
