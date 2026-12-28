@@ -558,13 +558,7 @@ class RAGAssistant:
         """
         Create the assistant's state graph.
 
-        Graph topology (Adaptive RAG):
-            load_memories → prune_context → route_query
-              → [CASUAL]     → respond_casual → END
-              → [BLOCKED]    → respond_blocked → END
-              → [SUFFICIENT] → generate → END
-              → [RETRIEVE]   → dense_retrieve ─┐
-                               sparse_retrieve ──┴→ rank_filter → generate → END
+        The diagram of its nodes is in docs/developers/architecture.md, section 2.
 
         Returns:
             CompiledStateGraph: The compiled state graph of the assistant.

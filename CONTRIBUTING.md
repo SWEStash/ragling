@@ -14,6 +14,8 @@ make test-integration   # needs PostgreSQL, see docs/developers/testing.md
 
 - A bug fix needs a test that fails without it.
 - Code and comments are in English. Conventional commit messages (`fix:`, `feat:`, `docs:`).
+- Diagrams are written in Mermaid, which GitHub and the website both draw, or in C4-PlantUML.
+  Plain text is only for very simple ones, such as a folder tree.
 - Changes to prompts or retrieval should come with scores from before and after
   ([how](docs/developers/evaluation.md)).
 - Run `make lint` before pushing, and `make docs` if you changed the documentation.

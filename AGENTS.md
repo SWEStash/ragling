@@ -23,4 +23,4 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
   router prompt changes the search queries it writes: measure search again.
 - `make seed-*`, `generate-*`, `run-e2e`, `run-eval*` and `run-benchmark-*` call the AI provider
   and cost money.
-- Code, comments and docs in English.
+- Code, comments and docs in English. Diagrams in Mermaid or C4-PlantUML, not ASCII art.
