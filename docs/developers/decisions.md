@@ -288,15 +288,31 @@ Portuguese. The table counts the correct answers:
 |---|---|---|---|---|
 | 0.3 | 2, 5 | 15, 14 | 19 | 38, 38 |
 | 0.2 | 8, 6 | 16, 16 | 19 | 36 |
-| **0.1** | **10, 10** | 16, 16 | 20 | 37 |
+| **0.1** | **10, 10** | 16, 16 | 20 | 37, 35 |
+| None | 10, 10 | 16, 16 | | |
 
 Two numbers are two runs. For the handbook questions in another language, the best chunk scored
 between 0.13 and 0.39. Unrelated questions scored from below 0 to 0.17, and the assistant still
 said that the handbook does not cover them.
 
-In the benchmark, 0.1 found all the evidence for 120 of the 130 questions with an answer,
-against 119, and the model read about 2% more text. The differences in the last column are too
-small to tell from chance: some are the same answer graded differently.
+The rest of the benchmark, to see what is lost:
+
+| | 0.3 | 0.1 | None |
+|---|---|---|---|
+| Correct answers to questions in English (120) | 112 | 112 | |
+| Correct answers in conversations (74) | 71 | 71 | |
+| Listed sources that have the evidence, questions in English | 86% | 86% | |
+| Chunks from the right document, questions in English | 30.4% | 30.6% | 30.6% |
+| Text found for a question in English, in tokens | 7,025 | 7,060 | 7,060 |
+| Text found for a question about something else (12), in tokens | 2,321 | 5,363 | 6,408 |
+
+- **Precision does not drop**, because `RAG_FINAL_K` already caps the chunks. In a collection of
+  this size the places fill up at any limit: only 9 of the 120 questions got different chunks.
+- **Questions without an answer** got 72 of 80 right with 0.1 and 76 of 80 with 0.3. Read by
+  hand, most of the extra errors do say that the documents lack the fact. One answer in 80 was
+  worse, and it was right in the other run. A small loss cannot be ruled out.
+- **The cost is in questions about something else**, which send more than twice the text. A
+  limit of 0.1 still removes some of it, so it is better than none.
 
 These scores belong to `text-embedding-3-small`. Measure again with another model.
 
