@@ -7,7 +7,9 @@ From an empty server to a service you can maintain. If you only want to try it, 
 
 - Docker with Compose. Without Docker: Python 3.12 or later, [uv](https://docs.astral.sh/uv/),
   PostgreSQL with [pgvector](https://github.com/pgvector/pgvector), and Tesseract to read scans.
-- About 6 GB of disk for the image and its build, plus your documents.
+- About 10 GB of free disk to build the image, plus your documents. The image and the database take
+  about 5 GB. `docker builder prune` frees the rest, and deletes the build cache of your other
+  projects too. Local models need more.
 - An API key from an [AI provider](providers.md), or a machine able to run
   [local models](providers.md#local-models-with-ollama).
 
@@ -26,7 +28,7 @@ service starts. The API can only be reached from the same machine until you put 
 
 In `.env`, decide at least:
 
-- The [provider, its key and the models](configuration.md#models).
+- The [provider, its key and the models](providers.md#settings-for-each-provider).
 - The [embedding model](configuration.md#embeddings). Choose well: changing it later means indexing
   everything again.
 - `POSTGRES_PASSWORD`, before the first start.
@@ -110,7 +112,7 @@ have changed.
 | Symptom | Likely cause |
 |---|---|
 | The service stops at start with "Insecure production config" | A secret is missing or too short. The message names it |
-| "... is not installed. Run: uv sync --extra ..." | The image lacks your provider. Build it with `EXTRAS="..." docker compose build` |
+| "... is not installed. Run: uv sync --extra ..." | The image lacks your provider. Set [`EXTRAS`](providers.md) in `.env` and run `docker compose up --build -d` |
 | A document stays `pending` | The queue is processing another one, or the last attempt failed and it is waiting to retry. See the queue and `docker compose logs api` |
 | A document has `failed_inputs` | That file or page could not be read. The usual ones are web pages that need JavaScript, and PDFs or images when Tesseract or a language of `OCR_LANGUAGES` is not installed. See `docker compose logs api` |
 | It says the documents do not cover something they do | [Look at the text that was read](documents.md#check-what-was-read). If it is wrong, the usual reason is a scan in a language missing from `OCR_LANGUAGES`. If it is right, raise `RAG_FINAL_K`. With another embedding model, try a lower `RAG_THRESHOLD_SCORE` too |

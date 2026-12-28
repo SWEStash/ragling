@@ -52,7 +52,8 @@ def test_every_setting_in_the_example_exists():
     example = (REPO_ROOT / ".env.example").read_text("utf-8")
     names = set(re.findall(r"^(?:# )?([A-Z][A-Z0-9_]+)=", example, re.MULTILINE))
 
-    assert names <= set(Settings.model_fields)
+    # EXTRAS is read by Docker Compose when it builds the image.
+    assert names - {"EXTRAS"} <= set(Settings.model_fields)
 
 
 @pytest.mark.unit

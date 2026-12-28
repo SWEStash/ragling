@@ -18,19 +18,21 @@ here](docs/README.md).
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/), about 6 GB of disk and an
-[OpenAI API key](https://platform.openai.com/api-keys). You can also use
-[another provider or local models](docs/providers.md).
+You need [Docker](https://docs.docker.com/get-started/get-docker/), about 10 GB of free disk to
+build the image, and an API key from an AI provider: OpenAI, Anthropic, Google, Amazon Bedrock,
+Mistral or any service with OpenAI's API. [Local models](docs/providers.md#local-models-with-ollama)
+need no key.
 
 ```bash
 git clone https://github.com/SWEStash/ragling.git && cd ragling
 cp .env.example .env
 ```
 
-In `.env`, find these three lines and leave them like this, with your key:
+In `.env`, find these three lines and leave them like this, with your key. The file comes ready for
+OpenAI. For another provider, [change a few more lines](docs/providers.md#settings-for-each-provider):
 
 ```bash
-AI_SERVICE_API_KEY=your-openai-key
+AI_SERVICE_API_KEY=your-key
 M2M_API_KEYS=a-long-random-string
 OVERRIDE_AUTH_DISABLED=true            # no logins, for trials only
 ```

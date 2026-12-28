@@ -8,12 +8,14 @@ need no experience with AI. Allow about 15 minutes, mostly waiting for the first
 - **Docker**, with Compose. [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
   includes both on Windows and Mac. On Windows, type the commands in a
   [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) terminal.
-- **Git**, and about 6 GB of free disk.
-- **An API key from OpenAI**, created at
-  [platform.openai.com](https://platform.openai.com/api-keys) in an account with credit. A
-  ChatGPT subscription does not include it. This tutorial costs less than five cents. To use
-  another provider, or models on your own computer at no cost, see [AI providers](providers.md)
-  first.
+- **Git**, and about 10 GB of free disk. Ragling and its database take about 5 GB, mostly the
+  programs and models that read PDFs and scans, whichever AI provider you use. The rest is used
+  while building.
+- **An API key from an AI provider.** The file you will edit comes ready for OpenAI, whose keys are
+  created at [platform.openai.com](https://platform.openai.com/api-keys) in an account with credit.
+  A ChatGPT subscription does not include it. With OpenAI this tutorial costs less than five cents.
+  [Other providers](providers.md#settings-for-each-provider) work the same way, changing a few more
+  lines in step 2. [Local models](providers.md#local-models-with-ollama) need no key, but more disk.
 
 ## 1. Download it
 
@@ -29,7 +31,7 @@ Open the file `.env` in a text editor, find these lines and leave them like this
 key in the first one. Remove the `#` at the start of the third:
 
 ```bash
-AI_SERVICE_API_KEY=your-openai-key
+AI_SERVICE_API_KEY=your-key
 M2M_API_KEYS=a-long-random-string
 OVERRIDE_AUTH_DISABLED=true
 ```
@@ -37,6 +39,9 @@ OVERRIDE_AUTH_DISABLED=true
 The first pays for the models. The second is a password of your choice for managing documents.
 The third turns off logins, so that you can try it right away. It is only for trials: the
 service ignores it in production.
+
+If your key is not from OpenAI, change also [the lines of your
+provider](providers.md#settings-for-each-provider).
 
 ## 3. Start it
 

@@ -9,8 +9,71 @@
 | Mistral | `mistral` | `uv sync --extra mistral` | yes |
 | Ollama (local) | `ollama` | `uv sync --extra ollama` | yes |
 
-With Docker, name the ones you need when you build: `EXTRAS="anthropic ollama" docker compose
-build`.
+With Docker, name the ones you need in `EXTRAS`, in `.env`, and build with `docker compose up
+--build -d`. The commands in the table are for running it without Docker.
+
+## Settings for each provider
+
+`.env.example` comes ready for OpenAI: it only needs the key. For another provider, replace the
+lines with these names in your `.env`, and add the ones that are missing. Everything else is the
+same for all. The model names were current in December 2026.
+
+**Google Gemini:**
+
+```bash
+EXTRAS=google
+AI_SERVICE_CHAT_MODEL_PROVIDER=google
+AI_SERVICE_API_KEY=your-key
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=gemini-3.5-flash-lite
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=gemini-embedding-2
+AI_SERVICE_EMBEDDING_DIMENSIONS=1536
+```
+
+**Mistral:**
+
+```bash
+EXTRAS=mistral
+AI_SERVICE_CHAT_MODEL_PROVIDER=mistral
+AI_SERVICE_API_KEY=your-key
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=mistral-small-latest
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=mistral-embed
+AI_SERVICE_EMBEDDING_DIMENSIONS=1024
+```
+
+**Anthropic** has no embeddings, so they come from another provider. Here, OpenAI:
+
+```bash
+EXTRAS=anthropic
+AI_SERVICE_CHAT_MODEL_PROVIDER=anthropic
+AI_SERVICE_API_KEY=your-anthropic-key
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=claude-haiku-5-5
+AI_SERVICE_EMBEDDING_PROVIDER=openai
+AI_SERVICE_EMBEDDING_API_KEY=your-openai-key
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=text-embedding-3-small
+```
+
+**Amazon Bedrock** uses your AWS credentials and not an API key. Choose a chat model that your
+account can use in that region:
+
+```bash
+EXTRAS=bedrock
+AI_SERVICE_CHAT_MODEL_PROVIDER=bedrock
+AI_SERVICE_REGION=us-east-1
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AI_SERVICE_CHAT_DEPLOYMENT_NAME=...
+AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=amazon.titan-embed-text-v2:0
+AI_SERVICE_EMBEDDING_DIMENSIONS=1024
+```
+
+**Any server with OpenAI's API**, such as OpenRouter, vLLM or LM Studio: keep `openai` as the
+provider, and set its address in `AI_SERVICE_ENDPOINT` and its own model names.
+
+**Local models** are [below](#local-models-with-ollama).
+
+`RAG_THRESHOLD_SCORE` was [chosen for OpenAI's
+embeddings](developers/decisions.md#7-lower-limit-of-similarity-01). With others, check that
+questions your documents answer are answered.
 
 ## Choosing models
 
@@ -52,6 +115,7 @@ Nothing leaves your server and there is no bill per question. In exchange, answe
 weaker, and slow without a GPU.
 
 ```bash
+EXTRAS=ollama
 AI_SERVICE_CHAT_MODEL_PROVIDER=ollama
 AI_SERVICE_ENDPOINT=http://ollama:11434        # http://localhost:11434 without Docker
 AI_SERVICE_API_KEY=none                        # not used, but the evaluation scripts expect a value
@@ -65,7 +129,7 @@ RAG_FINAL_K=8                                  # fewer chunks, faster without a 
 docker compose --profile ollama up -d ollama
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
 docker compose exec ollama ollama pull embeddinggemma
-EXTRAS=ollama docker compose build && docker compose up -d
+docker compose up --build -d
 ```
 
 **Tested** in December 2026 on the nine sample documents, from indexing to answers, in English
@@ -106,10 +170,12 @@ Embeddings can come from a different provider than chat. Anthropic for chat with
 embeddings:
 
 ```bash
+EXTRAS="anthropic ollama"
 AI_SERVICE_CHAT_MODEL_PROVIDER=anthropic
 AI_SERVICE_API_KEY=...
 AI_SERVICE_CHAT_DEPLOYMENT_NAME=...
 AI_SERVICE_EMBEDDING_PROVIDER=ollama
+AI_SERVICE_EMBEDDING_ENDPOINT=http://ollama:11434   # http://localhost:11434 without Docker
 AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=nomic-embed-text
 AI_SERVICE_EMBEDDING_DIMENSIONS=768
 ```
