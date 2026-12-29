@@ -1,3 +1,4 @@
+import logging
 from functools import lru_cache
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -11,6 +12,8 @@ from rag_api.providers import (
     build_chat_model,
     build_embeddings,
 )
+
+logger = logging.getLogger(__name__)
 
 settings = get_settings()
 
@@ -173,7 +176,11 @@ async def generate_title(
     text: str,
     model: BaseChatModel = chat_model_nano,
 ) -> str:
-    """Generate a title for the given text."""
+    """Generate a title for the given text.
+
+    Never fails: a question is worth answering without a good title. The provider may
+    refuse it, for example, and the assistant has its own reply for that.
+    """
 
     messages = [
         SystemMessage(
@@ -185,5 +192,13 @@ async def generate_title(
             )
         ),
     ]
-    response = await model.ainvoke(messages)
-    return response.content.strip()
+    try:
+        title = str((await model.ainvoke(messages)).text).strip()
+    except Exception as exc:
+        # Only the type: the message can quote the text.
+        logger.warning("Could not write a title: %s", type(exc).__name__)
+        title = ""
+    if not title:
+        title = " ".join(text.split())
+        title = title if len(title) <= 50 else title[:49] + "…"
+    return title

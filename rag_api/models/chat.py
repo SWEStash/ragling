@@ -82,6 +82,9 @@ class CreateResponseRequest(BaseModel):
         else:
             if len(v) > MAX_INPUT_ITEMS:
                 raise ValueError(f"input must contain at most {MAX_INPUT_ITEMS} items")
+        text = v if isinstance(v, str) else v[-1].content if v else ""
+        if not text.strip():
+            raise ValueError("input must not be empty")
         return v
 
     @property
