@@ -107,3 +107,48 @@ def test_broken_links_and_lists_are_found(tmp_path, monkeypatch):
     assert build_docs.check_lists(page) == [
         "page.md:5: leave an empty line before the list"
     ]
+
+
+def _front_page(tag: str) -> list[str]:
+    """The text of each element with this tag, as a reader sees it."""
+    from html import unescape
+
+    page = (REPO_ROOT / "website" / "index.html").read_text("utf-8")
+    found = re.findall(rf"<{tag}\b[^>]*>(.*?)</{tag}>", page, re.DOTALL)
+    return [unescape(re.sub(r"<[^>]+>", "", text)) for text in found]
+
+
+@pytest.mark.unit
+def test_front_page_quotes_the_example_word_for_word():
+    handbook = (REPO_ROOT / "examples" / "volunteer-handbook.md").read_text("utf-8")
+    quotes = _front_page("blockquote")
+
+    assert quotes
+    for quote in quotes:
+        assert " ".join(quote.split()) in " ".join(handbook.split())
+
+
+@pytest.mark.unit
+def test_front_page_has_the_commands_and_figures_of_the_readme():
+    readme = (REPO_ROOT / "README.md").read_text("utf-8")
+    commands, figures = _front_page("pre"), _front_page("dd")
+
+    assert commands and figures
+    for text in commands + figures:
+        assert text in readme
+
+
+@pytest.mark.unit
+def test_broken_links_on_the_front_page_are_found(tmp_path, monkeypatch):
+    from scripts import build_docs
+
+    page = tmp_path / "index.html"
+    page.write_text(
+        '<a href="docs/asking/#ask"></a><a href="docs/gone/"></a><a href="#no"></a>'
+    )
+    monkeypatch.setattr(build_docs, "WEBSITE", tmp_path)
+
+    assert build_docs.check_website() == [
+        "website/index.html: broken link: docs/gone/",
+        "website/index.html: broken link: #no",
+    ]

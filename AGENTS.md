@@ -18,7 +18,8 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
   (`docs/developers/architecture.md`, section 12). A new read path needs the filter too.
 - Languages for keyword search and the fixed replies are in `services/languages.py`.
 - New setting: `config.py`, `.env.example` and `docs/configuration.md`. Changed endpoint:
-  `make api-docs`. Tests compare them. `make docs` checks links and builds the website.
+  `make api-docs`. Tests compare them. `make docs` checks links and builds the website
+  (`website/` is its front page).
 - Record measurements behind a design choice in `docs/developers/decisions.md`. Any edit of the
   router prompt changes the search queries it writes: measure search again.
 - `make seed-*`, `generate-*`, `run-e2e`, `run-eval*` and `run-benchmark-*` call the AI provider

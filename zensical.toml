@@ -1,13 +1,13 @@
-# The documentation website. Build it with `make docs`; the pages are in docs/.
+# The documentation, under /docs/ on the website. Build it with `make docs`; the pages are in docs/.
 [project]
 site_name = "Ragling"
-site_url = "https://swestash.github.io/ragling/"
+site_url = "https://swestash.github.io/ragling/docs/"
 site_description = "Self-hosted service that answers questions about your own documents and cites its sources"
 copyright = "MIT license"
 repo_url = "https://github.com/SWEStash/ragling"
 repo_name = "SWEStash/ragling"
 docs_dir = "build/docs"
-site_dir = "site"
+site_dir = "site/docs"
 nav = [
   { "Home" = "README.md" },
   { "User guide" = [

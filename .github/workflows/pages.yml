@@ -1,11 +1,12 @@
 name: Documentation
 
-# Publishes docs/ at https://swestash.github.io/ragling/
+# Publishes website/ at https://swestash.github.io/ragling/ and docs/ under /docs/
 on:
   push:
     branches: [main]
     paths:
       - "docs/**"
+      - "website/**"
       - "zensical.toml"
       - "scripts/build_docs.py"
       - ".github/workflows/pages.yml"

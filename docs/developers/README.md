@@ -153,7 +153,8 @@ scripts, not tests: see [evaluation](evaluation.md#benchmark).
 ## This documentation
 
 The pages in `docs/` are the only source. GitHub shows them as they are, and
-[the website](https://swestash.github.io/ragling/) is built from them:
+[the website](https://swestash.github.io/ragling/docs/) is built from them. Its front page is in
+`website/`, with answers recorded from the example handbook:
 
 ```bash
 make docs         # builds it in site/ and checks every link

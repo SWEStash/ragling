@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- The page loads nothing from other sites, and works without its script. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Ragling: ask questions to your own documents</title>
+  <meta name="description" content="A service you host yourself. It answers questions about your own documents, cites its sources, and is built for small budgets.">
+  <link rel="icon" href="docs/assets/ragling-small.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-bar">
+    <nav aria-label="Site">
+      <a class="brand" href="./"><img src="docs/assets/ragling.svg" alt="" width="24" height="24"><span>Ragling</span></a>
+      <ul>
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#what">Features</a></li>
+        <li><a href="#cost">Cost</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="docs/">Documentation</a></li>
+        <li><a href="https://github.com/SWEStash/ragling">GitHub</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <img class="logo" src="docs/assets/ragling.svg" alt="" width="96" height="96">
+      <h1>Ragling</h1>
+      <p class="tagline">Ask questions to your own documents, on a small budget.</p>
+      <ul class="points">
+        <li>Cites its sources</li>
+        <li>Runs on your own server</li>
+        <li>Your choice of AI provider, or local models</li>
+      </ul>
+      <p class="actions">
+        <a class="button" href="docs/getting-started/">Try it in 15 minutes</a>
+        <a class="button secondary" href="docs/">Read the documentation</a>
+      </p>
+    </div>
+
+    <!-- Real answers, copied without changes. Without the script every conversation shows, one after another. -->
+    <section class="demo" id="demo" aria-labelledby="demo-title">
+      <h2 id="demo-title">See how it answers</h2>
+      <p>Ragling has read the <a href="https://github.com/SWEStash/ragling/blob/main/examples/volunteer-handbook.md">handbook
+        of a made-up library</a>. Choose a question, and press <span class="mark">1</span> to see where the answer comes from.</p>
+      <div class="frame">
+        <div class="questions" role="group" aria-label="Questions" hidden></div>
+        <div class="chats">
+
+          <article class="chat" data-label="A simple question">
+            <p class="ask">How do I request a day off?</p>
+            <div class="answer">
+              <p>Ask the shift coordinator for days off at least two weeks ahead. <a class="mark" href="#source-1">1</a></p>
+              <p>Requests for December must arrive before 15 November, and the coordinator will answer within five days. <a class="mark" href="#source-1">1</a></p>
+            </div>
+            <details id="source-1" open>
+              <summary><span class="mark">1</span> Volunteer handbook</summary>
+              <blockquote>Ask the shift coordinator for days off two weeks ahead. Requests for December have to arrive before 15 November, because many people ask for the same days. The coordinator answers within five days.</blockquote>
+            </details>
+          </article>
+
+          <article class="chat" data-label="A follow-up">
+            <p class="ask">What time does the library close on Fridays?</p>
+            <div class="answer">
+              <p>The library closes at 18:00 on Fridays. <a class="mark" href="#source-2">1</a></p>
+            </div>
+            <p class="ask">And in August?</p>
+            <div class="answer">
+              <p>In August it closes at 16:00. <a class="mark" href="#source-2">1</a></p>
+            </div>
+            <details id="source-2">
+              <summary><span class="mark">1</span> Volunteer handbook</summary>
+              <blockquote>The library opens Tuesday to Friday from 9:00 to 18:00, and Saturday from 10:00 to 14:00. It is closed on Sunday and Monday. In August it closes at 16:00.</blockquote>
+            </details>
+          </article>
+
+          <article class="chat" data-label="In other words">
+            <p class="ask">Do I get my bus tickets back?</p>
+            <div class="answer">
+              <p>Yes — the library refunds public transport tickets on days with a shift, up to 8 euros a day <a class="mark" href="#source-3">1</a>. Hand in the form with the tickets before the 5th of the following month <a class="mark" href="#source-3">1</a>.</p>
+            </div>
+            <details id="source-3">
+              <summary><span class="mark">1</span> Volunteer handbook</summary>
+              <blockquote>The library refunds public transport tickets on days with a shift, up to 8 euros a day. Hand in the form with the tickets before the 5th of the following month.</blockquote>
+            </details>
+            <p class="aside">The handbook never says “bus”. Ragling searches by meaning and by words.</p>
+          </article>
+
+          <article class="chat" data-label="In Spanish">
+            <p class="ask" lang="es">¿Cuántos libros puedo llevarme y por cuánto tiempo?</p>
+            <div class="answer" lang="es">
+              <p>Puedes llevarte hasta seis libros durante 21 días. <a class="mark" href="#source-4">1</a></p>
+              <p>Se pueden renovar hasta dos veces salvo que otra persona esté esperando los libros. <a class="mark" href="#source-4">1</a></p>
+              <p>No hay multas, pero si un libro tiene más de 30 días de retraso no puedes sacar otros hasta devolverlo. <a class="mark" href="#source-4">1</a></p>
+            </div>
+            <details id="source-4">
+              <summary><span class="mark">1</span> Volunteer handbook</summary>
+              <blockquote>Readers can borrow up to six books for 21 days and renew them twice, unless somebody else is waiting. There are no fines. Someone with a book more than 30 days late cannot borrow others until it is returned.</blockquote>
+            </details>
+            <p class="aside">The handbook is only in English. The answer comes in the language of the question.</p>
+          </article>
+
+          <article class="chat" data-label="Not in the handbook">
+            <p class="ask">How much does it cost to rent the meeting room?</p>
+            <div class="answer">
+              <p>The provided documents do not state the cost to rent the meeting room.</p>
+            </div>
+            <p class="aside">The handbook says nothing about it, so Ragling says so and cites nothing.</p>
+          </article>
+
+        </div>
+      </div>
+      <p class="under">Real answers, recorded in December 2026 with GPT-5 mini. This page sends nothing anywhere.
+        Ragling is an API: the chat window is yours to design.</p>
+    </section>
+
+    <section id="what">
+      <h2>What it does</h2>
+      <div class="cards">
+        <div>
+          <h3>Reads what you have</h3>
+          <p>PDF, Word, PowerPoint, Excel, scans, images, web pages, YouTube transcripts and plain text.</p>
+          <p class="more"><a href="docs/documents/#what-it-can-read">What it can read →</a></p>
+        </div>
+        <div>
+          <h3>Shows its sources</h3>
+          <p>Each answer comes with the documents it used, with links, ready to show next to the text.</p>
+          <p class="more"><a href="docs/asking/#show-the-sources">Show the sources →</a></p>
+        </div>
+        <div>
+          <h3>Speaks your users' language</h3>
+          <p>Ask in one language about documents written in another. English is the default.</p>
+          <p class="more"><a href="docs/asking/">Asking questions →</a></p>
+        </div>
+        <div>
+          <h3>Accepts your logins</h3>
+          <p>Any OpenID Connect provider, such as Keycloak, Auth0 or Google, or tokens from your own backend.</p>
+          <p class="more"><a href="docs/authentication/">Authentication →</a></p>
+        </div>
+        <div>
+          <h3>Works with your AI provider</h3>
+          <p>OpenAI, Anthropic, Google, Amazon Bedrock, Mistral, or models on your own computer with Ollama.</p>
+          <p class="more"><a href="docs/providers/">AI providers →</a></p>
+        </div>
+        <div>
+          <h3>Keeps data in one place</h3>
+          <p>Documents and conversations stay in your PostgreSQL. With local models, nothing leaves your server.</p>
+          <p class="more"><a href="docs/privacy/">Data and privacy →</a></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="how">
+      <h2>How it works</h2>
+      <h3>When you add a document</h3>
+      <ol class="flow">
+        <li>You add a file, web page or text</li>
+        <li>It reads the text, also from scans</li>
+        <li>It splits it into chunks</li>
+        <li>It stores them in PostgreSQL</li>
+      </ol>
+      <h3>When somebody asks</h3>
+      <ol class="flow">
+        <li>A small model decides if it has to search</li>
+        <li>It searches by meaning and by words</li>
+        <li>The main model writes the answer</li>
+        <li>You get the text and its sources</li>
+      </ol>
+      <p><a href="docs/how-it-works/">Read how it works →</a></p>
+    </section>
+
+    <section id="cost">
+      <h2>What it costs</h2>
+      <dl class="figures">
+        <div><dt>1,000 new questions</dt><dd>$1.93</dd></div>
+        <div><dt>1,000 greetings</dt><dd>$0.12</dd></div>
+        <div><dt>1,000 documents read</dt><dd>$0.57</dd></div>
+      </dl>
+      <p>It searches only when a message needs it, leaves the small jobs to a cheaper model, and never
+        pays twice for a document that has not changed.</p>
+      <p class="under">Paid to the AI provider, without hosting. Measured in December 2026 on nine sample documents, with
+        GPT-5 mini and GPT-5 nano. OpenAI has retired both since, so expect other figures:
+        <a href="docs/developers/evaluation/#measuring-cost">measure your own</a>.</p>
+    </section>
+
+    <section id="install">
+      <h2>Install</h2>
+      <p>You need Docker, about 10 GB of free disk and a key from an AI provider.
+        <a href="docs/providers/#local-models-with-ollama">Local models</a> need no key.</p>
+      <h3>1. Download it</h3>
+      <pre tabindex="0"><code>git clone https://github.com/SWEStash/ragling.git &amp;&amp; cd ragling
+cp .env.example .env</code></pre>
+      <h3>2. Set these three lines in <code>.env</code></h3>
+      <pre tabindex="0"><code>AI_SERVICE_API_KEY=your-key
+M2M_API_KEYS=a-long-random-string
+OVERRIDE_AUTH_DISABLED=true            # no logins, for trials only</code></pre>
+      <h3>3. Start it</h3>
+      <p>The first time takes 5 to 10 minutes.</p>
+      <pre tabindex="0"><code>docker compose up --build -d</code></pre>
+      <h3>4. Add the handbook, wait 15 seconds and ask</h3>
+      <pre tabindex="0"><code>curl -H "X-API-Key: a-long-random-string" http://localhost:8000/api/v1/documents \
+  -F files=@examples/volunteer-handbook.md -F title="Volunteer handbook"</code></pre>
+      <pre tabindex="0"><code>curl http://localhost:8000/api/v1/chat/responses/ \
+  -H "Content-Type: application/json" -d '{"input": "How do I request a day off?"}'</code></pre>
+      <p>The <a href="docs/getting-started/">tutorial</a> explains each step, and
+        <a href="docs/operations/">installing and running it</a> what to do before real people use it.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Ragling is free software under the <a href="https://github.com/SWEStash/ragling/blob/main/LICENSE">MIT license</a>.</p>
+    <ul>
+      <li><a href="docs/">Documentation</a></li>
+      <li><a href="https://github.com/SWEStash/ragling">Source code</a></li>
+      <li><a href="https://github.com/SWEStash/ragling/issues">Report a problem</a></li>
+    </ul>
+  </footer>
+</body>
+</html>

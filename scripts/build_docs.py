@@ -1,4 +1,4 @@
-"""Check the documentation and build its website.
+"""Check the documentation and build the website: website/, with docs/ under docs/.
 
     uv run python scripts/build_docs.py           # check, then write site/
     uv run python scripts/build_docs.py --check   # only check, needs nothing
@@ -15,6 +15,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCS = REPO_ROOT / "docs"
+WEBSITE = REPO_ROOT / "website"
+SITE = REPO_ROOT / "site"
 STAGING = REPO_ROOT / "build" / "docs"  # docs_dir in zensical.toml
 GITHUB = "https://github.com/SWEStash/ragling"
 ZENSICAL = "zensical==0.1.8"
@@ -94,8 +96,35 @@ def check_lists(page: Path) -> list[str]:
     return errors
 
 
+def check_website() -> list[str]:
+    """Links and files of the front page, whose docs/ are the pages in docs/."""
+    html = (WEBSITE / "index.html").read_text("utf-8")
+    ids = set(re.findall(r'\sid="([^"]+)"', html))
+    errors = []
+    for link in re.findall(r'\s(?:href|src)="([^"]+)"', html):
+        path, _, anchor = link.partition("#")
+        if re.match(r"[a-z]+:", path) or path == "./":
+            continue
+        if not path:
+            found = anchor in ids
+        elif path.endswith("/"):
+            page = REPO_ROOT / f"{path.rstrip('/')}.md"
+            if not page.exists():
+                page = REPO_ROOT / path / "README.md"
+            found = page.exists() and (
+                not anchor or anchor in anchors(page.read_text("utf-8"))
+            )
+        else:
+            shared = path.startswith("docs/")
+            found = ((REPO_ROOT if shared else WEBSITE) / path).exists()
+        if not found:
+            errors.append(f"website/index.html: broken link: {link}")
+    return errors
+
+
 def check() -> list[str]:
     errors = [error for page in pages() for error in check_links(page)]
+    errors += check_website()
     return errors + [
         e for page in sorted(DOCS.rglob("*.md")) for e in check_lists(page)
     ]
@@ -123,6 +152,8 @@ def _point_outside_links_to_github(page: Path) -> str:
 
 def build() -> int:
     shutil.rmtree(STAGING, ignore_errors=True)
+    shutil.rmtree(SITE, ignore_errors=True)
+    shutil.copytree(WEBSITE, SITE)
     shutil.copytree(DOCS, STAGING)
     for page in DOCS.rglob("*.md"):
         text = _point_outside_links_to_github(page)

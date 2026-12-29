@@ -16,8 +16,8 @@ small teams that cannot pay for a managed platform.
 It has no user interface: it is an API for your website, app or chat bot. It runs as one process
 and one PostgreSQL database.
 
-**[Read the documentation](https://swestash.github.io/ragling/)**, or [the same pages
-here](docs/README.md).
+**[See it answer](https://swestash.github.io/ragling/)**, or [read the
+documentation](https://swestash.github.io/ragling/docs/), also [here on GitHub](docs/README.md).
 
 ## Quick start
 

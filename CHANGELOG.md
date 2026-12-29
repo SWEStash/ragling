@@ -21,7 +21,7 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 - Any language for documents and questions. English is the default.
 - Docker Compose with the database and optional local models.
 - Evaluation, benchmark and cost measurement, also on your own documents.
-- User and developer guides, and a website for them.
+- User and developer guides, and a website with them and a recorded demo.
 
 ### Changed
 
