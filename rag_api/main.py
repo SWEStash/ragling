@@ -2,6 +2,7 @@ import logging
 import re
 import time
 import warnings
+from importlib.metadata import version
 
 from fastapi import APIRouter, Depends, FastAPI, Request, status
 from sqlalchemy.orm import Session
@@ -75,7 +76,7 @@ app = FastAPI(
     openapi_url=openapi_url,
     redoc_url=redoc_url,
     docs_url=docs_url,
-    version=settings.API_VERSION,
+    version=version("ragling"),  # from pyproject.toml
     lifespan=lifespan,
     license_info={"name": "MIT"},
 )
@@ -122,8 +123,8 @@ app.add_middleware(
     allow_headers=["Authorization", "X-API-KEY", "X-Service-Key", "X-User-Id"],
 )
 
-# API routes
-app.include_router(api_router, prefix=f"/api/v{settings.API_VERSION.split('.')[0]}")
+# The version of the addresses, not of Ragling: it only changes if they stop being compatible.
+app.include_router(api_router, prefix="/api/v1")
 app.include_router(root_router)
 
 

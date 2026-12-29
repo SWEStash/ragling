@@ -23,8 +23,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
 
 def _chat_prefix(e2e_settings) -> str:
-    v = e2e_settings.API_VERSION.split(".")[0]
-    return f"/api/v{v}/chat"
+    return "/api/v1/chat"
 
 
 _MEMORY_ITEMS = [

@@ -15,13 +15,8 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings
 
-from rag_api.version import __version__
-
 
 class Settings(BaseSettings):
-    # API Version
-    API_VERSION: str = __version__
-
     # Development mode
     ENV: str = Field("development")
 

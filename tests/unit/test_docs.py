@@ -9,7 +9,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Settings that are not for users to change, or only for a provider we do not document.
 NOT_DOCUMENTED = {
-    "API_VERSION",
     "AI_SERVICE_API_VERSION",
     "AI_SERVICE_EMBEDDING_API_VERSION",
 }
