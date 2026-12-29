@@ -182,6 +182,10 @@ reports/
 # Uploaded documents
 data/
 
+# Backups made as docs/operations.md says
+/*.dump
+/ragling-data/
+
 # Evaluation on private documents, and per-database state
 tests/fixtures/*_db_manifest.json
 tests/fixtures/eval_dataset_own.json

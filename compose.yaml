@@ -35,13 +35,18 @@ services:
       db:
         condition: service_healthy
 
-  # Local models, only with: docker compose --profile ollama up
+  # Local models, only with COMPOSE_PROFILES=ollama in .env. See docs/providers.md.
   ollama:
     image: ollama/ollama
     profiles: [ollama]
     restart: unless-stopped
     volumes:
       - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
 volumes:
   db:

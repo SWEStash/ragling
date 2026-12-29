@@ -21,6 +21,8 @@ reports/
 *.csv
 *.ipynb
 data/
+*.dump
+ragling-data/
 Makefile
 .local/
 .claude/

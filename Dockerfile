@@ -7,6 +7,8 @@ WORKDIR /app
 
 ENV UV_LINK_MODE=copy
 ENV UV_COMPILE_BYTECODE=1
+# The default, 60 seconds, is too short on a slow or busy computer.
+ENV UV_COMPILE_BYTECODE_TIMEOUT=600
 
 # Provider packages to include, e.g. --build-arg EXTRAS="anthropic ollama"
 ARG EXTRAS=""
