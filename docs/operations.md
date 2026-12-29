@@ -9,7 +9,7 @@ From an empty server to a service you can maintain. If you only want to try it, 
   PostgreSQL with [pgvector](https://github.com/pgvector/pgvector), and Tesseract to read scans.
 - About 10 GB of free disk to build the image, plus your documents. The image and the database take
   about 5 GB. `docker builder prune` frees the rest, and deletes the build cache of your other
-  projects too. Local models need more.
+  projects too. [Local models](providers.md#local-models-with-ollama) need about 11 GB more.
 - An API key from an [AI provider](providers.md), or a machine able to run
   [local models](providers.md#local-models-with-ollama).
 
@@ -50,7 +50,14 @@ some that your documents do not answer.
 ## Go to production
 
 1. Set `ENV=production`. The service then refuses to start with weak secrets, ignores
-   `OVERRIDE_AUTH_DISABLED` and hides `/docs`.
+   `OVERRIDE_AUTH_DISABLED` and hides `/docs`. `docker compose logs api` says which secret is weak.
+   Each needs at least 16 characters, also `POSTGRES_PASSWORD`. If you already started the service
+   with the password of the example, change it in the database and then in `.env`:
+
+    ```bash
+    docker compose exec db psql -U postgres -c "ALTER USER postgres PASSWORD 'the-new-one'"
+    ```
+
 2. Put a proxy with TLS in front, such as Caddy or nginx. Set a request body limit there that
    fits your largest upload, and turn off response buffering for `/chat/responses/stream`.
 3. Go through the [security checklist](#security-checklist).
@@ -84,7 +91,8 @@ What each protection does, and what it does not cover, is in [security](develope
 ## Back up and restore
 
 Two things hold your data, and they belong together: the database and the uploaded files.
-Keep `.env` somewhere safe as well.
+Keep `.env` somewhere safe as well. Move the copies to another machine: they have the documents and
+conversations of everybody.
 
 ```bash
 docker compose exec -T db pg_dump -U postgres -Fc ragling > ragling.dump
@@ -154,12 +162,13 @@ Before using a new router prompt, [test it](developers/evaluation.md#adversarial
 |---|---|
 | The service stops at start with "Insecure production config" | A secret is missing or too short. The message names it |
 | "... is not installed. Run: uv sync --extra ..." | The image lacks your provider. Set [`EXTRAS`](providers.md) in `.env` and run `docker compose up --build -d` |
+| `500` on every question, or no document is ever indexed | The AI provider refuses the requests: a wrong key, no credit, or a model name it does not have or has retired. `docker compose logs api \| grep "Error code"` says which |
 | A document stays `pending` | The queue is processing another one, or the last attempt failed and it is waiting to retry. See the queue and `docker compose logs api` |
-| A document has `failed_inputs` | That file or page could not be read. The usual ones are web pages that need JavaScript, and PDFs or images when Tesseract or a language of `OCR_LANGUAGES` is not installed. See `docker compose logs api` |
+| A document has `failed_inputs` | That file or page could not be read. The usual ones are web pages that need JavaScript or refuse programs, and PDFs or images when Tesseract or a language of `OCR_LANGUAGES` is not installed. See `docker compose logs api` |
 | It says the documents do not cover something they do | [Look at the text that was read](documents.md#check-what-was-read). If it is wrong, the usual reason is a scan in a language missing from `OCR_LANGUAGES`. If it is right, raise `RAG_FINAL_K`. With another embedding model, try a lower `RAG_THRESHOLD_SCORE` too |
 | Answers have no sources | The prompt in Langfuse does not [ask for citations](#edit-the-prompts-in-langfuse) |
 | Port 8000 is in use | Set `API_PORT` in `.env` to another one |
-| The database refuses the password after you changed it | It keeps the one from the first start. Change it there too, with `ALTER USER` |
+| The database refuses the password after you changed it | It keeps the one from the first start. [Change it there too](#go-to-production) |
 | `401` on chat endpoints | The token or key is missing or not valid. `docker compose logs api \| grep refused` says why, often a different issuer or audience. See [authentication](authentication.md) |
 | `503` "Tokens cannot be verified" | The identity provider cannot be reached, or `AUTH_OIDC_ISSUER` is not written as the provider does. The log says which |
 | `429` | A [rate limit](configuration.md#limits), yours or the provider's |

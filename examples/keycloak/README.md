@@ -9,6 +9,12 @@ From the root of the repository, with your AI provider already in `.env`:
 docker compose -f compose.yaml -f examples/keycloak/compose.yaml up --build -d
 ```
 
+Keycloak takes a minute or two to start. Wait until this prints `ready`:
+
+```bash
+until curl -sf http://localhost:8080/realms/ragling > /dev/null; do sleep 2; done; echo ready
+```
+
 It creates a realm called `ragling` with a user, `ada`, and two clients:
 
 | Client | Stands for | Can |
@@ -41,5 +47,11 @@ curl http://localhost:8000/api/v1/chat/responses/ -H "Authorization: Bearer $TOK
 
 Ada's token gets a `403` on the document endpoints. Keycloak's console is at
 http://localhost:8080 (`admin` / `admin`).
+
+To stop it, use the same two files. Without the second one, Keycloak would stay running:
+
+```bash
+docker compose -f compose.yaml -f examples/keycloak/compose.yaml down
+```
 
 To use your own provider, see [authentication](../../docs/authentication.md).

@@ -35,7 +35,7 @@ All of them are in the [API reference](api.md#documents).
 | Documents | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), HTML, Markdown and plain text |
 | Scans and photos of text | PDF, JPG, PNG, TIFF, BMP, GIF and WebP. A scanned page takes several seconds to read. The languages they are written in must be in [`OCR_LANGUAGES`](configuration.md#indexing) |
 | Archives | ZIP and RAR containing any of the above |
-| Web pages | Public ones. Pages that need JavaScript or a login cannot be read: download them and send the file |
+| Web pages | Public ones. Pages that need JavaScript or a login cannot be read, and some sites, such as Wikipedia, refuse programs. Save those from your browser and send the file |
 | YouTube | The transcript of the video |
 
 **Not supported:**
@@ -64,7 +64,7 @@ curl -H "X-API-Key: $KEY" "http://localhost:8000/api/v1/indexing/queue?status_fi
 
 | `status` of a document | Meaning |
 |---|---|
-| `pending` | Waiting for its first indexing |
+| `pending` | Waiting for its first indexing. Documents are read one at a time, usually in 10 to 30 seconds each |
 | `indexed` | Searchable |
 | `error` | It could not be indexed after three attempts. The reason is the `error_message` of its job in the queue |
 

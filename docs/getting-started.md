@@ -15,7 +15,8 @@ need no experience with AI. Allow about 15 minutes, mostly waiting for the first
   created at [platform.openai.com](https://platform.openai.com/api-keys) in an account with credit.
   A ChatGPT subscription does not include it. With OpenAI this tutorial costs less than five cents.
   [Other providers](providers.md#settings-for-each-provider) work the same way, changing a few more
-  lines in step 2. [Local models](providers.md#local-models-with-ollama) need no key, but more disk.
+  lines in step 2. [Local models](providers.md#local-models-with-ollama) need no key, but about 11 GB more
+  of disk.
 
 ## 1. Download it
 
@@ -100,6 +101,9 @@ The answer has more fields. These are the ones that matter now, and the words wi
   ]
 }
 ```
+
+If you get `Internal Server Error` instead, the provider usually refused the key or does not have the
+model. `docker compose logs api | grep "Error code"` says which.
 
 The `[1]` in the text is the first of the `sources`.
 

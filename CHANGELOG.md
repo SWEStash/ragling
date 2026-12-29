@@ -34,6 +34,8 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 
 ### Fixed
 
+- Pages and files at `https://` addresses are read again.
+- An empty message gets a `422`, and a question is answered even if its title cannot be written.
 - Scanned PDFs are read. Every PDF now needs Tesseract, which the Docker image includes.
 - Questions in a language different from the documents' are answered much more often.
 - Text replaced or removed from a document no longer stays in open conversations.
@@ -44,6 +46,8 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 ### Security
 
 - Limits for archives and uploads, stricter checks of addresses, and errors that reveal less.
+- The log no longer shows passages of the documents, in library warnings, or part of a secret,
+  when the settings are not valid.
 
 ## [0.5.3] - 2026-10-07
 

@@ -112,10 +112,12 @@ models vary a lot here; try yours with `make run-eval-adversarial`.
 ## Local models with Ollama
 
 Nothing leaves your server and there is no bill per question. In exchange, answers are
-weaker, and slow without a GPU.
+weaker, and slow without a GPU. Ollama and the two models below take about 11 GB of disk, besides
+what Ragling needs.
 
 ```bash
 EXTRAS=ollama
+COMPOSE_PROFILES=ollama                       # starts and stops Ollama with the rest
 AI_SERVICE_CHAT_MODEL_PROVIDER=ollama
 AI_SERVICE_ENDPOINT=http://ollama:11434        # http://localhost:11434 without Docker
 AI_SERVICE_API_KEY=none                        # not used, but the evaluation scripts expect a value
@@ -126,7 +128,7 @@ RAG_FINAL_K=8                                  # fewer chunks, faster without a 
 ```
 
 ```bash
-docker compose --profile ollama up -d ollama
+docker compose up -d --wait ollama
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
 docker compose exec ollama ollama pull embeddinggemma
 docker compose up --build -d
@@ -147,6 +149,10 @@ For chat we tried `qwen2.5:3b-instruct` and `qwen3:1.7b`. Things to know:
 - **Small models follow the rules less well.** Both answered a general knowledge question from
   memory, although no document covered it, and `qwen2.5:3b-instruct` let through some requests
   it should have refused. Use the largest model your hardware runs comfortably.
+- **Citations can be missing.** `qwen2.5:3b-instruct` answered correctly from the documents and often
+  did not cite them, so `sources` was empty.
+- **Say the language of each document** when you add it, with `-F language=en`. The same model took
+  documents in English for Spanish, which makes the search by words worse.
 - **Turn reasoning off** with `{"reasoning": false}` in `AI_SERVICE_CHAT_OPTIONS` and
   `AI_SERVICE_CHAT_NANO_OPTIONS`. Some models, such as `qwen3:4b`, ignore it: avoid them.
 - **Context window.** Ollama's default without a GPU is 4,096 tokens, and it cuts longer prompts
@@ -171,6 +177,7 @@ embeddings:
 
 ```bash
 EXTRAS="anthropic ollama"
+COMPOSE_PROFILES=ollama
 AI_SERVICE_CHAT_MODEL_PROVIDER=anthropic
 AI_SERVICE_API_KEY=...
 AI_SERVICE_CHAT_DEPLOYMENT_NAME=...
