@@ -1,9 +1,12 @@
-# Ragling
+<div align="center">
+  <img src="docs/assets/ragling.svg" alt="" width="200">
+  <h1>Ragling</h1>
+  <p><strong>Ask questions to your own documents, on a small budget.</strong></p>
 
 [![CI](https://github.com/SWEStash/ragling/actions/workflows/ci.yml/badge.svg)](https://github.com/SWEStash/ragling/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Ask questions to your own documents, on a small budget.**
+</div>
 
 Ragling is a service you host yourself. You give it files, web pages or text, and it answers
 questions about them in natural language, citing its sources. This technique is called RAG

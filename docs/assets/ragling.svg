@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Ragling: an answer that cites its source, in mint strokes on a dark tile. -->
+  <rect width="512" height="512" rx="112" fill="#0d1117"/>
+  <g fill="none" stroke="#a5f5d9" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M124 96 H388 Q424 96 424 132 V316 Q424 352 388 352 H236 L156 424 V352 H124 Q88 352 88 316 V132 Q88 96 124 96 Z"/>
+    <path d="M150 158 H362 M150 224 H190 M150 290 H190"/>
+    <path d="M262 212 H240 V302 H262 M340 212 H362 V302 H340"/>
+    <path d="M292 234 L304 226 V288"/>
+  </g>
+</svg>

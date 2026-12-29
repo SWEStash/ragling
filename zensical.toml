@@ -36,6 +36,8 @@ nav = [
 ]
 
 [project.theme]
+logo = "assets/ragling.svg"
+favicon = "assets/ragling-small.svg"
 language = "en"
 font = false # no requests to Google Fonts
 features = [
