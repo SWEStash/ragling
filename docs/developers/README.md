@@ -1,6 +1,6 @@
 # Working on Ragling
 
-What you need to change the code: setup, a map, and how changes are made. To use Ragling, see
+What you need to change the code: setup, a map, how changes are made and the tests. To use Ragling, see
 the [user guide](../README.md).
 
 ## Setup
@@ -71,7 +71,7 @@ flowchart TB
 | `rag_api/auth/` | One module per way of checking tokens |
 | `alembic/versions/` | Changes to the database, in order |
 | `scripts/` | Maintenance, evaluation and documentation tools |
-| `tests/` | [Tests](testing.md), sample documents and the benchmark |
+| `tests/` | [Tests](#tests), sample documents and the benchmark |
 
 Follow a question from `routers/responses.py` to `services/chat.py`, and a document from
 `routers/documents.py` to `services/documents.py`, the queue and `services/indexing.py`. The
@@ -90,6 +90,65 @@ Follow a question from `routers/responses.py` to `services/chat.py`, and a docum
 
 Before opening a pull request, read
 [CONTRIBUTING.md](https://github.com/SWEStash/ragling/blob/main/CONTRIBUTING.md).
+
+## Tests
+
+| Marker | Needs | Run with |
+|---|---|---|
+| `unit` | Nothing | `make test-unit` |
+| `integration` | PostgreSQL with pgvector | `make test-integration` |
+| `e2e` | The above and an AI provider | `make seed-e2e-db && make run-e2e` |
+| `evaluation` | The above and generated datasets | see [evaluation](evaluation.md) |
+
+CI runs the first two on every pull request. The other two cost money and depend on a live
+service, so they are run by hand.
+
+### Setting up the tests
+
+A fresh clone runs the unit tests with no configuration: when there is no `.env`,
+`tests/conftest.py` loads the dummy values in `tests/.env.test`.
+
+Integration tests use the database and the `.env` from the [setup](#setup). Give them a database of
+their own in the same container, because they remove what they create but they do commit:
+
+```bash
+docker exec ragling-db createdb -U postgres ragling_test
+export POSTGRES_DB=ragling_test    # wins over .env, in this terminal only
+uv run alembic upgrade head
+make test-integration
+```
+
+### What each level covers
+
+**Unit.** Importing the app creates database engines and AI clients, so tests replace those
+through the fixtures in `tests/conftest.py`: `mock_chat_model`, `mock_router_model`,
+`mock_embedding_model`, `mock_db_session_factory`, and `async_client` for the HTTP API.
+Import app modules inside the test or fixture, after the replacements are in place.
+
+**Integration.** Only the AI models are replaced.
+
+| File | Covers |
+|---|---|
+| `test_documents_api.py` | Submitting, replacing, hiding and deleting documents; the queue, crashes and races; keyword search over what was indexed |
+| `test_hybrid_search_db.py` | Keyword search and rank fusion on the sample documents |
+| `test_graph_flows.py` | Every path through the conversation graph |
+| `test_api_graph.py`, `test_memory.py`, `test_feedback_integration.py` | The HTTP API over a real graph |
+| `test_vector_store.py`, `test_db_models.py`, `test_langfuse.py` | Vector index, tables and tracing |
+
+`tests/fixtures/sample_documents.py` has 25 short documents in Spanish and English with
+fixed fake embeddings, so similarity results are repeatable.
+
+**End to end.** Real models against the `rag_e2e` collection. Assertions are loose, because
+model output varies.
+
+**Benchmark.** Compares search and answer settings on 80 harder documents. It is a set of
+scripts, not tests: see [evaluation](evaluation.md#benchmark).
+
+### Writing tests
+
+- Give rows created by integration tests a unique prefix and delete them by that prefix.
+  Never truncate a table.
+- Do not import vendor AI packages outside `rag_api/providers/`.
 
 ## This documentation
 

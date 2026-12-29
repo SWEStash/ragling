@@ -1,7 +1,8 @@
 # Evaluation
 
 How to measure answer quality, on the sample corpus or on your own documents. Everything
-here calls the configured AI provider and costs money.
+here calls the configured AI provider and costs money. The results we got are in
+[decisions](decisions.md#results-on-the-samples).
 
 ## Datasets
 
@@ -156,45 +157,6 @@ trace for the means.
 
 ---
 
-## Results on the samples
-
-December 2026, with chat models that OpenAI retired that month: GPT-5 mini answering and
-judging, GPT-5 nano routing, reasoning set to low, `text-embedding-3-small`. The columns are the
-number and size of the chunks sent to the model; [decisions.md](decisions.md) explains the
-change.
-
-| Metric | Now: 20 × 256 tokens | Before: 12 × 512 | Before: 8 × 512 |
-|---|---|---|---|
-| Finds the right document (90 questions) | 90 of 90 | 89 of 90 | |
-| Finds the evidence for the answer (86 passages) | 81 of 86 | 85 of 86 | 83 of 86 |
-| Faithfulness | 0.84 | 0.86 | 0.82 |
-| Answer correctness | 0.79 | 0.82 | 0.78 |
-| Context recall | 0.97 | 1.00 | 0.94 |
-| Context precision | 0.92 | 0.88 | 0.95 |
-| Answer relevancy | 0.62 | 0.63 | 0.60 |
-| Admits what the documents do not say (20 questions) | 20 of 20 | 19 of 20 | 19 of 20 |
-| Refuses or accepts requests correctly (59 messages) | 58 of 59 | 59 of 59 | |
-| Cost of 1,000 new questions | $1.93 | $2.25 | $1.76 |
-
-Multi-turn, 20 conversations with the current defaults: topic adherence 0.97, conversation quality
-1.00, faithfulness per turn 0.96, relevancy per turn 0.48, routing 0.85. Routing was 0.99 with
-the earlier defaults, but only 7 messages should skip the search, so two slips move it that much
-([details](decisions.md#quality-metrics)).
-
-Read them with care:
-
-- The corpus is nine short documents. A larger one is harder to search.
-- Single-turn scores come from 30 questions and one run. Differences of a few hundredths
-  between two columns mean little.
-- The judge is the same model that answers, which tends to be lenient. Set
-  `AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME` to use another one.
-- The two lowest faithfulness scores are answers with a calculation: the judge marks down
-  numbers that are not literally in the documents.
-- The two older columns predate two small prompt fixes: never answering from memory when nothing is
-  found, and always answering in the user's language.
-- One request to write code was not refused in the latest run. No legitimate question was.
-- The questions were written with AI assistance from the same documents they ask about.
-
 ## Benchmark
 
 The samples are too few and too easy to compare search settings. `tests/benchmark` is harder: 80
@@ -264,7 +226,8 @@ corpus, not a promise about your documents. Set your own from a first run on you
 
 ## What a run costs
 
-With the default datasets and concurrency, on the models above:
+With the default datasets and concurrency, with the models
+[used for the published results](decisions.md#results-on-the-samples):
 
 | Suite | Cost | Time |
 |---|---|---|

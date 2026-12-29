@@ -8,7 +8,7 @@ the API.
 
 This will be 0.6.0. **To upgrade from 0.5:** back up, compare your `.env` with [the
 settings](docs/configuration.md), and run `make reindex-all` once. If your prompts are in
-Langfuse, [they must ask for citations](docs/developers/architecture.md#4d-prompts-in-langfuse).
+Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-langfuse).
 
 ### Added
 

@@ -2,7 +2,8 @@
 
 How Ragling protects itself, for people who review it, change it or put it in production. To choose
 how users log in, see [authentication](../authentication.md); for what is stored and sent, see
-[data and privacy](../privacy.md); to report a vulnerability, see
+[data and privacy](../privacy.md); for what to check before production, see the
+[security checklist](../operations.md#security-checklist); to report a vulnerability, see
 [SECURITY.md](../../SECURITY.md).
 
 ## 1. Overview
@@ -149,33 +150,7 @@ seconds. Remove it in your proxy if you do not want to reveal how long requests 
 
 ---
 
-## 7. Pre-Production Checklist
-
-Before deploying to production, verify the following:
-
-- With `AUTH_PROVIDER=oidc`: tokens issued for another app of the same provider are refused
-  (try one), and `AUTH_CONTENT_SCOPE`, if set, is only granted to those who manage content.
-- With `AUTH_PROVIDER=shared_secret`: `ASSISTANT_JWT_SECRET` is a strong random secret (≥ 32
-  bytes). Compromise of this secret allows any party to mint valid user tokens — treat it as a
-  root credential.
-- `M2M_API_KEYS` uses one key per caller (website, scripts, etc.) rather than a single
-  shared key. Separate keys allow individual revocation without rotating everything.
-- `TRUSTED_SERVICE_KEY` is rotated or removed if that integration is
-  discontinued.
-- `OVERRIDE_AUTH_DISABLED` is unset (or explicitly `False`) in production. The application
-  enforces this, but the environment should not rely on that guard alone.
-- `BACKEND_CORS_ORIGINS` is empty (server-to-server only) or lists specific frontend
-  origins, every entry using `https://`, with `*` absent. The config validator enforces
-  this in production.
-- `RATE_LIMIT_STORAGE_URI` is set to a Redis URI if running with multiple Uvicorn workers
-  or multiple instances. In-memory storage gives each worker an independent counter,
-  effectively multiplying all limits by the worker count.
-- `RATE_LIMIT_ENABLED` is `True`. Setting it to `False` should only happen in controlled
-  environments (integration test suites, isolated local development).
-
----
-
-## 8. Known Limitations
+## 7. Known Limitations
 
 **HS256 is symmetric.** Any party that obtains `ASSISTANT_JWT_SECRET` can mint valid user
 tokens. `AUTH_PROVIDER=oidc` does not have this problem.

@@ -127,7 +127,7 @@ The defaults were [measured](developers/decisions.md). Change one at a time and
 ## Langfuse
 
 Optional. [Langfuse](https://langfuse.com) records each question with its steps, cost and rating,
-and can hold the prompts. It is on when the first three are set.
+and can hold [the prompts](operations.md#edit-the-prompts-in-langfuse). It is on when the first three are set.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -137,4 +137,4 @@ and can hold the prompts. It is on when the first three are set.
 | `LANGFUSE_TRACING_ENVIRONMENT` | the value of `ENV` | Labels the traces and chooses the version of the prompts |
 | `RAG_ROUTER_PROMPT_NAME` | `rag-router` | Name of the router's prompt |
 | `RAG_BASE_PROMPT_NAME` | `rag-base` | Name of the prompt with the role and rules |
-| `RAG_CONTEXT_PROMPT_NAME` | `rag-generate` | Name of the prompt that writes answers. It must ask for [citations](developers/architecture.md#4d-prompts-in-langfuse), or answers will have no sources |
+| `RAG_CONTEXT_PROMPT_NAME` | `rag-generate` | Name of the prompt that writes answers. It must ask for [citations](operations.md#edit-the-prompts-in-langfuse), or answers will have no sources |

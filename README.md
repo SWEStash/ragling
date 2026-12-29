@@ -98,7 +98,7 @@ Measured in December 2026 on nine sample documents, with GPT-5 mini for answers,
 the small jobs and `text-embedding-3-small`. OpenAI has retired both chat models since, so
 expect other figures with the current ones. They come from the tokens used and list prices,
 without hosting. [Measure your own](docs/developers/evaluation.md#measuring-cost), and see [how
-good the answers were](docs/developers/evaluation.md#results-on-the-samples).
+good the answers were](docs/developers/decisions.md#results-on-the-samples).
 
 ## Before using it with real people
 

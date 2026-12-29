@@ -15,7 +15,7 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
 - The router classifies what the user is doing, never the subject. When in doubt it must
   choose `retrieve`: refusing a legitimate question is the worse error.
 - Hidden documents keep their chunks, so all four read paths filter on `available`
-  (`docs/developers/architecture.md`, section 10). A new read path needs the filter too.
+  (`docs/developers/architecture.md`, section 12). A new read path needs the filter too.
 - Languages for keyword search and the fixed replies are in `services/languages.py`.
 - New setting: `config.py`, `.env.example` and `docs/configuration.md`. Changed endpoint:
   `make api-docs`. Tests compare them. `make docs` checks links and builds the website.

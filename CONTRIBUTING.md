@@ -9,7 +9,7 @@ welcome. For a large change, open an issue first.
 make setup
 make lint
 make test-unit
-make test-integration   # needs PostgreSQL, see docs/developers/testing.md
+make test-integration   # needs PostgreSQL, see docs/developers/README.md#tests
 ```
 
 - A bug fix needs a test that fails without it.

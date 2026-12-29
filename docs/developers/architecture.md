@@ -37,7 +37,7 @@ state as `user_memory_context`. This context is included in the system prompts o
 
 `route_query` classifies the user's latest message using structured output on the router model
 (nano tier). It classifies the **act the user is performing, never the subject matter** — see
-[the refusal design](#4b-respond_blocked-node-and-the-refusal-design). The four possible
+[the refusal design](#5-respond_blocked-node-and-the-refusal-design). The four possible
 decisions are:
 
 - `casual` — a greeting, thanks or courtesy, or a question about the assistant
@@ -62,7 +62,7 @@ for the `sufficient` and `retrieve` paths.
 
 `prune_context` runs before `route_query`, not after it, and is the single place the
 checkpointed `active_context` is checked against the database: chunks of hidden, deleted
-or updated documents are dropped (see §10). The pool has two consumers — `generate`
+or updated documents are dropped (see [section 12](#12-availability-filtering)). The pool has two consumers — `generate`
 answers from it alone on the `sufficient` route without touching the database, and
 `rank_filter` merges it with new results — so cleaning it once at the top of the turn
 covers both at one round trip.
@@ -113,7 +113,7 @@ return {
   (optimised search query, populated only for `retrieve` decisions) and
   `detected_language` (ISO 639-1).
 - The router system prompt is `_ROUTER_SYSTEM_PROMPT`, or the one in Langfuse called
-  `RAG_ROUTER_PROMPT_NAME` if it is set up (§4d).
+  `RAG_ROUTER_PROMPT_NAME` if it is [set up](../operations.md#edit-the-prompts-in-langfuse).
 - The classifier prompt carries the user's message, so a provider content filter can
   reject *this* call. That is caught and routed to `respond_blocked` with
   `blocked_reason="safety"` rather than failing the turn — `generate` would be
@@ -154,11 +154,12 @@ return {"messages": [response]}
 - `user_memory_context` is injected into the system prompt via `_inject_memory_message`
   so the assistant can reference user-level facts even in casual replies.
 - The base prompt carries the **role and scope lock**, so this node refuses a
-  persona-change request even when the router misclassifies one as `casual` (§4b).
+  persona-change request even when the router misclassifies one as `casual`
+  ([section 5](#5-respond_blocked-node-and-the-refusal-design)).
 
 ---
 
-## 4b. `respond_blocked` Node and the refusal design
+## 5. `respond_blocked` Node and the refusal design
 
 Returns a **fixed message with no LLM call**. That is the point: a generated refusal
 can be argued with by the same instruction-override that triggered it; a constant
@@ -194,66 +195,31 @@ edited in Langfuse changes without a commit. Run it against the version you are 
 
 ---
 
-## 4c. Provider safeguards (`_invoke_answer_model`)
+## 6. Provider safeguards (`_invoke_answer_model`)
 
 The AI provider's own content filter fails in two shapes, and both used to surface as a
 500 or an empty chat bubble:
 
 | Shape | What the provider does | Handling |
 |---|---|---|
-| Request blocked | HTTP 400 with a content-filter code | Canned `_SAFETY_MESSAGES` reply |
-| Completion blocked | HTTP **200** with a content-filter terminal reason and empty or truncated content | Canned reply when blank; **partial text is kept** — it is still grounded output |
-| Context overflow | `langchain_core.exceptions.ContextOverflowError` | Canned `_OVERFLOW_MESSAGES` reply ("start a new conversation") |
+| Request blocked | HTTP 400 with a content-filter code | Fixed `safety` reply |
+| Completion blocked | HTTP **200** with a content-filter terminal reason and empty or truncated content | Fixed reply when blank; **partial text is kept** — it is still grounded output |
+| Context overflow | `langchain_core.exceptions.ContextOverflowError` | Fixed `overflow` reply ("start a new conversation") |
 
 All three return a **normal `AIMessage`**, so the canned text flows through `ask()` and
 `stream_answer()` identically and callers render it like any other answer.
 
-Detection is vendor-agnostic by design — the chat model is pluggable, so
-`_CONTENT_FILTER_STOP_REASONS`, `_STOP_REASON_KEYS` and `_CONTENT_FILTER_ERROR_MARKERS`
-describe vendor *vocabularies* (OpenAI, Gemini, Anthropic) rather than any SDK's
-exception types. Extend the tables to add a provider. Only OpenAI models have been verified
-against the live service.
+Detection does not depend on any vendor's SDK. Each provider declares the words it uses for a
+blocked request or answer in its `ProviderSpec` (`content_filter_stop_reasons`, `stop_reason_keys`
+and `content_filter_error_markers`), and all of them are checked, so it also works behind a gateway
+to another vendor. Only OpenAI models have been verified against the live service.
 
 **Only content-filter failures are absorbed.** Rate limits, timeouts and auth errors
 propagate — an outage must never be presented to a user as a content-policy message.
 
 ---
 
-## 4d. Prompts in Langfuse
-
-By default the prompts are the constants in `rag_api/services/chat.py`. If you set up Langfuse,
-you can edit them there without a new version. Create text prompts with the names in
-`RAG_ROUTER_PROMPT_NAME`, `RAG_BASE_PROMPT_NAME` and `RAG_CONTEXT_PROMPT_NAME`, starting from a
-copy of `_ROUTER_SYSTEM_PROMPT`, `_BASE_SYSTEM_PROMPT` and `_CONTEXT_SYSTEM_PROMPT`. Keep the
-variables between double braces, and keep the part that asks for `<cite>` tags: without them,
-answers have no sources.
-
-Prompts are fetched with the Langfuse **label matching the running environment**, read
-from the Langfuse client (which resolves it from `LANGFUSE_TRACING_ENVIRONMENT` and
-stamps the same value on every trace, so prompts and traces cannot disagree).
-
-Resolution order:
-
-1. the label equal to the environment (`development`, `staging`, …) — this is how a
-   non-production deployment pins the version it is testing, with no redeploy;
-2. `latest`, when that label does not exist — **never in production**, where an
-   unreviewed draft must not reach users;
-3. the in-repo constant, via the caller's `except` branch.
-
-Only a genuinely missing label (`NotFoundError`) widens the search. A network error
-falls through to the local constant rather than silently changing which prompt is
-served. If the environment cannot be read, the label degrades to `production`, which is
-what the SDK itself defaults to.
-
-> **The in-repo constants are a live fallback, not documentation.** Whenever a prompt
-> is edited in Langfuse, update the matching constant in `rag_api/services/chat.py` in
-> the same change — otherwise a Langfuse outage silently serves different behaviour.
-> Prompts are cached for one hour per `name + label`, so a running server can serve the
-> previous version for that long after a push; restart to pick one up immediately.
-
----
-
-## 5. Dense Retrieval (`dense_retrieve` node)
+## 7. Dense Retrieval (`dense_retrieve` node)
 
 ```python
 results = await self.vector_store.asimilarity_search_with_relevance_scores(
@@ -276,7 +242,7 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
   documents fetched from pgvector, trimmed back to `RAG_RETRIEVAL_K` after filtering.
 - **Availability filter**: unlike the sparse path, the vector search cannot join
   `document_sources`, so content that was hidden is removed afterwards by a
-  single indexed lookup (see §10). The over-fetch is what keeps the surviving pool at
+  single indexed lookup (see [section 12](#12-availability-filtering)). The over-fetch is what keeps the surviving pool at
   `RAG_RETRIEVAL_K` when hidden documents rank well; filtering `k` rows directly would
   quietly return fewer. Filtering preserves rank order, because RRF fuses on rank
   position — reordering here would corrupt the fusion. Returning fewer than
@@ -284,12 +250,12 @@ results = await self.vector_store.asimilarity_search_with_relevance_scores(
 - The query used is `state["retrieval_query"]` — the optimised search query produced
   by `route_query`, not the raw user message.
 
-The indexed vectors include the contextual summary prefix (see [indexing](indexing.md) §4),
+The indexed vectors include the contextual summary prefix (see [indexing](indexing.md#4-what-a-job-does)),
 so each vector encodes both chunk content and document-level context.
 
 ---
 
-## 6. Sparse Retrieval — Two-Stage BM25 (`sparse_retrieve` node)
+## 8. Sparse Retrieval — Two-Stage BM25 (`sparse_retrieve` node)
 
 Full BM25 over the entire corpus would require loading all documents into memory.
 Instead, a two-stage approximation keeps memory usage bounded:
@@ -320,7 +286,7 @@ LIMIT :candidates
 - `unaccent()` wraps the query (and the indexed `metadata_tsv`) so author names with
   diacritics — `"García"` ↔ `"Garcia"` — match across accent variants.
 - **Metadata branch (`ds.metadata_tsv`)** — a per-document tsvector built at index
-  time from title, authors, tags and date (see [indexing](indexing.md) §5).
+  time from title, authors, tags and date (see [indexing](indexing.md#5-keyword-index)).
   OR-joining it into Stage 1 expands the candidate pool to include chunks whose
   document metadata matches even when the chunk body does not contain the query
   terms (e.g. `"papers by García"`, `"ensemble_methods"`, `"2023"`). Backed by a GIN
@@ -330,7 +296,7 @@ LIMIT :candidates
   BM25 supplements within the same language only.
 - Fetches `RAG_RETRIEVAL_K × bm25_candidate_multiplier` candidates (default 15 × 5 = 75)
   via the GIN indexes on `content_tsv` and `metadata_tsv`.
-- **`ds.available`** excludes content that was hidden (see §10). The two match
+- **`ds.available`** excludes content that was hidden (see [section 12](#12-availability-filtering)). The two match
   branches **must stay parenthesized**: `AND` binds tighter than `OR`, so appending the
   predicate instead would yield `content OR (metadata AND available)` — filtering only
   the metadata branch while hidden content still returns through a plain content match.
@@ -342,7 +308,7 @@ time via `generate_summary_with_language()`, stored in `metadata_["content_langu
 determines which FTS stemmer is baked into each document chunk's `content_tsv`.
 `detected_language` (LLM-classified at query time from the user's message) determines
 which stemmer to apply to the search query. When both match, BM25 finds the correct
-stemmed tokens on both sides. See [indexing](indexing.md) §5 for the index-side details.
+stemmed tokens on both sides. See [indexing](indexing.md#5-keyword-index) for the index-side details.
 
 ### Stage 2 — Python BM25 reranking
 
@@ -358,7 +324,7 @@ word forms in every language and no text is tokenized twice.
 
 ---
 
-## 7. Rank Filter — RRF + Active Context Pool (`rank_filter` node)
+## 9. Rank Filter — RRF + Active Context Pool (`rank_filter` node)
 
 ### Reciprocal Rank Fusion
 
@@ -400,7 +366,7 @@ than from state.
 
 ---
 
-## 8. `generate` Node
+## 10. `generate` Node
 
 1. **Collect context**: reads `state["active_context"]` (already ordered and capped).
    Chunks of the same source go together, under one numbered line that names it. The
@@ -428,7 +394,7 @@ than from state.
    `SystemMessage` after the first system message.
 5. **Invoke** `chat_model` (general tier) through `_invoke_answer_model`, which
    converts a provider content-filter block into a canned reply instead of an
-   exception (see §4c).
+   exception (see [section 6](#6-provider-safeguards-_invoke_answer_model)).
 6. **Citations** (`services/citations.py`). The prompt asks the model to cite the numbered
    documents next to each point, as in `<cite>5, 2</cite>`. `CitationRenderer` turns the tags
    into `[1][2]`, numbered in order of appearance, for the stored message and, in
@@ -449,7 +415,7 @@ a bounded pool size.
 
 ---
 
-## 9. Conversation and Memory Management
+## 11. Conversation and Memory Management
 
 Each user conversation maps to:
 
@@ -494,7 +460,7 @@ listing. Archival is currently manual via the `PATCH` endpoint.
 
 ---
 
-## 10. Availability Filtering
+## 12. Availability Filtering
 
 `PATCH /documents/{id}` with `available: false` sets `document_sources.available` and
 **keeps every chunk and vector in place**, so showing the document again is immediate and
@@ -503,9 +469,9 @@ four are needed:
 
 | Surface | Mechanism | Why it alone is not enough |
 |---------|-----------|----------------------------|
-| `sparse_retrieve` (§6) | `ds.available` in the Stage 1 SQL | Dense results never pass through it |
-| `dense_retrieve` (§5) | post-filter + over-fetch | Only covers freshly retrieved chunks |
-| `prune_context` (§2) | prune the checkpointed `active_context`, once per turn | The pool outlives retrieval, and the `sufficient` route never queries the database |
+| `sparse_retrieve` | `ds.available` in the Stage 1 SQL | Dense results never pass through it |
+| `dense_retrieve` | post-filter + over-fetch | Only covers freshly retrieved chunks |
+| `prune_context` | prune the checkpointed `active_context`, once per turn | The pool outlives retrieval, and the `sufficient` route never queries the database |
 | `get_sources` | filter on read | `sources_index` is checkpointed per message and never rewritten, so old answers would keep their links |
 
 `dense_retrieve` and `get_sources` share one helper keyed on **`(source_type,
@@ -521,7 +487,7 @@ so an administrator can see hidden documents.
 
 ---
 
-## 11. LLM Provider Abstraction
+## 13. LLM Provider Abstraction
 
 Models are created only in `rag_api/services/ai.py`, through the registry in
 `rag_api/providers/`:
@@ -538,24 +504,19 @@ See [AI providers](../providers.md) to choose, combine or add providers.
 
 ---
 
-## 12. Observability
+## 14. Observability
 
 - **Langfuse tracing**: a `LangfuseCallbackHandler` is attached to each graph invocation
   via `config["callbacks"]`. Traces from all turns of a conversation are grouped under
   the same `session_id = thread_id`.
 - **Prompt versions**: prompts are fetched with the label matching
   `LANGFUSE_TRACING_ENVIRONMENT`, so each Langfuse generation is linked to the exact
-  prompt version that produced it (see §4d).
+  prompt version that produced it. Only a missing label (`NotFoundError`) tries `latest`, and
+  never in production. A network error uses the constant in `services/chat.py`, so that it cannot
+  silently change which version is served. See [prompts in Langfuse](../operations.md#edit-the-prompts-in-langfuse).
 - **`route_decision`** is checkpointed per turn, so a trace shows which path a turn
   took. Refusals are additionally greppable by message id: `refusal-*` (charter),
   `safety-*` (provider content filter), `overflow-*` (context window).
 - **User feedback**: `POST /api/v1/feedback/` → `post_observability_score()` background task
   → `LangfuseBackend.post_score()` → stored in `Feedback.ext_score_id`. See
   [extending](extending.md#somewhere-else-to-send-ratings) to use another tool.
-
----
-
-## 13. Settings
-
-They are all in [the settings page](../configuration.md), under *Search*, *Assistant* and
-*Langfuse*, with their defaults.
