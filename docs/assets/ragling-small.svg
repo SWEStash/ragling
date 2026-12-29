@@ -1,8 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- The same mark for 16 to 32 px: the bubble and the citation, with strokes that stay legible. -->
+  <!-- The same mark for 16 to 32 px: the question and what it found, with thicker strokes. -->
   <rect width="512" height="512" rx="112" fill="#0d1117"/>
-  <g fill="none" stroke="#a5f5d9" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M120 84 H392 Q432 84 432 124 V324 Q432 364 392 364 H244 L156 436 V364 H120 Q80 364 80 324 V124 Q80 84 120 84 Z"/>
-    <path d="M184 168 H156 V280 H184 M328 168 H356 V280 H328 M256 176 V272"/>
+  <g fill="none" stroke="#a5f5d9" stroke-width="42" stroke-linecap="round">
+    <circle cx="232" cy="274" r="68"/>
+    <path d="M291 241 L408 176 M212 209 L176 96 M273 328 L344 420"/>
+  </g>
+  <g fill="#a5f5d9">
+    <circle cx="408" cy="176" r="56"/>
+    <circle cx="176" cy="96" r="56"/>
+    <circle cx="344" cy="420" r="56"/>
   </g>
 </svg>
