@@ -282,7 +282,7 @@ class _PinnedIPTransport(httpx.AsyncHTTPTransport):
         headers = httpx.Headers({**dict(request.headers), "host": self._hostname})
         # sni_hostname tells httpcore 1.0+ to use this name for TLS SNI and
         # certificate verification even though the URL host is now an IP.
-        extensions = {**request.extensions, "sni_hostname": self._hostname.encode()}
+        extensions = {**request.extensions, "sni_hostname": self._hostname}
         new_request = httpx.Request(
             method=request.method,
             url=pinned_url,

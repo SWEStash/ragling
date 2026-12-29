@@ -190,7 +190,7 @@ class TestPinnedIPTransport:
             await transport.handle_async_request(original)
 
         sent = captured[0]
-        assert sent.extensions.get("sni_hostname") == b"example.com"
+        assert sent.extensions.get("sni_hostname") == "example.com"
 
 
 # ---------------------------------------------------------------------------
@@ -294,3 +294,72 @@ class TestLoadSourcePropagatesResolvedIp:
 
         _call = mock_val.call_args
         assert _call.kwargs.get("allow_loopback") is True
+
+
+@pytest.fixture
+def tls_site(tmp_path):
+    """A certificate for site.test, which no DNS server knows."""
+    import datetime
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "site.test")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("site.test")]), False)
+        .sign(key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    file = tmp_path / "site.pem"
+    file.write_bytes(
+        key.private_bytes(
+            pem,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        + cert.public_bytes(pem)
+    )
+    server = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server.load_cert_chain(file)
+    client = ssl.create_default_context(cadata=cert.public_bytes(pem).decode())
+    return server, client
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "hostname, works", [("site.test", True), ("other.test", False)]
+)
+async def test_https_pages_are_read_from_the_pinned_address(tls_site, hostname, works):
+    """A real TLS connection: the certificate is checked against the name, not the IP."""
+    import asyncio
+
+    from rag_api.services.indexing import _PinnedIPTransport
+
+    server_tls, client_tls = tls_site
+
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=server_tls)
+    port = server.sockets[0].getsockname()[1]
+    transport = _PinnedIPTransport(hostname, "127.0.0.1", verify=client_tls)
+    async with server, httpx.AsyncClient(transport=transport) as client:
+        if works:
+            assert (await client.get(f"https://{hostname}:{port}/")).text == "hello"
+        else:
+            with pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
+                await client.get(f"https://{hostname}:{port}/")
