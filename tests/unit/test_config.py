@@ -373,3 +373,12 @@ def test_chat_options_are_read_as_json(monkeypatch):
     settings = Settings()
     assert settings.AI_SERVICE_CHAT_NANO_OPTIONS == {"reasoning_effort": "minimal"}
     assert settings.AI_SERVICE_CHAT_OPTIONS == {}
+
+
+@pytest.mark.unit
+def test_startup_errors_do_not_show_secrets(fake_settings):
+    """The message goes to the log, and Pydantic adds the settings it was given."""
+    with pytest.raises(ValueError) as error:
+        fake_settings(ENV="production", TRUSTED_SERVICE_KEY="s3cret")
+    assert "TRUSTED_SERVICE_KEY must be at least" in str(error.value)
+    assert "s3cret" not in str(error.value)

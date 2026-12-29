@@ -407,6 +407,8 @@ class Settings(BaseSettings):
         env_file = ".env"
         # .env is shared with Docker Compose and other tools.
         extra = "ignore"
+        # Errors go to the log, and the input has the secrets.
+        hide_input_in_errors = True
 
 
 @lru_cache

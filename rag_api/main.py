@@ -1,6 +1,7 @@
 import logging
 import re
 import time
+import warnings
 
 from fastapi import APIRouter, Depends, FastAPI, Request, status
 from sqlalchemy.orm import Session
@@ -40,6 +41,19 @@ def redact_credentials() -> None:
 
 
 redact_credentials()
+
+
+def silence_warnings_with_content() -> None:
+    """Libraries' warnings that would write passages and answers to the log.
+
+    Both are harmless: vectors can be slightly opposed, and the dense search drops
+    those; and Pydantic does not expect the parsed answer that LangChain attaches.
+    """
+    for message in ("Relevance scores must be", "Pydantic serializer warnings"):
+        warnings.filterwarnings("ignore", message=message)
+
+
+silence_warnings_with_content()
 
 if settings.AUTH_DISABLED:
     logging.getLogger(__name__).critical(

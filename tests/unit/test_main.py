@@ -95,3 +95,18 @@ async def test_body_is_not_read_without_the_permission(
     )
     assert response.status_code == 403
     assert read <= 1
+
+
+def test_library_warnings_do_not_print_content(recwarn):
+    """Two libraries put whole passages and answers in their warnings."""
+    import warnings
+
+    from rag_api.main import silence_warnings_with_content
+
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        silence_warnings_with_content()
+        warnings.warn("Relevance scores must be between 0 and 1, got [secret]")
+        warnings.warn("Pydantic serializer warnings:\n  input_value=secret")
+        warnings.warn("something else")
+    assert [str(w.message) for w in shown] == ["something else"]
