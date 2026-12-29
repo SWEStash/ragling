@@ -35,7 +35,7 @@ All of them are in the [API reference](api.md#documents).
 | Documents | PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), HTML, Markdown and plain text |
 | Scans and photos of text | PDF, JPG, PNG, TIFF, BMP, GIF and WebP. A scanned page takes several seconds to read. The languages they are written in must be in [`OCR_LANGUAGES`](configuration.md#indexing) |
 | Archives | ZIP and RAR containing any of the above |
-| Web pages | Public ones. Pages that need JavaScript or a login cannot be read, and some sites, such as Wikipedia, refuse programs. Save those from your browser and send the file |
+| Web pages | Public ones. Pages that need JavaScript or a login cannot be read, and some sites refuse programs. Save those from your browser and send the file |
 | YouTube | The transcript of the video |
 
 **Not supported:**

@@ -363,3 +363,12 @@ async def test_https_pages_are_read_from_the_pinned_address(tls_site, hostname, 
         else:
             with pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
                 await client.get(f"https://{hostname}:{port}/")
+
+
+@pytest.mark.unit
+def test_websites_are_told_who_is_asking():
+    """Some, such as Wikipedia, refuse programs that pose as a browser."""
+    from rag_api.services.indexing import _REQUEST_HEADERS
+
+    agent = _REQUEST_HEADERS["User-Agent"]
+    assert agent == "Ragling (+https://github.com/SWEStash/ragling)"

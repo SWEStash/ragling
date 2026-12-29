@@ -31,6 +31,7 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 - Vector search uses an HNSW index.
 - `RAG_THRESHOLD_SCORE` is 0.1 by default. If your `.env` sets it, compare.
 - An indexing job interrupted by a crash is taken up again.
+- Web pages are requested as Ragling, and no longer as a browser.
 
 ### Fixed
 

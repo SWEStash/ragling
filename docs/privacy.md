@@ -11,7 +11,7 @@ long to keep their messages, are yours.
 | Your AI provider | The text of each document | When it is indexed |
 | Your AI provider | The person's message, the recent conversation, their memories and the passages found | On every question |
 | Langfuse, only if you set it up | Questions, answers, passages, the internal user id and ratings | On every question |
-| The websites you add as documents | A normal page request | When they are indexed |
+| The websites you add as documents | A page request that says it comes from Ragling, with the address of this project | When they are indexed |
 | Your identity provider, if you use one | A request for its public keys | From time to time. Nothing about users |
 
 Ragling itself sends no statistics or telemetry anywhere. The first time a container starts, it

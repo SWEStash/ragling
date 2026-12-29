@@ -190,16 +190,10 @@ _BINARY_DOCUMENT_EXTENSIONS = {
     *_IMAGE_EXTENSIONS,
 }
 
-# Browser-like request headers for fetching *external* web pages. Many sites
-# (Cloudflare/WAF-fronted) return 403 to requests with no User-Agent or an obvious
-# bot UA, so we present a current desktop-browser UA plus the Accept headers a real
-# browser sends. Used by _download_to_temp (Docling tier) and _fetch_web_page (BS4
-# tier).
-_BROWSER_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-    ),
+# For fetching external web pages. The name is honest: some sites refuse programs that
+# pose as a browser, and the address tells their owners what this is.
+_REQUEST_HEADERS = {
+    "User-Agent": "Ragling (+https://github.com/SWEStash/ragling)",
     "Accept": (
         "text/html,application/xhtml+xml,application/xml;q=0.9,"
         "image/avif,image/webp,*/*;q=0.8"
@@ -497,7 +491,7 @@ async def _download_to_temp(
         async with httpx.AsyncClient(
             transport=transport, timeout=60, follow_redirects=False
         ) as client:
-            async with client.stream("GET", url, headers=_BROWSER_HEADERS) as r:
+            async with client.stream("GET", url, headers=_REQUEST_HEADERS) as r:
                 r.raise_for_status()
                 total = 0
                 with file_path.open("wb") as fh:
@@ -535,7 +529,7 @@ async def _fetch_web_page(
     from bs4 import BeautifulSoup
 
     max_bytes = settings.INDEXING_MEMORY_LIMIT_BYTES
-    req_headers = _BROWSER_HEADERS
+    req_headers = _REQUEST_HEADERS
 
     transport: httpx.AsyncHTTPTransport | None = None
     follow_redirects = True
@@ -597,7 +591,7 @@ async def _load_plain_text(
     async with httpx.AsyncClient(
         transport=transport, timeout=60, follow_redirects=False
     ) as client:
-        async with client.stream("GET", url, headers=_BROWSER_HEADERS) as r:
+        async with client.stream("GET", url, headers=_REQUEST_HEADERS) as r:
             r.raise_for_status()
             chunks: list[bytes] = []
             total = 0
