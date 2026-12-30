@@ -4,9 +4,9 @@ What users of the API and people who run it will notice. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Before 1.0, a minor version can change
 the API.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-29
 
-This will be 0.6.0. **To upgrade from 0.5:** back up, compare your `.env` with [the
+**To upgrade from 0.5:** back up, compare your `.env` with [the
 settings](docs/configuration.md), and run `make reindex-all` once. If your prompts are in
 Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-langfuse).
 
@@ -19,7 +19,8 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
   login methods as separate packages.
 - Citations: answers mark each statement with `[1]`, which points to its source.
 - Any language for documents and questions. English is the default.
-- Docker Compose with the database and optional local models.
+- A Docker image ready to download, for Intel, AMD and ARM, with every provider inside. Docker
+  Compose adds the database and optional local models.
 - Evaluation, benchmark and cost measurement, also on your own documents.
 - User and developer guides, and a website with them and a recorded demo.
 
@@ -36,6 +37,7 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 ### Fixed
 
 - Pages and files at `https://` addresses are read again.
+- `/openapi.json` shows the version of Ragling.
 - An empty message gets a `422`, and a question is answered even if its title cannot be written.
 - Scanned PDFs are read. Every PDF now needs Tesseract, which the Docker image includes.
 - Questions in a language different from the documents' are answered much more often.
@@ -112,7 +114,7 @@ Langfuse, [they must ask for citations](docs/operations.md#edit-the-prompts-in-l
 
 First version: indexing, search by meaning and by words, and conversations.
 
-[Unreleased]: https://github.com/SWEStash/ragling/compare/v0.5.3...main
+[0.6.0]: https://github.com/SWEStash/ragling/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/SWEStash/ragling/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/SWEStash/ragling/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/SWEStash/ragling/compare/v0.5.0...v0.5.1
