@@ -19,7 +19,8 @@ make test-integration   # needs PostgreSQL, see docs/developers/README.md#tests
 - Changes to prompts or retrieval should come with scores from before and after
   ([how](docs/developers/evaluation.md)).
 - Run `make lint` before pushing, and `make docs` if you changed the documentation.
-- Add what users will notice to `CHANGELOG.md`, under *Unreleased*.
+- The titles of `fix:`, `feat:` and `perf:` commits become the changelog, so write them for the
+  people who use Ragling. Add `!` if they have to do something when they upgrade.
 - Do not commit real documents, conversations or keys. Test data must be written for this
   project or be under a license compatible with MIT.
 - A new dependency must have a license compatible with MIT and a good reason to exist.

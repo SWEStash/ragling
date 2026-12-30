@@ -88,6 +88,8 @@ Follow a question from `routers/responses.py` to `services/chat.py`, and a docum
 | Change a prompt | Update it in `services/chat.py` and in Langfuse if you use it. [Measure before and after](evaluation.md) |
 | Change how search works | [Measure before and after](evaluation.md#benchmark), and write the result in [decisions](decisions.md) |
 
+To try your changes in Docker, `docker compose up --build -d` builds the image from your folder.
+
 Before opening a pull request, read
 [CONTRIBUTING.md](https://github.com/SWEStash/ragling/blob/main/CONTRIBUTING.md).
 
@@ -149,6 +151,18 @@ scripts, not tests: see [evaluation](evaluation.md#benchmark).
 - Give rows created by integration tests a unique prefix and delete them by that prefix.
   Never truncate a table.
 - Do not import vendor AI packages outside `rag_api/providers/`.
+
+## Releases
+
+[Release Please](https://github.com/googleapis/release-please) keeps a pull request open with the next
+version, which it writes in `pyproject.toml`, `uv.lock` and `compose.yaml`, and with the changelog.
+To release:
+
+1. Read its changelog. If an upgrade needs something, such as indexing again, say so at the top.
+2. Merge it. That creates the tag and the release, and publishes the image in about 5 minutes.
+
+Before 1.0, a breaking change or a feature raises the second number, and a fix the third. A trial image of
+`main` comes from running the *Image* workflow by hand.
 
 ## This documentation
 
