@@ -44,7 +44,7 @@ from rag_api.models.db import (
     IndexingOperation,
     IndexingQueue,
 )
-from rag_api.services.ai import generate_summary, generate_summary_with_language
+from rag_api.services.ai import generate_summary_with_language
 from rag_api.services.languages import normalize_language, search_config
 from rag_api.services.storage import UploadStore
 
@@ -975,7 +975,9 @@ class IndexingService:
         if len(joined) > 1:
             results = await asyncio.gather(
                 *[
-                    generate_summary(text=_truncate_tokens(t), title=title)
+                    generate_summary_with_language(
+                        text=_truncate_tokens(t), title=title
+                    )
                     for t in joined.values()
                 ],
                 return_exceptions=True,
@@ -984,7 +986,7 @@ class IndexingService:
                 if isinstance(result, BaseException):
                     logger.warning("Summary failed for %s: %s", src, result)
                 else:
-                    by_source[src] = result
+                    by_source[src] = result.summary
             if not by_source:
                 return {}, "", None
             overall_input = "\n\n".join(by_source.values())

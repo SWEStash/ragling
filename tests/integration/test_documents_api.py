@@ -190,10 +190,7 @@ class TestSubmit:
                 ("files", ("pack.zip", archive.getvalue())),
             ]
         )
-        with patch(
-            "rag_api.services.indexing.generate_summary", AsyncMock(return_value="s")
-        ):
-            await api.work()
+        await api.work()
         assert accepted["document"]["title"] == "notes"
         content = " ".join(
             c["content"] for c in await api.chunks(accepted["document"]["id"])

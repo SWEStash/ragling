@@ -4,7 +4,6 @@ Unit tests for rag_api/services/ai.py.
 Tests cover:
 - SummaryWithLanguage Pydantic model
 - generate_summary_with_language: structured output, prompt construction
-- generate_summary: unchanged behaviour (returns str)
 """
 
 from unittest.mock import AsyncMock, MagicMock
@@ -93,18 +92,24 @@ class TestGenerateSummaryWithLanguage:
         assert human_msgs
         assert '""' not in human_msgs[0].content
 
+    async def test_language_comes_first_and_none_is_suggested(self):
+        """Asked for the summary first, with 'es' as the example, gpt-6-luna took 9% of
+        English documents for Spanish, and keyword search then used the wrong rules."""
+        import re
 
-class TestGenerateSummaryUnchanged:
-    async def test_returns_string(self):
-        """generate_summary still returns a plain str (no regression)."""
-        from rag_api.services.ai import generate_summary
+        from rag_api.services.ai import (
+            SummaryWithLanguage,
+            generate_summary_with_language,
+        )
 
+        assert list(SummaryWithLanguage.model_fields) == ["language", "summary"]
+
+        structured_model = MagicMock()
+        structured_model.ainvoke = AsyncMock()
         model = MagicMock()
-        response = MagicMock()
-        response.content = '  "Test summary."  '
-        model.ainvoke = AsyncMock(return_value=response)
+        model.with_structured_output.return_value = structured_model
+        await generate_summary_with_language(text="Content.", model=model)
 
-        result = await generate_summary(text="Text.", title="Title", model=model)
-
-        assert isinstance(result, str)
-        assert result == "Test summary."
+        seen = str(structured_model.ainvoke.call_args.args[0][0].content)
+        seen += str(SummaryWithLanguage.model_json_schema())
+        assert not re.search(r"""['"(](es|en|pt)['")]""", seen)

@@ -21,12 +21,12 @@ settings = get_settings()
 class SummaryWithLanguage(BaseModel):
     """Structured output for generate_summary_with_language."""
 
-    summary: str = Field(
-        description="Brief summary in the content's original language."
-    )
+    # The language goes first: small models that write the summary first sometimes
+    # translate it and then report the language of the translation.
     language: str = Field(
-        description="ISO 639-1 code of the content language (e.g. 'es', 'en')."
+        description="ISO 639-1 code of the language the content is written in."
     )
+    summary: str = Field(description="Brief summary, written in that same language.")
 
 
 # ---------------------------------------------------------------------------
@@ -120,31 +120,6 @@ def get_ragas_eval_embeddings():
 # ---------------------------------------------------------------------------
 
 
-async def generate_summary(
-    text: str,
-    title: str | None = None,
-    max_length: int = 500,
-    model: BaseChatModel = chat_model_nano,
-) -> str:
-    """Generate a brief summary of the content."""
-
-    messages = [
-        SystemMessage(
-            content="You are an assistant that generates brief summaries in the content original language."
-        ),
-        HumanMessage(
-            content=(
-                f"Generate a brief summary (max {max_length} characters) from the following content "
-                f'titled "{title}":\n\n{text}'
-                if title
-                else f"\n\n{text}"
-            )
-        ),
-    ]
-    response = await model.ainvoke(messages)
-    return response.content.strip().strip('"')
-
-
 async def generate_summary_with_language(
     text: str,
     title: str | None = None,
@@ -156,9 +131,8 @@ async def generate_summary_with_language(
     messages = [
         SystemMessage(
             content=(
-                "You are an assistant that generates brief summaries and detects content language. "
-                f"Respond with a summary (max {max_length} characters) in the content's original "
-                "language and the ISO 639-1 code of that language (e.g. 'es', 'en', 'pt')."
+                "Identify the language the content is written in, then summarize it briefly "
+                f"(max {max_length} characters) in that same language. Never translate."
             )
         ),
         HumanMessage(
