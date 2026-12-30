@@ -4,6 +4,13 @@ What users of the API and people who run it will notice. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Before 1.0, a minor version can change
 the API.
 
+## [0.6.1](https://github.com/SWEStash/ragling/compare/v0.6.0...v0.6.1) (2026-12-30)
+
+
+### Fixed
+
+* **indexing:** keep summaries and keyword search in the document's own language ([f30a3a2](https://github.com/SWEStash/ragling/commit/f30a3a2b0012c1ca6ee80e0d1798dcf680bc9a74))
+
 ## [0.6.0] - 2026-12-29
 
 **To upgrade from 0.5:** back up, compare your `.env` with [the

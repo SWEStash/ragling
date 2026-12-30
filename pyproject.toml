@@ -1,6 +1,6 @@
 [project]
 name = "ragling"
-version = "0.6.0"
+version = "0.6.1"
 description = "Cost-conscious, self-hosted RAG service: hybrid retrieval, pluggable LLM providers and a plain content API"
 readme = "README.md"
 license = "MIT"
