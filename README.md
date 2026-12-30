@@ -99,7 +99,7 @@ ready for real users, see [installing and running it](docs/operations.md).
 Measured in December 2026 on nine sample documents, with the models of `.env.example`:
 `gpt-6-luna` for everything and `text-embedding-3-small`. They come from the tokens used and list
 prices, without hosting. [Measure your own](docs/developers/evaluation.md#measuring-cost), and see [how
-good the answers were](docs/developers/decisions.md#results-with-the-current-models).
+good the answers were](docs/developers/results.md).
 
 ## Before using it with real people
 

@@ -2,7 +2,7 @@
 
 How to measure answer quality, on the sample corpus or on your own documents. Everything
 here calls the configured AI provider and costs money. The results we got are in
-[decisions](decisions.md#results-on-the-samples).
+[results](results.md).
 
 ## Datasets
 

@@ -33,6 +33,7 @@ For people who change the code.
 - [Extending](developers/extending.md): providers, login methods, languages, file types
 - [Security](developers/security.md): how each protection works and what it does not cover
 - [Evaluation](developers/evaluation.md): measuring answers, also on your own documents
-- [Decisions](developers/decisions.md): why it works this way, with all the measurements
+- [Results](developers/results.md): how good the answers are and what they cost, by model
+- [Decisions](developers/decisions.md): why it works this way, with the measurements behind each choice
 
 What changed in each version is in the [changelog](../CHANGELOG.md).

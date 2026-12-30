@@ -94,7 +94,7 @@ list](https://developers.openai.com/api/docs/deprecations). Changing a chat mode
 
 `.env.example` uses OpenAI's `gpt-6-luna` and `text-embedding-3-small`. In our tests it answered
 as well as `gpt-6.1-terra`, which costs almost eight times as much
-([results](developers/decisions.md#results-with-the-current-models)).
+([results](developers/results.md)).
 
 ## How far each is tested
 

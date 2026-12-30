@@ -31,6 +31,7 @@ nav = [
     { "Extending" = "developers/extending.md" },
     { "Security" = "developers/security.md" },
     { "Evaluation" = "developers/evaluation.md" },
+    { "Results" = "developers/results.md" },
     { "Decisions" = "developers/decisions.md" },
   ] },
 ]

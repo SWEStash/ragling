@@ -20,8 +20,9 @@ Self-hosted RAG API: FastAPI, LangGraph, PostgreSQL with pgvector. Start with
 - New setting: `config.py`, `.env.example` and `docs/configuration.md`. Changed endpoint:
   `make api-docs`. Tests compare them. `make docs` checks links and builds the website
   (`website/` is its front page).
-- Record measurements behind a design choice in `docs/developers/decisions.md`. Any edit of the
-  router prompt changes the search queries it writes: measure search again.
+- Scores and costs by model go in `docs/developers/results.md`; measurements behind a design
+  choice, in `docs/developers/decisions.md`. Any edit of the router prompt changes the search
+  queries it writes: measure search again.
 - `make seed-*`, `generate-*`, `run-e2e`, `run-eval*` and `run-benchmark-*` call the AI provider
   and cost money.
 - Code, comments and docs in English. Diagrams in Mermaid or C4-PlantUML, not ASCII art.

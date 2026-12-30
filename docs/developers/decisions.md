@@ -22,9 +22,9 @@ low token cost. Update this page when a new measurement changes a decision.
 questions with an answer, 40 without one and 15 conversations (74 messages).
 
 **Models.** GPT-5 mini for answers and grading, GPT-5 nano for routing and
-`text-embedding-3-small`, in December 2026. OpenAI retired both chat models that same month. The
-final version was measured again [with the current ones](#results-with-the-current-models); the
-comparisons between versions were not.
+`text-embedding-3-small`, in December 2026. OpenAI retired both chat models that same month. How the
+current ones do is in [results](results.md); most comparisons on this page were not repeated,
+and the text says when `gpt-6-luna` was used.
 Costs use list prices per million tokens (mini $0.25 in and $2 out, nano $0.05 and $0.40) and
 ignore the discount for cached input, which varied from run to run. Reasoning was left at the
 models' default, except in [decision 6](#6-reasoning-stays-at-the-models-default) and on the samples.
@@ -43,48 +43,6 @@ for the answer reached the prompt. *Correct* is the grader's verdict against the
 
 Which questions each run got wrong is in
 [`results-2026-12.json`](../../tests/benchmark/results-2026-12.json).
-
-## Results with the current models
-
-December 2026. `gpt-6-luna` routes in both columns, `gpt-6.1-terra` grades and judges, and
-reasoning is at the default. The first column is what `.env.example` sets.
-
-| | `gpt-6-luna` answers | `gpt-6.1-terra` answers |
-|---|---|---|
-| Benchmark, correct, 130 questions with an answer | 120, 119 (two runs) | 119 |
-| Benchmark, correct, 40 questions without an answer | 40, 40 (two runs) | 39 |
-| Benchmark, correct, 74 conversation messages | 74 | not run |
-| Needed sources that were listed, questions | 161, 162 of 175 | 159 of 175 |
-| Samples, admits what the documents do not say (20) | 19 | 20 |
-| Samples, refuses or accepts requests correctly (59 messages) | 59 | same router |
-| Faithfulness | 0.89 | 0.89 |
-| Answer correctness | 0.83 | 0.86 |
-| Context recall | 1.00 | 0.99 |
-| Context precision | 0.93 | 0.90 |
-| Answer relevancy | 0.69 | 0.71 |
-| Topic adherence, conversations | 0.97 | 0.94 |
-| Conversation quality | 0.95 | 0.95 |
-| Faithfulness per turn | 0.97 | 0.97 |
-| Routing accuracy, conversations | 0.93 | 0.95 |
-| Cost of 1,000 new questions, benchmark | $0.73 | $5.70 |
-
-**`gpt-6-luna` is the default model.** The more expensive one was not more accurate: the
-differences are within the variation between runs.
-
-- **What fails is the search.** The same ten benchmark questions were wrong in all five runs on
-  GPT-6 models, low reasoning included. In nine the needed text was not found, or only part of it. The
-  other one (`es-009`) was not searched. The assistant usually said that it lacked the
-  information.
-- **A language mistake was found here and fixed after 0.6.0.** While indexing, `gpt-6-luna` took about
-  9% of the English documents for another language and summarized them in it, because it was asked
-  for the summary before the language. Keyword search then used the wrong rules for them. With the
-  user's own words, complete evidence was found for 86.9% and 88.5% of the questions in two indexes
-  with the mistake, and 89.2%, 90.0% and 90.8% in three without it. The table comes from an index
-  with the mistake. Two more runs without it gave 121 and 120, and 39 and 40, so correct answers did
-  not change measurably.
-- **The grader is not always right.** Read by hand, the miss of `gpt-6-luna` among the 20 samples
-  and that of `gpt-6.1-terra` among the 40 (`data-u08`) were good answers.
-- **Do not compare these scores with the older ones below.** The judge is another model.
 
 ## Before and after
 
