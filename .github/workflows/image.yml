@@ -25,6 +25,7 @@ jobs:
   build:
     name: Build for ${{ matrix.arch }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
