@@ -39,7 +39,7 @@
         <li>Your choice of AI provider, or local models</li>
       </ul>
       <p class="actions">
-        <a class="button" href="docs/getting-started/">Try it in 15 minutes</a>
+        <a class="button" href="docs/getting-started/">Try it in 10 minutes</a>
         <a class="button secondary" href="docs/">Read the documentation</a>
       </p>
     </div>
@@ -191,7 +191,7 @@
 
     <section id="install">
       <h2>Install</h2>
-      <p>You need Docker, about 10 GB of free disk and a key from an AI provider.
+      <p>You need Docker, about 6 GB of free disk and a key from an AI provider.
         <a href="docs/providers/#local-models-with-ollama">Local models</a> need no key.</p>
       <h3>1. Download it</h3>
       <pre tabindex="0"><code>git clone https://github.com/SWEStash/ragling.git &amp;&amp; cd ragling
@@ -201,8 +201,8 @@ cp .env.example .env</code></pre>
 M2M_API_KEYS=a-long-random-string
 OVERRIDE_AUTH_DISABLED=true            # no logins, for trials only</code></pre>
       <h3>3. Start it</h3>
-      <p>The first time takes 5 to 10 minutes.</p>
-      <pre tabindex="0"><code>docker compose up --build -d</code></pre>
+      <p>The first time it downloads 1.4 GB, which takes a few minutes.</p>
+      <pre tabindex="0"><code>docker compose up -d</code></pre>
       <h3>4. Add the handbook, wait 15 seconds and ask</h3>
       <pre tabindex="0"><code>curl -H "X-API-Key: a-long-random-string" http://localhost:8000/api/v1/documents \
   -F files=@examples/volunteer-handbook.md -F title="Volunteer handbook"</code></pre>

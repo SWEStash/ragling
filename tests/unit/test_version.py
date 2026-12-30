@@ -25,3 +25,11 @@ def test_a_release_does_not_move_the_endpoints(mock_chat_model, mock_embedding_m
     paths = set(app.openapi()["paths"]) - {"/"}
     assert paths
     assert all(path.startswith("/api/v1/") for path in paths)
+
+
+@pytest.mark.unit
+def test_compose_downloads_the_image_of_this_version():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text("utf-8"))
+    compose = (REPO_ROOT / "compose.yaml").read_text("utf-8")
+    image = f"image: ghcr.io/swestash/ragling:{project['project']['version']} # x-rel"
+    assert image in compose

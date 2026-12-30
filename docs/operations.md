@@ -7,9 +7,9 @@ From an empty server to a service you can maintain. If you only want to try it, 
 
 - Docker with Compose. Without Docker: Python 3.12 or later, [uv](https://docs.astral.sh/uv/),
   PostgreSQL with [pgvector](https://github.com/pgvector/pgvector), and Tesseract to read scans.
-- About 10 GB of free disk to build the image, plus your documents. The image and the database take
-  about 5 GB. `docker builder prune` frees the rest, and deletes the build cache of your other
-  projects too. [Local models](providers.md#local-models-with-ollama) need about 11 GB more.
+- About 6 GB of free disk, plus your documents. Building the image yourself needs about 10 GB, and
+  `docker builder prune` frees part of it, deleting the build cache of your other projects too.
+  [Local models](providers.md#local-models-with-ollama) need about 11 GB more.
 - An API key from an [AI provider](providers.md), or a machine able to run
   [local models](providers.md#local-models-with-ollama).
 
@@ -18,11 +18,11 @@ From an empty server to a service you can maintain. If you only want to try it, 
 ```bash
 git clone https://github.com/SWEStash/ragling.git && cd ragling
 cp .env.example .env        # then edit it: see below
-docker compose up --build -d
+docker compose up -d
 curl http://localhost:8000/
 ```
 
-The first build takes several minutes. Database tables are created and updated every time the
+The first start downloads the image, 1.4 GB, for Intel, AMD or ARM. Database tables are created and updated every time the
 service starts. The API can only be reached from the same machine until you put a
 [proxy](#go-to-production) in front.
 
@@ -115,12 +115,13 @@ docker compose up -d
 ```bash
 # back up first
 git pull
-docker compose up --build -d
+docker compose up -d
 ```
 
 Read the [changelog](../CHANGELOG.md) before: some versions ask you to index the documents
-again. Going back to an older version can require restoring the backup, because the database may
-have changed.
+again. To stay on a release and not on the latest code, use its tag, as in `git checkout v0.6.0`.
+Going back to an older version can require restoring the backup, because the database may have
+changed.
 
 ## Everyday tasks
 
@@ -161,7 +162,7 @@ Before using a new router prompt, [test it](developers/evaluation.md#adversarial
 | Symptom | Likely cause |
 |---|---|
 | The service stops at start with "Insecure production config" | A secret is missing or too short. The message names it |
-| "... is not installed. Run: uv sync --extra ..." | The image lacks your provider. Set [`EXTRAS`](providers.md) in `.env` and run `docker compose up --build -d` |
+| "... is not installed. Run: uv sync --extra ..." | You built the image without your provider. Set [`EXTRAS`](providers.md) in `.env` and run `docker compose up --build -d` |
 | `500` on every question, or no document is ever indexed | The AI provider refuses the requests: a wrong key, no credit, or a model name it does not have or has retired. `docker compose logs api \| grep "Error code"` says which |
 | A document stays `pending` | The queue is processing another one, or the last attempt failed and it is waiting to retry. See the queue and `docker compose logs api` |
 | A document has `failed_inputs` | That file or page could not be read. The usual ones are web pages that need JavaScript or refuse programs, and PDFs or images when Tesseract or a language of `OCR_LANGUAGES` is not installed. See `docker compose logs api` |

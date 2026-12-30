@@ -21,10 +21,9 @@ documentation](https://swestash.github.io/ragling/docs/), also [here on GitHub](
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-started/get-docker/), about 10 GB of free disk to
-build the image, and an API key from an AI provider: OpenAI, Anthropic, Google, Amazon Bedrock,
-Mistral or any service with OpenAI's API. [Local models](docs/providers.md#local-models-with-ollama)
-need no key.
+You need [Docker](https://docs.docker.com/get-started/get-docker/), about 6 GB of free disk, and an
+API key from an AI provider: OpenAI, Anthropic, Google, Amazon Bedrock, Mistral or any service with
+OpenAI's API. [Local models](docs/providers.md#local-models-with-ollama) need no key.
 
 ```bash
 git clone https://github.com/SWEStash/ragling.git && cd ragling
@@ -40,10 +39,10 @@ M2M_API_KEYS=a-long-random-string
 OVERRIDE_AUTH_DISABLED=true            # no logins, for trials only
 ```
 
-Start it. The first build takes 5 to 10 minutes:
+Start it. The first time it downloads 1.4 GB, which takes a few minutes:
 
 ```bash
-docker compose up --build -d
+docker compose up -d
 ```
 
 Add the example document, a handbook of a made-up library:

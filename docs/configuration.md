@@ -82,7 +82,7 @@ They also cap what each user can cost you.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `OCR_LANGUAGES` | `eng` | Languages of the text in scans and images, as [Tesseract codes](https://tesseract-ocr.github.io/tessdoc/Data-Files-in-different-versions.html) joined by `+`: `eng+fra`. Rebuild the image after changing it |
+| `OCR_LANGUAGES` | `eng` | Languages of the text in scans and images, as [Tesseract codes](https://tesseract-ocr.github.io/tessdoc/Data-Files-in-different-versions.html) joined by `+`: `eng+fra`. The Docker image has `eng`, `spa`, `fra`, `deu`, `ita` and `por`. For others, build it with `docker compose up --build -d` |
 | `INDEXING_SUMMARIES_ENABLED` | `true` | `false` saves one model call per document, and search finds a little less |
 | `INDEXING_CHUNK_SIZE` | `256` | Size of the chunks in tokens. Existing documents change after `make reindex-all` |
 | `INDEXING_CHUNK_OVERLAP` | `30` | Tokens repeated between one chunk and the next |

@@ -1,4 +1,4 @@
-# Everything needed to try Ragling: docker compose up --build
+# Everything needed to run Ragling: docker compose up -d
 services:
   db:
     image: pgvector/pgvector:pg18
@@ -16,6 +16,8 @@ services:
       retries: 20
 
   api:
+    # Downloaded the first time. With --build it is built from this folder instead.
+    image: ghcr.io/swestash/ragling:0.6.0 # x-release-please-version
     build:
       context: .
       args:

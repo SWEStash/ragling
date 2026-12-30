@@ -3,8 +3,7 @@
 Ragling is a self-hosted service that answers questions about your own documents and cites its
 sources. It is an API: you connect it to your website, app or chat bot.
 
-**New here?** Do the [tutorial](getting-started.md). It takes about 15 minutes, mostly
-waiting for the first build.
+**New here?** Do the [tutorial](getting-started.md). It takes about 10 minutes.
 
 ## User guide
 

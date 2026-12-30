@@ -133,5 +133,5 @@ while building, so the running container needs no access to Hugging Face. Outsid
 are downloaded on first use. OCR uses Tesseract, which has to be installed with the language
 packs you need: without it no PDF or image is indexed. In a PDF it runs only on the parts
 without text of their own, such as scanned pages and figures. English is the default; for
-others set `OCR_LANGUAGES`, for example `eng+fra`, and rebuild the image. RAR archives
+others set `OCR_LANGUAGES`, for example `eng+fra`. The published image has six languages, and others need a build. RAR archives
 need `bsdtar` (package `libarchive-tools`), also included.

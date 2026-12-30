@@ -9,8 +9,8 @@
 | Mistral | `mistral` | `uv sync --extra mistral` | yes |
 | Ollama (local) | `ollama` | `uv sync --extra ollama` | yes |
 
-With Docker, name the ones you need in `EXTRAS`, in `.env`, and build with `docker compose up
---build -d`. The commands in the table are for running it without Docker.
+The Docker image includes them all. The commands in the table are for running it without Docker. If you
+build the image yourself, name the ones you need in `EXTRAS`, in `.env`: `EXTRAS="anthropic ollama"`.
 
 ## Settings for each provider
 
@@ -21,7 +21,6 @@ same for all. The model names were current in December 2026.
 **Google Gemini:**
 
 ```bash
-EXTRAS=google
 AI_SERVICE_CHAT_MODEL_PROVIDER=google
 AI_SERVICE_API_KEY=your-key
 AI_SERVICE_CHAT_DEPLOYMENT_NAME=gemini-3.5-flash-lite
@@ -32,7 +31,6 @@ AI_SERVICE_EMBEDDING_DIMENSIONS=1536
 **Mistral:**
 
 ```bash
-EXTRAS=mistral
 AI_SERVICE_CHAT_MODEL_PROVIDER=mistral
 AI_SERVICE_API_KEY=your-key
 AI_SERVICE_CHAT_DEPLOYMENT_NAME=mistral-small-latest
@@ -43,7 +41,6 @@ AI_SERVICE_EMBEDDING_DIMENSIONS=1024
 **Anthropic** has no embeddings, so they come from another provider. Here, OpenAI:
 
 ```bash
-EXTRAS=anthropic
 AI_SERVICE_CHAT_MODEL_PROVIDER=anthropic
 AI_SERVICE_API_KEY=your-anthropic-key
 AI_SERVICE_CHAT_DEPLOYMENT_NAME=claude-haiku-5-5
@@ -56,7 +53,6 @@ AI_SERVICE_EMBEDDING_DEPLOYMENT_NAME=text-embedding-3-small
 account can use in that region:
 
 ```bash
-EXTRAS=bedrock
 AI_SERVICE_CHAT_MODEL_PROVIDER=bedrock
 AI_SERVICE_REGION=us-east-1
 AWS_ACCESS_KEY_ID=...
@@ -116,7 +112,6 @@ weaker, and slow without a GPU. Ollama and the two models below take about 11 GB
 what Ragling needs.
 
 ```bash
-EXTRAS=ollama
 COMPOSE_PROFILES=ollama                       # starts and stops Ollama with the rest
 AI_SERVICE_CHAT_MODEL_PROVIDER=ollama
 AI_SERVICE_ENDPOINT=http://ollama:11434        # http://localhost:11434 without Docker
@@ -131,7 +126,7 @@ RAG_FINAL_K=8                                  # fewer chunks, faster without a 
 docker compose up -d --wait ollama
 docker compose exec ollama ollama pull qwen2.5:3b-instruct
 docker compose exec ollama ollama pull embeddinggemma
-docker compose up --build -d
+docker compose up -d
 ```
 
 **Tested** in December 2026 on the nine sample documents, from indexing to answers, in English
@@ -176,7 +171,6 @@ Embeddings can come from a different provider than chat. Anthropic for chat with
 embeddings:
 
 ```bash
-EXTRAS="anthropic ollama"
 COMPOSE_PROFILES=ollama
 AI_SERVICE_CHAT_MODEL_PROVIDER=anthropic
 AI_SERVICE_API_KEY=...

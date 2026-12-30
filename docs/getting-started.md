@@ -1,16 +1,15 @@
 # Getting started
 
 This tutorial installs Ragling on your computer, gives it a short document and asks about it. You
-need no experience with AI. Allow about 15 minutes, mostly waiting for the first build.
+need no experience with AI. Allow about 10 minutes.
 
 ## What you need
 
 - **Docker**, with Compose. [Docker Desktop](https://docs.docker.com/get-started/get-docker/)
   includes both on Windows and Mac. On Windows, type the commands in a
   [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) terminal.
-- **Git**, and about 10 GB of free disk. Ragling and its database take about 5 GB, mostly the
-  programs and models that read PDFs and scans, whichever AI provider you use. The rest is used
-  while building.
+- **Git**, and about 6 GB of free disk, mostly for the programs and models that read PDFs and
+  scans, whichever AI provider you use.
 - **An API key from an AI provider.** The file you will edit comes ready for OpenAI, whose keys are
   created at [platform.openai.com](https://platform.openai.com/api-keys) in an account with credit.
   A ChatGPT subscription does not include it. With OpenAI this tutorial costs less than five cents.
@@ -47,11 +46,11 @@ provider](providers.md#settings-for-each-provider).
 ## 3. Start it
 
 ```bash
-docker compose up --build -d
+docker compose up -d
 ```
 
-The first time, this takes about 5 to 10 minutes, because it downloads the models that read PDFs and
-scans. Later starts take seconds. Then check that it answers:
+The first time, this downloads 1.4 GB, which takes a few minutes. Later starts take seconds. If the
+image cannot be downloaded, it is built on your computer, which takes 5 to 10 minutes. Then check that it answers:
 
 ```bash
 curl http://localhost:8000/

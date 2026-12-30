@@ -6,7 +6,7 @@ in production.
 From the root of the repository, with your AI provider already in `.env`:
 
 ```bash
-docker compose -f compose.yaml -f examples/keycloak/compose.yaml up --build -d
+docker compose -f compose.yaml -f examples/keycloak/compose.yaml up -d
 ```
 
 Keycloak takes a minute or two to start. Wait until this prints `ready`:
