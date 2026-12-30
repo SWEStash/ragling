@@ -91,16 +91,15 @@ ready for real users, see [installing and running it](docs/operations.md).
 
 | | Cost per 1,000 | Median time |
 |---|---|---|
-| New questions | $1.93 | 7 s |
-| Follow-up questions | $2.24 | 7 s |
-| Greetings | $0.12 | 3 s |
-| Documents indexed (about 2,000 tokens each) | $0.57 | |
+| New questions | $0.70 | 6 s |
+| Follow-up questions | $0.86 | 6 s |
+| Greetings | $0.19 | 4 s |
+| Documents indexed (about 2,000 tokens each) | $0.27 | |
 
-Measured in December 2026 on nine sample documents, with GPT-5 mini for answers, GPT-5 nano for
-the small jobs and `text-embedding-3-small`. OpenAI has retired both chat models since, so
-expect other figures with the current ones. They come from the tokens used and list prices,
-without hosting. [Measure your own](docs/developers/evaluation.md#measuring-cost), and see [how
-good the answers were](docs/developers/decisions.md#results-on-the-samples).
+Measured in December 2026 on nine sample documents, with the models of `.env.example`:
+`gpt-6-luna` for everything and `text-embedding-3-small`. They come from the tokens used and list
+prices, without hosting. [Measure your own](docs/developers/evaluation.md#measuring-cost), and see [how
+good the answers were](docs/developers/decisions.md#results-with-the-current-models).
 
 ## Before using it with real people
 

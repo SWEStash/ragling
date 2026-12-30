@@ -92,10 +92,9 @@ that happens. Watch their announcements, such as [OpenAI's
 list](https://developers.openai.com/api/docs/deprecations). Changing a chat model is one line in
 `.env`.
 
-`.env.example` uses OpenAI's `gpt-6-luna` and `text-embedding-3-small`. We have not measured
-`gpt-6-luna`: the results in this documentation were obtained with GPT-5 mini and GPT-5 nano,
-which OpenAI retired in December 2026 and which it recommends replacing with newer models such
-as this one.
+`.env.example` uses OpenAI's `gpt-6-luna` and `text-embedding-3-small`. In our tests it answered
+as well as `gpt-6.1-terra`, which costs almost eight times as much
+([results](developers/decisions.md#results-with-the-current-models)).
 
 ## How far each is tested
 
@@ -161,8 +160,9 @@ needs only a little of it. `AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_O
 to the provider's client, for example `{"reasoning_effort": "low"}` with OpenAI. The
 names and values depend on the provider and the model.
 
-In our tests `low` cut cost by about a third and response time almost by half. `minimal`
-made the router unreliable: it sent some requests down the wrong path. Run
+Whether it helps depends on the model. With GPT-5 models, `low` cut cost by about a third, and
+`minimal` made the router unreliable: it sent some requests down the wrong path. With
+`gpt-6-luna`, leave the default: `low` saved about 4% and was never more accurate. Run
 `make run-eval-adversarial` after changing this.
 
 ## Mixing providers

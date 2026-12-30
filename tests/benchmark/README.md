@@ -14,9 +14,9 @@ half `held_out`: choose settings on the first half and report results on the sec
 
 ```bash
 uv run python scripts/check_benchmark.py          # free
-uv run python scripts/seed_database.py benchmark  # about 5 cents
+uv run python scripts/seed_database.py benchmark  # about 2 cents
 uv run python scripts/benchmark_retrieval.py      # well under a cent
-uv run python scripts/benchmark_answers.py --out answers.json  # about 80 cents
+uv run python scripts/benchmark_answers.py --out answers.json  # about 30 cents
 ```
 
 `results-2026-12.json` lists the questions each measured setup got wrong.

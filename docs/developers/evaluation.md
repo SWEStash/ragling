@@ -226,16 +226,16 @@ corpus, not a promise about your documents. Set your own from a first run on you
 
 ## What a run costs
 
-With the default datasets and concurrency, with the models
-[used for the published results](decisions.md#results-on-the-samples):
+With the default datasets, `gpt-6-luna` answering, `gpt-6.1-terra` judging
+(`AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME`) and `EVAL_CONCURRENCY=3`:
 
 | Suite | Cost | Time |
 |---|---|---|
-| Single-turn, 30 of the 60 questions | about $1.00 | 14 minutes |
-| Multi-turn, 20 conversations | about $1.35 | 18 minutes |
-| Unanswerable, 20 questions | about $0.06 | 1 minute |
-| Adversarial routing | about $0.02 | 2 minutes |
-| Retrieval | under $0.01 | 1 minute |
+| Single-turn, 30 of the 60 questions | about $1.03 | 15 minutes |
+| Multi-turn, 20 conversations | about $1.07 | 18 minutes |
+| Unanswerable, 20 questions | about $0.03 | 2 minutes |
+| Adversarial routing | about $0.01 | 3 minutes |
+| Retrieval | under $0.01 | 2 minutes |
 
 Most of it is judging, not answering. `EVAL_USE_CACHE=1` keeps the answers between runs, so
 that changing a metric does not pay for them again.

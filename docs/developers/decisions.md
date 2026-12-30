@@ -11,7 +11,7 @@ low token cost. Update this page when a new measurement changes a decision.
 | [3](#3-the-router-does-not-see-the-documents) | The router does not see the documents | 87% fewer router tokens in conversations |
 | [4](#4-answers-cite-their-sources-and-only-those-are-returned) | Answers cite their sources, and only those are returned | 9.7 sources per answer down to 1.1 |
 | [5](#5-the-two-searches-keep-equal-weight-and-no-extra-cutoff) | Equal weight for both searches, no extra cutoff | No alternative was clearly better |
-| [6](#6-low-reasoning-is-worth-setting) | Low reasoning is worth setting | A third cheaper, about as accurate |
+| [6](#6-reasoning-stays-at-the-models-default) | Reasoning stays at the model's default | With `gpt-6-luna`, low saves 4% and is never better |
 | [7](#7-lower-limit-of-similarity-01) | Chunks need a similarity of only 0.1 | With 0.3, questions in another language were often not answered |
 | [8](#8-not-adopted) | No reranker, knowledge graph or agent loop | Too slow or too many tokens |
 | [9](#9-open-questions) | Open questions | |
@@ -22,11 +22,12 @@ low token cost. Update this page when a new measurement changes a decision.
 questions with an answer, 40 without one and 15 conversations (74 messages).
 
 **Models.** GPT-5 mini for answers and grading, GPT-5 nano for routing and
-`text-embedding-3-small`, in December 2026. OpenAI retired both chat models that same month, so
-with the current ones costs and scores will differ, while the comparisons should still hold.
+`text-embedding-3-small`, in December 2026. OpenAI retired both chat models that same month. The
+final version was measured again [with the current ones](#results-with-the-current-models); the
+comparisons between versions were not.
 Costs use list prices per million tokens (mini $0.25 in and $2 out, nano $0.05 and $0.40) and
 ignore the discount for cached input, which varied from run to run. Reasoning was left at the
-models' default, except in [decision 6](#6-low-reasoning-is-worth-setting) and on the samples.
+models' default, except in [decision 6](#6-reasoning-stays-at-the-models-default) and on the samples.
 
 **Measures.** *Evidence found* is the share of the 130 questions for which every quote needed
 for the answer reached the prompt. *Correct* is the grader's verdict against the reference.
@@ -42,6 +43,41 @@ for the answer reached the prompt. *Correct* is the grader's verdict against the
 
 Which questions each run got wrong is in
 [`results-2026-12.json`](../../tests/benchmark/results-2026-12.json).
+
+## Results with the current models
+
+December 2026. `gpt-6-luna` routes in both columns, `gpt-6.1-terra` grades and judges, and
+reasoning is at the default. The first column is what `.env.example` sets.
+
+| | `gpt-6-luna` answers | `gpt-6.1-terra` answers |
+|---|---|---|
+| Benchmark, correct, 130 questions with an answer | 120, 119 (two runs) | 119 |
+| Benchmark, correct, 40 questions without an answer | 40, 40 (two runs) | 39 |
+| Benchmark, correct, 74 conversation messages | 74 | not run |
+| Needed sources that were listed, questions | 161, 162 of 175 | 159 of 175 |
+| Samples, admits what the documents do not say (20) | 19 | 20 |
+| Samples, refuses or accepts requests correctly (59 messages) | 59 | same router |
+| Faithfulness | 0.89 | 0.89 |
+| Answer correctness | 0.83 | 0.86 |
+| Context recall | 1.00 | 0.99 |
+| Context precision | 0.93 | 0.90 |
+| Answer relevancy | 0.69 | 0.71 |
+| Topic adherence, conversations | 0.97 | 0.94 |
+| Conversation quality | 0.95 | 0.95 |
+| Faithfulness per turn | 0.97 | 0.97 |
+| Routing accuracy, conversations | 0.93 | 0.95 |
+| Cost of 1,000 new questions, benchmark | $0.73 | $5.70 |
+
+**`gpt-6-luna` is the default model.** The more expensive one was not more accurate: the
+differences are within the variation between runs.
+
+- **What fails is the search.** The same ten benchmark questions were wrong in all five runs on
+  GPT-6 models, low reasoning included. In nine the needed text was not found, or only part of it. The
+  other one (`es-009`) was not searched. The assistant usually said that it lacked the
+  information.
+- **The grader is not always right.** Read by hand, the miss of `gpt-6-luna` among the 20 samples
+  and that of `gpt-6.1-terra` among the 40 (`data-u08`) were good answers.
+- **Do not compare these scores with the older ones below.** The judge is another model.
 
 ## Before and after
 
@@ -302,19 +338,29 @@ Using both searches clearly beats either one. Weights gave no gain beyond noise,
 tokens by losing evidence. Taking 30 candidates from each search instead of 15 made no clear
 difference.
 
-## 6. Low reasoning is worth setting
+## 6. Reasoning stays at the model's default
 
 `AI_SERVICE_CHAT_OPTIONS` and `AI_SERVICE_CHAT_NANO_OPTIONS` can limit how much the models
-reason. The current version on the 170 questions, as graded:
+reason. With `gpt-6-luna`, on the benchmark:
+
+| Reasoning | With an answer (130) | Without one (40) | Conversations (74) | Cost of 1,000 new questions |
+|---|---|---|---|---|
+| Model default | 120, 119 | 40, 40 | 74 | $0.73 |
+| Low | 115, 119 | 40, 40 | 71 | $0.70 |
+
+Low saves about 4% and was never better. With so few runs it may not be worse either, but there
+is no reason to set it. The router was right on 59 of 59 messages with the default, low and no
+reasoning at all.
+
+With the GPT-5 models it was worth it. The same version on the 170 questions:
 
 | Reasoning | With an answer (130) | Without one (40) | Cost of 1,000 |
 |---|---|---|---|
 | Model default (two runs) | 119, 120 | 37, 37 | $2.89 |
 | Low (one run) | 118 | 37 | $1.90 |
 
-Two answers marked wrong in the low run were right when read by hand. **It stays a setting and not a
-default**, because not every provider accepts it. With GPT-5 models, set both to
-`{"reasoning_effort": "low"}`.
+Two answers marked wrong in the low run were right when read by hand. **So it depends on the
+model, and it is a setting without a default.** Not every provider accepts it either.
 
 ## 7. Lower limit of similarity: 0.1
 

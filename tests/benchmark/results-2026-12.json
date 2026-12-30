@@ -554,5 +554,265 @@
     "answer_relevancy": [0.23, 0.33]
    }
   }
+ },
+ "gpt6_luna_1": {
+  "setup": "gpt-6-luna, questions, run 1. Graded by gpt-6.1-terra",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "es-009",
+   "exp-001",
+   "model-014",
+   "model-022",
+   "ops-006",
+   "ops-021",
+   "ops-023"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5246,
+    "cached": 0,
+    "output": 103
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 135,
+    "output": 91
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 1
+   }
+  },
+  "sources_per_answer": 1.3,
+  "evidence_sources_listed": "161/175",
+  "unexpected_route": [
+   "es-009"
+  ]
+ },
+ "gpt6_luna_2": {
+  "setup": "gpt-6-luna, questions, run 2. Graded by gpt-6.1-terra",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "es-009",
+   "exp-001",
+   "model-002",
+   "model-014",
+   "model-022",
+   "ops-006",
+   "ops-021",
+   "ops-023"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5256,
+    "cached": 2970,
+    "output": 97
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 1046,
+    "output": 90
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 1
+   }
+  },
+  "sources_per_answer": 1.3,
+  "evidence_sources_listed": "162/175",
+  "unexpected_route": [
+   "es-009"
+  ]
+ },
+ "gpt6_luna_conversations": {
+  "setup": "gpt-6-luna, conversations. Graded by gpt-6.1-terra",
+  "answered": 74,
+  "wrong": [],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 7318,
+    "cached": 743,
+    "output": 78
+   },
+   "route_query": {
+    "input": 1163,
+    "cached": 901,
+    "output": 98
+   },
+   "respond_casual": {
+    "input": 53,
+    "cached": 0,
+    "output": 0
+   }
+  },
+  "sources_per_answer": 1.0,
+  "evidence_sources_listed": "66/66",
+  "unexpected_route": [
+   "exp-c2.4",
+   "model-c3.2",
+   "plat-c2.5"
+  ]
+ },
+ "gpt6_luna_low_1": {
+  "setup": "gpt-6-luna, low reasoning, questions, run 1. Graded by gpt-6.1-terra",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "es-009",
+   "exp-001",
+   "model-014",
+   "model-019",
+   "model-022",
+   "model-024",
+   "ops-006",
+   "ops-021",
+   "ops-023",
+   "plat-003",
+   "plat-013",
+   "plat-021"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5253,
+    "cached": 0,
+    "output": 51
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 135,
+    "output": 86
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 0
+   }
+  },
+  "sources_per_answer": 1.3,
+  "evidence_sources_listed": "161/175",
+  "unexpected_route": [
+   "es-009"
+  ]
+ },
+ "gpt6_luna_low_2": {
+  "setup": "gpt-6-luna, low reasoning, questions, run 2. Graded by gpt-6.1-terra",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "es-009",
+   "exp-001",
+   "model-014",
+   "model-019",
+   "model-022",
+   "ops-006",
+   "ops-021",
+   "ops-023"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5256,
+    "cached": 2695,
+    "output": 49
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 1046,
+    "output": 86
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 0
+   }
+  },
+  "sources_per_answer": 1.3,
+  "evidence_sources_listed": "164/175",
+  "unexpected_route": [
+   "es-009"
+  ]
+ },
+ "gpt6_luna_low_conversations": {
+  "setup": "gpt-6-luna, low reasoning, conversations. Graded by gpt-6.1-terra",
+  "answered": 74,
+  "wrong": [
+   "exp-c2.4",
+   "ops-c2.2",
+   "plat-c2.2"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 7464,
+    "cached": 670,
+    "output": 39
+   },
+   "route_query": {
+    "input": 1159,
+    "cached": 898,
+    "output": 94
+   },
+   "respond_casual": {
+    "input": 52,
+    "cached": 0,
+    "output": 0
+   }
+  },
+  "sources_per_answer": 1.0,
+  "evidence_sources_listed": "65/66",
+  "unexpected_route": [
+   "model-c3.2",
+   "plat-c2.5"
+  ]
+ },
+ "gpt6_terra": {
+  "setup": "gpt-6.1-terra answers, gpt-6-luna routes, questions. Graded by gpt-6.1-terra",
+  "answered": 170,
+  "wrong": [
+   "data-002",
+   "data-005",
+   "data-023",
+   "data-u08",
+   "es-009",
+   "exp-001",
+   "exp-019",
+   "model-014",
+   "model-022",
+   "ops-006",
+   "ops-021",
+   "ops-023"
+  ],
+  "tokens_per_answer": {
+   "generate": {
+    "input": 5258,
+    "cached": 517,
+    "output": 58
+   },
+   "route_query": {
+    "input": 1049,
+    "cached": 1046,
+    "output": 92
+   },
+   "respond_casual": {
+    "input": 3,
+    "cached": 0,
+    "output": 1
+   }
+  },
+  "sources_per_answer": 1.2,
+  "evidence_sources_listed": "159/175",
+  "unexpected_route": [
+   "es-009"
+  ]
  }
 }
