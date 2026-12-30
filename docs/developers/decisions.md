@@ -75,6 +75,13 @@ differences are within the variation between runs.
   GPT-6 models, low reasoning included. In nine the needed text was not found, or only part of it. The
   other one (`es-009`) was not searched. The assistant usually said that it lacked the
   information.
+- **A language mistake was found here and fixed after 0.6.0.** While indexing, `gpt-6-luna` took about
+  9% of the English documents for another language and summarized them in it, because it was asked
+  for the summary before the language. Keyword search then used the wrong rules for them. With the
+  user's own words, complete evidence was found for 86.9% and 88.5% of the questions in two indexes
+  with the mistake, and 89.2%, 90.0% and 90.8% in three without it. The table comes from an index
+  with the mistake. Two more runs without it gave 121 and 120, and 39 and 40, so correct answers did
+  not change measurably.
 - **The grader is not always right.** Read by hand, the miss of `gpt-6-luna` among the 20 samples
   and that of `gpt-6.1-terra` among the 40 (`data-u08`) were good answers.
 - **Do not compare these scores with the older ones below.** The judge is another model.
