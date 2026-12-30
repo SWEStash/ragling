@@ -1,13 +1,14 @@
 """Answer the benchmark with the whole assistant, grade the answers and add up the cost.
 
-Run after `seed_database.py benchmark`. Uses the configured models: about $0.80 and
-ten minutes with the default ones. An answer already in the output file is not
+Run after `seed_database.py benchmark`. Costs about $0.30 with
+gpt-6-luna answering and gpt-6.1-terra grading, and takes some ten minutes. An answer already in the output file is not
 asked again, so an interrupted run can be continued.
 
     uv run python scripts/benchmark_answers.py --out answers.json
     uv run python scripts/benchmark_answers.py --out answers.json --only conversations
 
-The grader is a model too. Read the answers it marks wrong before drawing conclusions.
+The grader is AI_SERVICE_CHAT_EVAL_DEPLOYMENT_NAME, or the mini or main model if it is
+empty. It makes mistakes too: read the answers it marks wrong before drawing conclusions.
 """
 
 import argparse
@@ -92,7 +93,7 @@ async def run(threads: list[list[dict]], out: Path, jobs: int) -> list[dict]:
     from rag_api.config import get_settings
     from rag_api.database import AsyncSessionDB, engine_async
     from rag_api.dependencies import build_rag_assistant
-    from rag_api.services.ai import chat_model_general, embedding_model
+    from rag_api.services.ai import chat_model_eval, embedding_model
     from rag_api.services.chat import ChatSession
     from rag_api.services.vector_store import open_vector_store
 
@@ -118,7 +119,7 @@ async def run(threads: list[list[dict]], out: Path, jobs: int) -> list[dict]:
                 with record_usage() as usage:
                     message, sources, _ = await session.ask(turn["question"])
                 state = (await assistant.graph.aget_state(session.graph_config)).values
-                verdict = await grade(chat_model_general, turn, message.text)
+                verdict = await grade(chat_model_eval, turn, message.text)
                 wanted = {e["document"] for e in turn["evidence"]}
                 results.append(
                     {
