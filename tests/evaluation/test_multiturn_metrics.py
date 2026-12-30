@@ -51,6 +51,7 @@ _TURN_FAITHFULNESS_THRESHOLD = 0.70
 # from its answer. The first run gave 0.47.
 _TURN_RELEVANCY_THRESHOLD = 0.40
 _MAX_RETRIEVAL_DEGRADATION = 0.15
+_MIN_LAST_TURNS = 10  # scores that count as "the end of the conversation"
 _ROUTING_ACCURACY_THRESHOLD = 0.85
 
 # Warning threshold for individual conversations
@@ -819,7 +820,7 @@ class TestMultiTurnQuality:
     ):
         """
         Retrieval Degradation: does quality drop significantly as the conversation progresses?
-        Compares mean faithfulness of turn-1 vs later turns.
+        Compares the mean faithfulness of the first turn with that of the last ones.
         Threshold: degradation (delta) <= 0.15
 
         Reuses mt_turn_faithfulness fixture — no extra LLM calls.
@@ -845,13 +846,20 @@ class TestMultiTurnQuality:
             pytest.skip("Need at least 2 turn positions for degradation analysis")
 
         first_pos = sorted_positions[0]
-        last_pos = sorted_positions[-1]
         first_mean = sum(turn_scores[first_pos]) / len(turn_scores[first_pos])
-        last_mean = sum(turn_scores[last_pos]) / len(turn_scores[last_pos])
+        # Few conversations reach the last turn, and one score would decide.
+        last_scores: list[float] = []
+        last_pos = first_pos
+        for pos in reversed(sorted_positions[1:]):
+            last_pos = pos
+            last_scores += turn_scores[pos]
+            if len(last_scores) >= _MIN_LAST_TURNS:
+                break
+        last_mean = sum(last_scores) / len(last_scores)
         degradation = first_mean - last_mean
 
         logger.info(
-            "Retrieval Degradation: turn-%d mean=%.3f, turn-%d mean=%.3f, "
+            "Retrieval Degradation: turn-%d mean=%.3f, turns from %d mean=%.3f, "
             "delta=%.3f (max=%.2f)",
             first_pos,
             first_mean,
@@ -894,6 +902,6 @@ class TestMultiTurnQuality:
         assert degradation <= _MAX_RETRIEVAL_DEGRADATION, (
             f"Retrieval degradation {degradation:.3f} exceeds maximum "
             f"{_MAX_RETRIEVAL_DEGRADATION}. Quality drops significantly from "
-            f"turn {first_pos} ({first_mean:.3f}) to turn {last_pos} "
+            f"turn {first_pos} ({first_mean:.3f}) to turns from {last_pos} "
             f"({last_mean:.3f}). Check context management in multi-turn flows."
         )
