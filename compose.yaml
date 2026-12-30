@@ -17,7 +17,7 @@ services:
 
   api:
     # Downloaded the first time. With --build it is built from this folder instead.
-    image: ghcr.io/swestash/ragling:0.6.0 # x-release-please-version
+    image: ghcr.io/swestash/ragling:0.6.1 # x-release-please-version
     build:
       context: .
       args:
