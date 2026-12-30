@@ -412,6 +412,7 @@ These scores belong to `text-embedding-3-small`. Measure again with another mode
 
 | Technique | Why not |
 |---|---|
+| Searching with the user's words as well as the router's query | With GPT-5 nano's queries it found 92.9% instead of 89.7%. With `gpt-6-luna`, which writes better ones, 91.2% instead of 90.9% (three indexes, three queries per question) and 96.3% instead of 96.7% in follow-ups. Not worth another embedding per question |
 | Local reranker | 0.4 to 0.5 s per chunk on a laptop processor: 11 to 15 s for 30 candidates. Worth another look with a GPU |
 | Knowledge graph (GraphRAG) | Not tested here. It calls a model on every chunk while indexing, which goes against the cost goal |
 | Agent loop that searches repeatedly | Not tested here. It multiplies the model calls for every question |
@@ -419,10 +420,11 @@ These scores belong to `text-embedding-3-small`. Measure again with another mode
 
 ## 9. Open questions
 
-- **Searching with the user's words as well as the router's query.** With 20 × 256, and averaged
-  over six sets of router queries (both prompt versions of decision 3), the router's query found
-  89.7%, the user's words 91.5% and both together 92.9%. It would cost one more embedding per
-  question. Promising, but not yet tried in the assistant.
+- **More text for the hard questions.** With 30 candidates from each search and 30 chunks
+  (`RAG_RETRIEVAL_K=30`, `RAG_FINAL_K=30`), complete evidence went from 90.9% to 93.5% of the
+  questions, for half as much text again in every one. Everything in both lists of 30 would give
+  96.4%, so more than half of the misses are there but too low in the order. The rest are not among
+  the candidates at all.
 - **A stronger embedding model.** Most missed evidence is worded very differently from the
   question. `text-embedding-3-large` was not available for these tests.
 - **Questions about rules that look like requests.** "Can I ask the assistant to write a

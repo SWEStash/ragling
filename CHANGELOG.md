@@ -7,6 +7,10 @@ the API.
 ## [0.6.1](https://github.com/SWEStash/ragling/compare/v0.6.0...v0.6.1) (2026-12-30)
 
 
+**To upgrade from 0.6.0:** if you indexed documents with `gpt-6-luna`, index them again once, with
+`docker compose exec api python -m scripts.reindex_all` or `make reindex-all`. About one in ten was
+taken for another language, which made it harder to find.
+
 ### Fixed
 
 * **indexing:** keep summaries and keyword search in the document's own language ([f30a3a2](https://github.com/SWEStash/ragling/commit/f30a3a2b0012c1ca6ee80e0d1798dcf680bc9a74))
