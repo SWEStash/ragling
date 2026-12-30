@@ -164,6 +164,9 @@ To release:
 Before 1.0, a breaking change or a feature raises the second number, and a fix the third. A trial image of
 `main` comes from running the *Image* workflow by hand.
 
+When the `Dockerfile`, the dependencies or the migrations change, the *Image test* workflow builds the
+image and starts it on Intel and ARM, without publishing it.
+
 ## This documentation
 
 The pages in `docs/` are the only source. GitHub shows them as they are, and
